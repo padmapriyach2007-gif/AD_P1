@@ -16,6 +16,11 @@ import { respondToEmergencyApi } from '../../services/api';
 
 interface EmergencyRequestsViewProps {
   requests: EmergencyRequest[];
+  matchSummary?: {
+    donorCount: number;
+    bloodBanks: Array<{ id: string; name: string; distanceKm: number; phone: string | null }>;
+  } | null;
+  onDismissMatchSummary?: () => void;
   onOpenNewRequest: () => void;
   onUpdateStatus: (id: string, status: RequestStatus) => void;
   onResponseSaved: (message: string) => void;
@@ -23,6 +28,8 @@ interface EmergencyRequestsViewProps {
 
 export function EmergencyRequestsView({
   requests,
+  matchSummary,
+  onDismissMatchSummary,
   onOpenNewRequest,
   onUpdateStatus,
   onResponseSaved,
@@ -86,6 +93,30 @@ export function EmergencyRequestsView({
             Request Blood Now
           </button>
         </div>
+
+        {matchSummary && (
+          <div className="card" style={{ borderColor: 'rgba(13, 148, 104, 0.4)', background: '#f7fdfa', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <strong style={{ color: 'var(--color-success)' }}>
+                Dispatch complete: {matchSummary.donorCount} eligible donor(s) &amp; {matchSummary.bloodBanks.length} registered blood bank(s) notified
+              </strong>
+              {onDismissMatchSummary && (
+                <button type="button" className="btn btn-outline btn-sm" onClick={onDismissMatchSummary}>
+                  Dismiss
+                </button>
+              )}
+            </div>
+            {matchSummary.bloodBanks.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {matchSummary.bloodBanks.slice(0, 8).map((bank) => (
+                  <span key={bank.id} className="badge-pill success">
+                    {bank.name} ({bank.distanceKm.toFixed(1)} km){bank.phone ? ` · ${bank.phone}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="stats-grid-4">
           <div className="kpi-tile">

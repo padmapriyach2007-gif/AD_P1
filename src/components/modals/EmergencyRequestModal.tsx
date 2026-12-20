@@ -12,11 +12,13 @@ interface EmergencyRequestModalProps {
   open: boolean;
   prefillFacility: BloodFacility | null;
   currentCoords: Coordinates | null;
+  pickedCoords?: Coordinates | null;
   currentLocationLabel: string | null;
   nearbyFacilities: BloodFacility[];
   defaultBloodGroup: BloodGroup;
   defaultPhone: string;
   onClose: () => void;
+  onRequestMapPick?: () => void;
   onSubmit: (payload: {
     patientName: string;
     bloodGroup: BloodGroup;
@@ -35,11 +37,13 @@ export function EmergencyRequestModal({
   open,
   prefillFacility,
   currentCoords,
+  pickedCoords,
   currentLocationLabel,
   nearbyFacilities,
   defaultBloodGroup,
   defaultPhone,
   onClose,
+  onRequestMapPick,
   onSubmit,
 }: EmergencyRequestModalProps) {
   const [patientName, setPatientName] = useState('');
@@ -61,7 +65,13 @@ export function EmergencyRequestModal({
     setError(null);
     setBloodGroup(defaultBloodGroup);
     setContactPhone(defaultPhone);
-    if (prefillFacility) {
+    if (pickedCoords) {
+      setLatInput(pickedCoords.lat.toFixed(6));
+      setLngInput(pickedCoords.lng.toFixed(6));
+      setLocationText((prev) =>
+        prev.trim() ? prev : `${pickedCoords.lat.toFixed(4)}, ${pickedCoords.lng.toFixed(4)}`,
+      );
+    } else if (prefillFacility) {
       setHospitalName(prefillFacility.name);
       setHospitalPlaceId(prefillFacility.placeId);
       setLocationText(prefillFacility.address);
@@ -74,7 +84,7 @@ export function EmergencyRequestModal({
       setLatInput(currentCoords ? currentCoords.lat.toFixed(6) : '');
       setLngInput(currentCoords ? currentCoords.lng.toFixed(6) : '');
     }
-  }, [currentCoords, currentLocationLabel, defaultBloodGroup, defaultPhone, open, prefillFacility]);
+  }, [currentCoords, currentLocationLabel, defaultBloodGroup, defaultPhone, open, pickedCoords, prefillFacility]);
 
   if (!open) return null;
 
@@ -311,13 +321,27 @@ export function EmergencyRequestModal({
                 <label className="form-label" htmlFor="req-lng">
                   Longitude (auto-detected)
                 </label>
-                <input
-                  id="req-lng"
-                  className="input-field"
-                  placeholder="e.g. -0.1278"
-                  value={lngInput}
-                  onChange={(e) => setLngInput(e.target.value)}
-                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    id="req-lng"
+                    className="input-field"
+                    placeholder="e.g. -0.1278"
+                    value={lngInput}
+                    onChange={(e) => setLngInput(e.target.value)}
+                  />
+                  {onRequestMapPick && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      style={{ height: 40, flexShrink: 0 }}
+                      onClick={onRequestMapPick}
+                      title="Click anywhere on the map to set coordinates"
+                    >
+                      <MapPin size={14} />
+                      Pick
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 

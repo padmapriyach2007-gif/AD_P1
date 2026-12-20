@@ -85,6 +85,7 @@ interface BloodLinkMapProps {
   onPickManualLocation?: (coords: Coordinates) => void;
   flyTrigger: number;
   hasSelectedFacility: boolean;
+  isPickingRequestLocation?: boolean;
 }
 
 export function BloodLinkMap({
@@ -99,6 +100,7 @@ export function BloodLinkMap({
   onPickManualLocation,
   flyTrigger,
   hasSelectedFacility,
+  isPickingRequestLocation = false,
 }: BloodLinkMapProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
@@ -111,13 +113,15 @@ export function BloodLinkMap({
   const onSelectRef = useRef(onSelectFacility);
   const onClearRef = useRef(onClearSelection);
   const onPickRef = useRef(onPickManualLocation);
+  const isPickingRef = useRef(isPickingRequestLocation);
   const lastSearchCenterRef = useRef<Coordinates | null>(center);
 
   useEffect(() => {
     onSelectRef.current = onSelectFacility;
     onClearRef.current = onClearSelection;
     onPickRef.current = onPickManualLocation;
-  }, [onClearSelection, onPickManualLocation, onSelectFacility]);
+    isPickingRef.current = isPickingRequestLocation;
+  }, [isPickingRequestLocation, onClearSelection, onPickManualLocation, onSelectFacility]);
 
   useEffect(() => {
     lastSearchCenterRef.current = center;
@@ -167,7 +171,11 @@ export function BloodLinkMap({
             minZoom: 2,
           });
 
-          map.addListener('click', () => {
+          map.addListener('click', (e: google.maps.MapMouseEvent) => {
+            if (isPickingRef.current && e.latLng && onPickRef.current) {
+              onPickRef.current({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+              return;
+            }
             onClearRef.current();
           });
 

@@ -132,7 +132,8 @@ function classifyPlace(place: GooglePlaceRaw, queryHint?: string): FacilityKind 
     types.includes('hospital') ||
     types.includes('medical_clinic') ||
     types.includes('health') ||
-    types.includes('doctor')
+    types.includes('doctor') ||
+    hint === 'hospital'
   ) {
     return 'hospital';
   }
@@ -265,12 +266,14 @@ async function fetchRound(
   const radiusMeters = radiusKm * 1000;
   const origin = { lat, lng };
 
-  const [bloodBanks, donationCenters, transfusionCenters, hospitals] = await Promise.all([
-    callPlacesSearchText('blood bank', lat, lng, radiusMeters, apiKey),
-    callPlacesSearchText('blood donation center', lat, lng, radiusMeters, apiKey),
-    callPlacesSearchText('blood transfusion center', lat, lng, radiusMeters, apiKey),
-    callPlacesSearchNearby(lat, lng, radiusMeters, ['hospital', 'medical_clinic'], apiKey),
-  ]);
+  const [bloodBanks, donationCenters, transfusionCenters, emergencyCenters, hospitals] =
+    await Promise.all([
+      callPlacesSearchText('blood bank', lat, lng, radiusMeters, apiKey),
+      callPlacesSearchText('blood donation center', lat, lng, radiusMeters, apiKey),
+      callPlacesSearchText('blood transfusion center', lat, lng, radiusMeters, apiKey),
+      callPlacesSearchText('emergency medical facility', lat, lng, radiusMeters, apiKey),
+      callPlacesSearchNearby(lat, lng, radiusMeters, ['hospital', 'medical_clinic'], apiKey),
+    ]);
 
   const byPlaceId = new Map<string, DiscoveredFacility>();
   const ingest = (list: GooglePlaceRaw[], hint?: string) => {
@@ -290,6 +293,7 @@ async function fetchRound(
   ingest(bloodBanks, 'blood bank');
   ingest(donationCenters, 'blood donation center');
   ingest(transfusionCenters, 'blood transfusion center');
+  ingest(emergencyCenters, 'hospital');
   ingest(hospitals);
 
   return Array.from(byPlaceId.values()).sort((a, b) => a.distanceKm - b.distanceKm);

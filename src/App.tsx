@@ -135,6 +135,12 @@ export default function App() {
   const [detailsFacility, setDetailsFacility] = useState<BloodFacility | null>(null);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestPrefill, setRequestPrefill] = useState<BloodFacility | null>(null);
+  const [isPickingRequestLocation, setIsPickingRequestLocation] = useState(false);
+  const [pickedRequestCoords, setPickedRequestCoords] = useState<Coordinates | null>(null);
+  const [lastMatchSummary, setLastMatchSummary] = useState<{
+    donorCount: number;
+    bloodBanks: Array<{ id: string; name: string; distanceKm: number; phone: string | null }>;
+  } | null>(null);
   const [registerBankOpen, setRegisterBankOpen] = useState(false);
   const [registerBankPrefill, setRegisterBankPrefill] = useState<BloodFacility | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -193,6 +199,46 @@ export default function App() {
         setBackendHealth(null);
       });
   }, []);
+
+  const loadNearby = useCallback(
+    async (center: Coordinates, radKm: number, bloodGroup: BloodGroup | null) => {
+      fetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
+
+      setIsFetchingFacilities(true);
+      setFetchError(null);
+
+      try {
+        const res = await fetchNearbyFacilitiesApi({
+          lat: center.lat,
+          lng: center.lng,
+          radiusKm: radKm,
+          autoExpand: radKm <= 10,
+          bloodGroup,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        setFacilities(res.facilities);
+        setEffectiveRadiusKm(res.effectiveRadiusKm);
+        setExpandedFromKm(res.expanded ? res.requestedRadiusKm : null);
+        setUsedRoutesApi(res.usedRoutesApi);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setFetchError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch nearby blood banks from backend Google Places proxy.',
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsFetchingFacilities(false);
+        }
+      }
+    },
+    [],
+  );
 
   // Socket.IO real-time updates
   useEffect(() => {
@@ -279,8 +325,7 @@ export default function App() {
       socket.off('inventory:updated', onInventoryUpdated);
       socket.off('donor:notification', onDonorAlert);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [donorProfile.donorId, userProfile.emergencyAlerts, mapCenter, requestedRadiusKm, selectedBloodGroup]);
+  }, [addNotification, donorProfile.donorId, loadNearby, mapCenter, pushToast, requestedRadiusKm, selectedBloodGroup, userProfile.emergencyAlerts]);
 
   const resolveCityCountry = useCallback(async (coords: Coordinates) => {
     try {
@@ -293,46 +338,6 @@ export default function App() {
       setLocationLabel(`${coords.lat.toFixed(3)}, ${coords.lng.toFixed(3)}`);
     }
   }, []);
-
-  const loadNearby = useCallback(
-    async (center: Coordinates, radKm: number, bloodGroup: BloodGroup | null) => {
-      fetchAbortRef.current?.abort();
-      const controller = new AbortController();
-      fetchAbortRef.current = controller;
-
-      setIsFetchingFacilities(true);
-      setFetchError(null);
-
-      try {
-        const res = await fetchNearbyFacilitiesApi({
-          lat: center.lat,
-          lng: center.lng,
-          radiusKm: radKm,
-          autoExpand: radKm <= 10,
-          bloodGroup,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-
-        setFacilities(res.facilities);
-        setEffectiveRadiusKm(res.effectiveRadiusKm);
-        setExpandedFromKm(res.expanded ? res.requestedRadiusKm : null);
-        setUsedRoutesApi(res.usedRoutesApi);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setFetchError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to fetch nearby blood banks from backend Google Places proxy.',
-        );
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsFetchingFacilities(false);
-        }
-      }
-    },
-    [],
-  );
 
   // Trigger discovery whenever real center / radius / bloodGroup changes
   useEffect(() => {
@@ -416,6 +421,13 @@ export default function App() {
   };
 
   const handlePickManualLocation = (coords: Coordinates) => {
+    if (isPickingRequestLocation) {
+      setPickedRequestCoords(coords);
+      setIsPickingRequestLocation(false);
+      setRequestModalOpen(true);
+      pushToast('Emergency location pinned', `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`, 'success');
+      return;
+    }
     setMapCenter(coords);
     setSelectedFacility(null);
     void resolveCityCountry(coords);
@@ -491,6 +503,11 @@ export default function App() {
         lng: payload.coords.lng,
         matchRadiusKm: Math.max(25, effectiveRadiusKm),
       });
+      setLastMatchSummary({
+        donorCount: res.matchedDonorCount,
+        bloodBanks: res.matchedBloodBanks,
+      });
+      setActiveTab('emergency');
       pushToast(
         'Emergency dispatched globally',
         `Notified ${res.matchedDonorCount} eligible donor(s) & ${res.matchedBloodBanks.length} registered bank(s).`,
@@ -634,7 +651,25 @@ export default function App() {
                 onPickManualLocation={handlePickManualLocation}
                 flyTrigger={flyTrigger}
                 hasSelectedFacility={Boolean(selectedFacility)}
+                isPickingRequestLocation={isPickingRequestLocation}
               />
+
+              {isPickingRequestLocation && (
+                <div className="map-loading-pill" role="status">
+                  Click anywhere on Google Maps to pin the emergency request location
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ height: 26, marginLeft: 6 }}
+                    onClick={() => {
+                      setIsPickingRequestLocation(false);
+                      setRequestModalOpen(true);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
 
               <div className="map-top-overlay">
                 <FloatingSearchBar
@@ -776,6 +811,8 @@ export default function App() {
         {activeTab === 'emergency' && (
           <EmergencyRequestsView
             requests={allRequests}
+            matchSummary={lastMatchSummary}
+            onDismissMatchSummary={() => setLastMatchSummary(null)}
             onOpenNewRequest={() => handleOpenRequestModal(null)}
             onUpdateStatus={(id, status) => void handleUpdateRequestStatus(id, status)}
             onResponseSaved={(msg) => pushToast('Response sent', msg, 'success')}
@@ -820,11 +857,21 @@ export default function App() {
         open={requestModalOpen}
         prefillFacility={requestPrefill}
         currentCoords={geo.coords ?? mapCenter}
+        pickedCoords={pickedRequestCoords}
         currentLocationLabel={locationLabel}
         nearbyFacilities={facilities}
         defaultBloodGroup={userProfile.bloodGroup}
         defaultPhone={userProfile.phone}
-        onClose={() => setRequestModalOpen(false)}
+        onClose={() => {
+          setRequestModalOpen(false);
+          setPickedRequestCoords(null);
+        }}
+        onRequestMapPick={() => {
+          setRequestModalOpen(false);
+          setActiveTab('home');
+          setIsPickingRequestLocation(true);
+          pushToast('Map pick mode active', 'Click anywhere on Google Maps to set request location.', 'info');
+        }}
         onSubmit={handleSubmitRequest}
       />
 
