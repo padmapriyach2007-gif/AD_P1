@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Clock,
+  HelpCircle,
   Info,
   MapPin,
   Navigation,
@@ -9,8 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BloodFacility, Coordinates } from '../../types/bloodlink';
-import { buildDirectionsUrl, formatDistance } from '../../services/geo';
-import { reverseGeocode } from '../../services/osm';
+import { buildDirectionsUrl, formatDistance, formatTimestamp } from '../../services/geo';
 
 interface FacilityCardProps {
   facility: BloodFacility;
@@ -27,32 +27,7 @@ export function FacilityCard({
   onViewDetails,
   onRequestHere,
 }: FacilityCardProps) {
-  const [resolvedAddress, setResolvedAddress] = useState<string | null>(facility.address);
-  const [loadingAddress, setLoadingAddress] = useState(false);
-
-  useEffect(() => {
-    setResolvedAddress(facility.address);
-    if (facility.address) {
-      setLoadingAddress(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setLoadingAddress(true);
-    reverseGeocode(facility.coords, controller.signal)
-      .then((addr) => {
-        if (!controller.signal.aborted) {
-          setResolvedAddress(addr);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingAddress(false);
-      });
-
-    return () => controller.abort();
-  }, [facility]);
-
-  const isBlood = facility.kind === 'blood_bank' || facility.kind === 'donation_center';
+  const isBlood = facility.kind !== 'hospital';
   const kindLabel =
     facility.kind === 'blood_bank'
       ? 'Blood Bank'
@@ -75,10 +50,14 @@ export function FacilityCard({
               {kindLabel}
             </span>
             <span className="badge-pill distance">
-              {formatDistance(facility.distanceKm)} away
+              {formatDistance(facility.distanceKm)}
+              {facility.distanceSource === 'routes_api' ? ' drive' : ' away'}
             </span>
-            {facility.isEmergency && !isBlood && (
-              <span className="badge-pill warning">Emergency</span>
+            {facility.durationText && (
+              <span className="badge-pill neutral">
+                <Clock size={11} />
+                {facility.durationText}
+              </span>
             )}
           </div>
           <h3 className="fc-title">{facility.name}</h3>
@@ -96,11 +75,7 @@ export function FacilityCard({
       <div className="fc-info-list">
         <div className="fc-info-row">
           <MapPin size={15} />
-          <span>
-            {loadingAddress
-              ? 'Looking up street address…'
-              : resolvedAddress || 'Exact street address not listed in OpenStreetMap'}
-          </span>
+          <span>{facility.address}</span>
         </div>
 
         <div className="fc-info-row">
@@ -108,55 +83,86 @@ export function FacilityCard({
           {facility.phone ? (
             <a href={`tel:${facility.phone.replace(/[^+\d]/g, '')}`}>{facility.phone}</a>
           ) : (
-            <span style={{ color: 'var(--color-muted)' }}>
-              Contact number unavailable on OpenStreetMap
-            </span>
+            <span style={{ color: 'var(--color-muted)' }}>Phone number unavailable</span>
           )}
         </div>
 
-        {facility.openingHours && (
+        {facility.openNow !== null && (
           <div className="fc-info-row">
             <Clock size={15} />
-            <span>{facility.openingHours}</span>
+            <span style={{ color: facility.openNow ? 'var(--color-success)' : 'var(--color-primary)', fontWeight: 600 }}>
+              {facility.openNow ? 'Open now' : 'Currently closed'}
+            </span>
           </div>
         )}
       </div>
 
       <div className="fc-stock-box">
         <div className="fc-stock-title">
-          <span>Blood Group Availability</span>
-          <span className="badge-pill warning">
-            <AlertTriangle size={11} />
-            Unverified
-          </span>
+          <span>Blood Inventory Status</span>
+          {facility.inventoryState === 'verified' ? (
+            <span className="badge-pill success">
+              <CheckCircle2 size={11} />
+              Verified stock
+            </span>
+          ) : facility.inventoryState === 'unavailable' ? (
+            <span className="badge-pill warning">
+              <AlertTriangle size={11} />
+              Inventory unavailable
+            </span>
+          ) : (
+            <span className="badge-pill neutral">
+              <HelpCircle size={11} />
+              Not yet registered
+            </span>
+          )}
         </div>
-        {facility.verifiedInventory ? (
-          <p className="fc-stock-copy">Verified inventory data connected.</p>
+
+        {facility.inventoryState === 'verified' && facility.inventory.length > 0 ? (
+          <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+              {facility.inventory.map((rec) => (
+                <span
+                  key={rec.bloodGroup}
+                  className={`badge-pill ${rec.unitsAvailable > 0 ? 'success' : 'neutral'}`}
+                >
+                  {rec.bloodGroup}: {rec.unitsAvailable}u
+                </span>
+              ))}
+            </div>
+            <p className="fc-stock-copy" style={{ marginTop: 6 }}>
+              Last verified update: {formatTimestamp(facility.lastInventoryUpdatedAt)}
+            </p>
+          </>
         ) : (
           <p className="fc-stock-copy">
-            Live stock feed is not connected for this facility. Please call directly or{' '}
-            <button
-              type="button"
-              onClick={() => onRequestHere(facility)}
-              style={{
-                border: 'none',
-                background: 'none',
-                padding: 0,
-                color: 'var(--color-primary)',
-                fontWeight: 700,
-                textDecoration: 'underline',
-              }}
-            >
-              create a request
-            </button>{' '}
-            to verify availability.
+            {facility.inventoryState === 'unavailable'
+              ? 'This registered blood bank has not posted active stock counts right now.'
+              : 'Google Places identifies this facility, not live blood stock. Call directly or '}
+            {facility.inventoryState === 'not_registered' && (
+              <button
+                type="button"
+                onClick={() => onRequestHere(facility)}
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  padding: 0,
+                  color: 'var(--color-primary)',
+                  fontWeight: 700,
+                  textDecoration: 'underline',
+                }}
+              >
+                raise an emergency request
+              </button>
+            )}
+            {facility.inventoryState === 'not_registered' ? '.' : ''}
           </p>
         )}
       </div>
 
       <div className="fc-actions">
         <a
-          href={buildDirectionsUrl(facility.coords, userLocation)}
+          href={buildDirectionsUrl(facility.coords, userLocation, facility.placeId)}
           target="_blank"
           rel="noopener noreferrer"
           className="btn btn-primary"

@@ -13,54 +13,85 @@ export const BLOOD_GROUPS: BloodGroup[] = [
 
 export type FacilityKind = 'blood_bank' | 'donation_center' | 'hospital';
 
+export type InventoryState = 'verified' | 'unavailable' | 'not_registered';
+
 export type NavTab = 'home' | 'blood_banks' | 'donor' | 'emergency' | 'profile';
 
-export type MapFilterCategory = 'all_blood_banks' | 'nearby' | 'hospitals' | 'all_facilities';
+export type MapFilterCategory = 'all_facilities' | 'all_blood_banks' | 'nearby' | 'hospitals' | 'verified_only';
 
 export interface Coordinates {
   lat: number;
   lng: number;
 }
 
-export type InventoryStatus = 'unverified' | 'verified';
+export interface InventoryRecord {
+  bloodGroup: BloodGroup;
+  unitsAvailable: number;
+  status: 'verified' | 'unavailable';
+  verifiedAt: string;
+  updatedBy: string | null;
+}
 
 export interface BloodFacility {
   id: string;
-  osmType: 'node' | 'way' | 'relation';
-  osmId: number;
+  placeId: string;
   name: string;
   kind: FacilityKind;
   coords: Coordinates;
-  distanceKm: number;
-  address: string | null;
+  address: string;
   city: string | null;
-  state: string | null;
-  postcode: string | null;
+  country: string | null;
   phone: string | null;
   website: string | null;
-  email: string | null;
-  openingHours: string | null;
-  operator: string | null;
-  isEmergency: boolean;
-  wheelchair: string | null;
-  inventoryStatus: InventoryStatus;
-  /** Only populated when verified real inventory exists; never fabricated. */
-  verifiedInventory: Partial<Record<BloodGroup, number>> | null;
-  rawTags: Record<string, string>;
+  googleMapsUri: string | null;
+  openingHours: string[];
+  openNow: boolean | null;
+  businessStatus: string | null;
+  types: string[];
+  distanceKm: number;
+  distanceSource: 'routes_api' | 'haversine';
+  durationSeconds: number | null;
+  durationText: string | null;
+  isRegistered: boolean;
+  registeredBankId: string | null;
+  inventoryState: InventoryState;
+  inventory: InventoryRecord[];
+  lastInventoryUpdatedAt: string | null;
+  hasCompatibleVerifiedStock: boolean;
+  compatibleUnitsAvailable: number;
 }
 
 export interface PlaceSuggestion {
-  id: string;
-  displayName: string;
-  shortTitle: string;
-  subtitle: string;
-  coords: Coordinates;
-  type: string;
+  placeId: string;
+  mainText: string;
+  secondaryText: string;
+  fullText: string;
+  types: string[];
+}
+
+export interface ReverseGeocodeInfo {
+  formattedAddress: string | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  countryCode: string | null;
 }
 
 export type UrgencyLevel = 'Critical' | 'Urgent' | 'Scheduled';
-
 export type RequestStatus = 'Active' | 'Fulfilled' | 'Cancelled';
+
+export interface RequestResponseItem {
+  id: string;
+  requestId: string;
+  responderType: 'blood_bank' | 'donor';
+  bloodBankId?: string | null;
+  responderName: string;
+  status: 'offered' | 'accepted' | 'declined';
+  unitsOffered?: number | null;
+  contactPhone?: string | null;
+  message: string;
+  createdAt: string;
+}
 
 export interface EmergencyRequest {
   id: string;
@@ -69,13 +100,17 @@ export interface EmergencyRequest {
   unitsNeeded: number;
   urgency: UrgencyLevel;
   hospitalName: string;
+  hospitalPlaceId?: string | null;
   locationText: string;
+  city?: string | null;
+  country?: string | null;
   coords?: Coordinates;
-  facilityId?: string;
   contactPhone: string;
   notes: string;
   status: RequestStatus;
   createdAt: string;
+  responses?: RequestResponseItem[];
+  source?: 'server' | 'local';
 }
 
 export interface NotificationItem {
@@ -84,7 +119,7 @@ export interface NotificationItem {
   message: string;
   createdAt: string;
   read: boolean;
-  kind: 'emergency' | 'location' | 'donor' | 'info';
+  kind: 'emergency' | 'location' | 'donor' | 'info' | 'inventory';
   targetTab?: NavTab;
 }
 
@@ -96,14 +131,18 @@ export interface DonationRecord {
 }
 
 export interface DonorProfile {
+  donorId?: string | null;
   isRegistered: boolean;
   fullName: string;
   bloodGroup: BloodGroup;
   phone: string;
+  email: string;
   city: string;
+  country: string;
   age: number | '';
   weightKg: number | '';
   availableForEmergency: boolean;
+  consentNotifications: boolean;
   lastDonationDate: string;
   registeredAt: string | null;
 }
@@ -132,3 +171,29 @@ export type GeolocationStatus =
   | 'denied'
   | 'unavailable'
   | 'error';
+
+export interface BackendHealth {
+  ok: boolean;
+  googleMapsServerKeyConfigured: boolean;
+  database: {
+    configured: boolean;
+    connected: boolean;
+    error?: string;
+  };
+  socketIo: boolean;
+  timestamp: string;
+}
+
+export interface RegisteredBloodBank {
+  id: string;
+  google_place_id: string | null;
+  name: string;
+  address: string;
+  city: string | null;
+  country: string | null;
+  lat: number;
+  lng: number;
+  phone: string | null;
+  verified: boolean;
+  updated_at: string;
+}

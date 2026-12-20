@@ -1,25 +1,42 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Send, Siren, X } from 'lucide-react';
+import { AlertTriangle, MapPin, Send, Siren, X } from 'lucide-react';
 import {
   BLOOD_GROUPS,
   type BloodFacility,
   type BloodGroup,
-  type EmergencyRequest,
+  type Coordinates,
   type UrgencyLevel,
 } from '../../types/bloodlink';
 
 interface EmergencyRequestModalProps {
   open: boolean;
   prefillFacility: BloodFacility | null;
+  currentCoords: Coordinates | null;
+  currentLocationLabel: string | null;
+  nearbyFacilities: BloodFacility[];
   defaultBloodGroup: BloodGroup;
   defaultPhone: string;
   onClose: () => void;
-  onSubmit: (request: Omit<EmergencyRequest, 'id' | 'status' | 'createdAt'>) => void;
+  onSubmit: (payload: {
+    patientName: string;
+    bloodGroup: BloodGroup;
+    unitsNeeded: number;
+    urgency: UrgencyLevel;
+    hospitalName: string;
+    hospitalPlaceId?: string | null;
+    locationText: string;
+    coords: Coordinates | null;
+    contactPhone: string;
+    notes: string;
+  }) => Promise<void> | void;
 }
 
 export function EmergencyRequestModal({
   open,
   prefillFacility,
+  currentCoords,
+  currentLocationLabel,
+  nearbyFacilities,
   defaultBloodGroup,
   defaultPhone,
   onClose,
@@ -30,10 +47,14 @@ export function EmergencyRequestModal({
   const [unitsNeeded, setUnitsNeeded] = useState(2);
   const [urgency, setUrgency] = useState<UrgencyLevel>('Critical');
   const [hospitalName, setHospitalName] = useState('');
+  const [hospitalPlaceId, setHospitalPlaceId] = useState<string | null>(null);
   const [locationText, setLocationText] = useState('');
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
   const [contactPhone, setContactPhone] = useState(defaultPhone);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -42,89 +63,96 @@ export function EmergencyRequestModal({
     setContactPhone(defaultPhone);
     if (prefillFacility) {
       setHospitalName(prefillFacility.name);
-      setLocationText(prefillFacility.address || `${prefillFacility.coords.lat.toFixed(4)}, ${prefillFacility.coords.lng.toFixed(4)}`);
+      setHospitalPlaceId(prefillFacility.placeId);
+      setLocationText(prefillFacility.address);
+      setLatInput(prefillFacility.coords.lat.toFixed(6));
+      setLngInput(prefillFacility.coords.lng.toFixed(6));
     } else {
       setHospitalName('');
-      setLocationText('');
+      setHospitalPlaceId(null);
+      setLocationText(currentLocationLabel || '');
+      setLatInput(currentCoords ? currentCoords.lat.toFixed(6) : '');
+      setLngInput(currentCoords ? currentCoords.lng.toFixed(6) : '');
     }
-  }, [defaultBloodGroup, defaultPhone, open, prefillFacility]);
+  }, [currentCoords, currentLocationLabel, defaultBloodGroup, defaultPhone, open, prefillFacility]);
 
   if (!open) return null;
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handlePickNearby = (placeId: string) => {
+    const match = nearbyFacilities.find((f) => f.placeId === placeId);
+    if (!match) return;
+    setHospitalName(match.name);
+    setHospitalPlaceId(match.placeId);
+    setLocationText(match.address);
+    setLatInput(match.coords.lat.toFixed(6));
+    setLngInput(match.coords.lng.toFixed(6));
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!patientName.trim()) {
-      setError('Please enter the patient name or reference ID.');
+      setError('Please enter the patient name or case reference.');
       return;
     }
     if (!hospitalName.trim()) {
-      setError('Please specify the hospital or blood bank name.');
+      setError('Please select or enter the hospital or blood bank.');
       return;
     }
     if (!contactPhone.trim()) {
-      setError('Please provide a reachable contact number.');
+      setError('Please provide a reachable phone number.');
       return;
     }
 
-    onSubmit({
-      patientName: patientName.trim(),
-      bloodGroup,
-      unitsNeeded: Math.max(1, Math.min(20, unitsNeeded)),
-      urgency,
-      hospitalName: hospitalName.trim(),
-      locationText: locationText.trim() || hospitalName.trim(),
-      coords: prefillFacility?.coords,
-      facilityId: prefillFacility?.id,
-      contactPhone: contactPhone.trim(),
-      notes: notes.trim(),
-    });
+    const parsedLat = latInput.trim() ? Number(latInput) : NaN;
+    const parsedLng = lngInput.trim() ? Number(lngInput) : NaN;
+    const coords =
+      Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
+        ? { lat: parsedLat, lng: parsedLng }
+        : currentCoords;
 
-    setPatientName('');
-    setNotes('');
-    setUnitsNeeded(2);
-    onClose();
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        patientName: patientName.trim(),
+        bloodGroup,
+        unitsNeeded: Math.max(1, Math.min(50, unitsNeeded)),
+        urgency,
+        hospitalName: hospitalName.trim(),
+        hospitalPlaceId,
+        locationText: locationText.trim() || hospitalName.trim(),
+        coords,
+        contactPhone: contactPhone.trim(),
+        notes: notes.trim(),
+      });
+      setPatientName('');
+      setNotes('');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit emergency request.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Emergency blood request form"
-      onClick={onClose}
-    >
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <div className="fc-badge-row">
               <span className="badge-pill blood">
-                <Siren size={12} />
-                Emergency Request
+                <Siren size={12} /> Global Emergency Dispatch
               </span>
             </div>
             <h2 className="modal-title">Request Blood Now</h2>
           </div>
-          <button
-            type="button"
-            className="fc-close-btn"
-            onClick={onClose}
-            aria-label="Close modal"
-          >
+          <button type="button" className="fc-close-btn" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body">
-            <div className="disclaimer-banner">
-              <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>
-                <strong>Local preview mode:</strong> Requests submitted here are saved to your
-                browser&apos;s emergency tracker and are not dispatched to external hospitals. For
-                life-threatening emergencies, call local emergency services immediately.
-              </span>
-            </div>
-
             {error && (
               <div
                 style={{
@@ -156,6 +184,27 @@ export function EmergencyRequestModal({
               </div>
             </div>
 
+            {nearbyFacilities.length > 0 && (
+              <div className="form-field">
+                <label className="form-label" htmlFor="req-nearby-select">
+                  Select Nearby Hospital / Blood Bank (optional)
+                </label>
+                <select
+                  id="req-nearby-select"
+                  className="select-field"
+                  defaultValue={prefillFacility?.placeId ?? ''}
+                  onChange={(e) => handlePickNearby(e.target.value)}
+                >
+                  <option value="">Choose from detected nearby facilities…</option>
+                  {nearbyFacilities.slice(0, 25).map((f) => (
+                    <option key={f.placeId} value={f.placeId}>
+                      {f.name} ({f.kind === 'hospital' ? 'Hospital' : 'Blood Bank'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="form-grid-2">
               <div className="form-field">
                 <label className="form-label" htmlFor="req-patient">
@@ -164,7 +213,7 @@ export function EmergencyRequestModal({
                 <input
                   id="req-patient"
                   className="input-field"
-                  placeholder="e.g. A. Sharma / Case #204"
+                  placeholder="e.g. Patient #402"
                   value={patientName}
                   onChange={(e) => setPatientName(e.target.value)}
                 />
@@ -178,7 +227,7 @@ export function EmergencyRequestModal({
                   id="req-phone"
                   className="input-field"
                   type="tel"
-                  placeholder="+91 98765 43210"
+                  placeholder="+1 / +44 / +91 ..."
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value)}
                 />
@@ -195,7 +244,7 @@ export function EmergencyRequestModal({
                   className="input-field"
                   type="number"
                   min={1}
-                  max={20}
+                  max={50}
                   value={unitsNeeded}
                   onChange={(e) => setUnitsNeeded(Number(e.target.value) || 1)}
                 />
@@ -220,7 +269,7 @@ export function EmergencyRequestModal({
 
             <div className="form-field">
               <label className="form-label" htmlFor="req-hospital">
-                Hospital / Blood Bank *
+                Hospital / Facility Name *
               </label>
               <input
                 id="req-hospital"
@@ -233,29 +282,65 @@ export function EmergencyRequestModal({
 
             <div className="form-field">
               <label className="form-label" htmlFor="req-location">
-                Address / Ward / Landmark
+                Address / City / Country
               </label>
               <input
                 id="req-location"
                 className="input-field"
-                placeholder="Street address, ward, or city"
+                placeholder="Full address or area"
                 value={locationText}
                 onChange={(e) => setLocationText(e.target.value)}
               />
             </div>
 
+            <div className="form-grid-2">
+              <div className="form-field">
+                <label className="form-label" htmlFor="req-lat">
+                  <MapPin size={12} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+                  Latitude (auto-detected)
+                </label>
+                <input
+                  id="req-lat"
+                  className="input-field"
+                  placeholder="e.g. 51.5074"
+                  value={latInput}
+                  onChange={(e) => setLatInput(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label" htmlFor="req-lng">
+                  Longitude (auto-detected)
+                </label>
+                <input
+                  id="req-lng"
+                  className="input-field"
+                  placeholder="e.g. -0.1278"
+                  value={lngInput}
+                  onChange={(e) => setLngInput(e.target.value)}
+                />
+              </div>
+            </div>
+
             <div className="form-field">
               <label className="form-label" htmlFor="req-notes">
-                Additional Notes
+                Notes (component, ward, attendant details)
               </label>
               <textarea
                 id="req-notes"
                 className="textarea-field"
                 rows={2}
-                placeholder="Component type (whole blood, platelets, plasma), attendant instructions…"
+                placeholder="Whole blood, packed RBC, platelets, ward number…"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
+            </div>
+
+            <div className="disclaimer-banner">
+              <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>
+                When the backend &amp; PostgreSQL are connected, eligible consenting donors and
+                registered blood banks nearby receive instant Socket.IO alerts.
+              </span>
             </div>
           </div>
 
@@ -263,9 +348,9 @@ export function EmergencyRequestModal({
             <button type="button" className="btn btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" className="btn btn-primary" disabled={submitting}>
               <Send size={15} />
-              Publish Request
+              {submitting ? 'Dispatching…' : 'Send Emergency Request'}
             </button>
           </div>
         </form>

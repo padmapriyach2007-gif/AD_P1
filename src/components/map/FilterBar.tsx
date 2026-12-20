@@ -1,4 +1,4 @@
-import { AlertTriangle, Building2, Droplet, MapPin } from 'lucide-react';
+import { AlertTriangle, Building2, CheckCircle2, Droplet, MapPin } from 'lucide-react';
 import {
   BLOOD_GROUPS,
   type BloodGroup,
@@ -16,6 +16,7 @@ interface FilterBarProps {
   bloodBankCount: number;
   hospitalCount: number;
   nearbyCount: number;
+  verifiedCount: number;
 }
 
 export function FilterBar({
@@ -29,6 +30,7 @@ export function FilterBar({
   bloodBankCount,
   hospitalCount,
   nearbyCount,
+  verifiedCount,
 }: FilterBarProps) {
   if (!visible && !selectedBloodGroup) return null;
 
@@ -55,11 +57,20 @@ export function FilterBar({
 
           <button
             type="button"
+            className={`filter-chip ${category === 'verified_only' ? 'active' : ''}`}
+            onClick={() => onCategoryChange('verified_only')}
+          >
+            <CheckCircle2 size={13} />
+            Verified Stock ({verifiedCount})
+          </button>
+
+          <button
+            type="button"
             className={`filter-chip ${category === 'nearby' ? 'active' : ''}`}
             onClick={() => onCategoryChange('nearby')}
           >
             <MapPin size={13} />
-            Nearby ≤5 km ({nearbyCount})
+            ≤5 km ({nearbyCount})
           </button>
 
           <button
@@ -79,8 +90,9 @@ export function FilterBar({
           >
             <option value={5}>Radius: 5 km</option>
             <option value={10}>Radius: 10 km</option>
-            <option value={15}>Radius: 15 km</option>
             <option value={25}>Radius: 25 km</option>
+            <option value={50}>Radius: 50 km</option>
+            <option value={100}>Radius: 100 km</option>
           </select>
 
           <span className="filter-divider" aria-hidden="true" />
@@ -93,7 +105,7 @@ export function FilterBar({
                 type="button"
                 className={`filter-chip blood-chip ${active ? 'active' : ''}`}
                 onClick={() => onBloodGroupChange(active ? null : group)}
-                title={`Filter by verified ${group} availability`}
+                title={`Prioritize blood banks with verified compatible stock for ${group}`}
               >
                 {group}
               </button>
@@ -102,12 +114,13 @@ export function FilterBar({
         </div>
       )}
 
-      {selectedBloodGroup && (
+      {selectedBloodGroup && verifiedCount === 0 && (
         <div className="inventory-notice-banner" role="status">
           <AlertTriangle size={15} style={{ flexShrink: 0 }} />
           <span>
-            Live verified <strong>{selectedBloodGroup}</strong> stock feeds are not connected yet.
-            Showing nearby real blood banks you can call directly to verify {selectedBloodGroup} availability.
+            No nearby registered blood banks have published verified{' '}
+            <strong>{selectedBloodGroup}</strong>-compatible inventory yet. Unregistered Google
+            Places facilities are still shown so you can call them directly.
           </span>
         </div>
       )}

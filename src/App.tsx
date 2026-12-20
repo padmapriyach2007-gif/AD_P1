@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Crosshair, Loader2, RefreshCw } from 'lucide-react';
 import type {
+  BackendHealth,
   BloodFacility,
   BloodGroup,
   Coordinates,
@@ -11,12 +12,24 @@ import type {
   NavTab,
   NotificationItem,
   PlaceSuggestion,
+  RequestResponseItem,
   RequestStatus,
   ToastMessage,
   UserProfile,
 } from './types/bloodlink';
-import { fetchNearbyFacilities } from './services/osm';
-import { haversineDistanceKm } from './services/geo';
+import {
+  createEmergencyRequestApi,
+  fetchBackendHealth,
+  fetchEmergencyRequestsApi,
+  fetchNearbyFacilitiesApi,
+  fetchPlaceDetailsApi,
+  fetchRegisteredDonorCountApi,
+  registerDonorApi,
+  reverseGeocodeApi,
+  textSearchPlacesApi,
+  updateEmergencyStatusApi,
+} from './services/api';
+import { getSocket } from './services/socket';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { TopNav } from './components/layout/TopNav';
@@ -25,52 +38,43 @@ import { BloodLinkMap } from './components/map/BloodLinkMap';
 import { FloatingSearchBar } from './components/map/FloatingSearchBar';
 import { FilterBar } from './components/map/FilterBar';
 import { StatsCards } from './components/map/StatsCards';
+import { NearbySidePanel } from './components/map/NearbySidePanel';
 import { FacilityCard } from './components/map/FacilityCard';
 import { FacilityDetailsModal } from './components/modals/FacilityDetailsModal';
 import { EmergencyRequestModal } from './components/modals/EmergencyRequestModal';
+import { BloodBankRegisterModal } from './components/modals/BloodBankRegisterModal';
 import { BloodBanksView } from './components/views/BloodBanksView';
 import { DonorDashboardView } from './components/views/DonorDashboardView';
 import { EmergencyRequestsView } from './components/views/EmergencyRequestsView';
 import { ProfileView } from './components/views/ProfileView';
 import { ToastStack } from './components/ui/Toast';
 
-const DEFAULT_CENTER: Coordinates = { lat: 12.9716, lng: 77.5946 };
-
 const DEFAULT_USER_PROFILE: UserProfile = {
   fullName: 'Guest User',
   email: '',
   phone: '',
   bloodGroup: 'O+',
-  defaultRadiusKm: 10,
+  defaultRadiusKm: 5,
   emergencyAlerts: true,
   donationReminders: true,
 };
 
 const DEFAULT_DONOR_PROFILE: DonorProfile = {
+  donorId: null,
   isRegistered: false,
   fullName: '',
   bloodGroup: 'O+',
   phone: '',
+  email: '',
   city: '',
+  country: '',
   age: '',
   weightKg: '',
   availableForEmergency: true,
+  consentNotifications: false,
   lastDonationDate: '',
   registeredAt: null,
 };
-
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'welcome-osm',
-    title: 'Live OpenStreetMap Mode Active',
-    message:
-      'Allow location access to discover real blood banks and hospitals around you. Stock levels are marked unverified until a live API is linked.',
-    createdAt: new Date().toISOString(),
-    read: false,
-    kind: 'info',
-    targetTab: 'home',
-  },
-];
 
 function createId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -79,48 +83,60 @@ function createId(prefix: string): string {
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
 
-  // Persisted user data (no fake blood banks, no fake stock, no fake requests)
   const [userProfile, setUserProfile] = useLocalStorage<UserProfile>(
-    'bloodlink_user_profile_v1',
+    'bloodlink_user_profile_v2',
     DEFAULT_USER_PROFILE,
   );
   const [donorProfile, setDonorProfile] = useLocalStorage<DonorProfile>(
-    'bloodlink_donor_profile_v1',
+    'bloodlink_donor_profile_v2',
     DEFAULT_DONOR_PROFILE,
   );
   const [donations, setDonations] = useLocalStorage<DonationRecord[]>(
-    'bloodlink_donations_v1',
+    'bloodlink_donations_v2',
     [],
   );
-  const [requests, setRequests] = useLocalStorage<EmergencyRequest[]>(
-    'bloodlink_requests_v1',
+  const [localRequests, setLocalRequests] = useLocalStorage<EmergencyRequest[]>(
+    'bloodlink_requests_v2',
     [],
   );
+  const [serverRequests, setServerRequests] = useState<EmergencyRequest[]>([]);
   const [notifications, setNotifications] = useLocalStorage<NotificationItem[]>(
-    'bloodlink_notifications_v1',
-    INITIAL_NOTIFICATIONS,
+    'bloodlink_notifications_v2',
+    [],
   );
 
-  // Map & real OpenStreetMap state
-  const [mapCenter, setMapCenter] = useState<Coordinates>(DEFAULT_CENTER);
+  // Global location state — NO hardcoded city!
+  const [mapCenter, setMapCenter] = useState<Coordinates | null>(null);
   const [mapZoom, setMapZoom] = useState<number>(13);
   const [flyTrigger, setFlyTrigger] = useState<number>(0);
-  const [searchLabel, setSearchLabel] = useState<string>('Bengaluru (default view)');
-  const [radiusKm, setRadiusKm] = useState<number>(userProfile.defaultRadiusKm || 10);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [filtersOpen, setFiltersOpen] = useState<boolean>(true);
+  const [currentCity, setCurrentCity] = useState<string | null>(null);
+  const [currentCountry, setCurrentCountry] = useState<string | null>(null);
+  const [locationLabel, setLocationLabel] = useState<string | null>(null);
+
+  const [requestedRadiusKm, setRequestedRadiusKm] = useState<number>(userProfile.defaultRadiusKm || 5);
+  const [effectiveRadiusKm, setEffectiveRadiusKm] = useState<number>(userProfile.defaultRadiusKm || 5);
+  const [expandedFromKm, setExpandedFromKm] = useState<number | null>(null);
+  const [usedRoutesApi, setUsedRoutesApi] = useState<boolean>(false);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [sidePanelOpen, setSidePanelOpen] = useState(true);
   const [filterCategory, setFilterCategory] = useState<MapFilterCategory>('all_facilities');
   const [selectedBloodGroup, setSelectedBloodGroup] = useState<BloodGroup | null>(null);
 
   const [facilities, setFacilities] = useState<BloodFacility[]>([]);
-  const [isFetchingFacilities, setIsFetchingFacilities] = useState<boolean>(false);
+  const [isFetchingFacilities, setIsFetchingFacilities] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedFacility, setSelectedFacility] = useState<BloodFacility | null>(null);
 
-  // Modals & Toasts
+  const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null);
+  const [donorNetworkCount, setDonorNetworkCount] = useState<number>(0);
+
   const [detailsFacility, setDetailsFacility] = useState<BloodFacility | null>(null);
-  const [requestModalOpen, setRequestModalOpen] = useState<boolean>(false);
+  const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestPrefill, setRequestPrefill] = useState<BloodFacility | null>(null);
+  const [registerBankOpen, setRegisterBankOpen] = useState(false);
+  const [registerBankPrefill, setRegisterBankPrefill] = useState<BloodFacility | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const fetchAbortRef = useRef<AbortController | null>(null);
@@ -132,7 +148,7 @@ export default function App() {
       setToasts((prev) => [{ id, title, description, tone }, ...prev].slice(0, 4));
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
+      }, 4600);
     },
     [],
   );
@@ -148,14 +164,138 @@ export default function App() {
             read: false,
           },
           ...prev,
-        ].slice(0, 25),
+        ].slice(0, 30),
       );
     },
     [setNotifications],
   );
 
-  const loadFacilities = useCallback(
-    async (center: Coordinates, radKm: number) => {
+  // Merge server DB requests with any offline local requests
+  const allRequests = useMemo(() => {
+    return backendHealth?.database.connected ? serverRequests : localRequests;
+  }, [backendHealth?.database.connected, localRequests, serverRequests]);
+
+  // Initial backend health + live data check
+  useEffect(() => {
+    fetchBackendHealth()
+      .then((health) => {
+        setBackendHealth(health);
+        if (health.database.connected) {
+          fetchEmergencyRequestsApi()
+            .then(setServerRequests)
+            .catch(() => {});
+          fetchRegisteredDonorCountApi()
+            .then(setDonorNetworkCount)
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        setBackendHealth(null);
+      });
+  }, []);
+
+  // Socket.IO real-time updates
+  useEffect(() => {
+    const socket = getSocket();
+
+    const onCreated = (req: EmergencyRequest) => {
+      const normalized: EmergencyRequest = { ...req, source: 'server', responses: req.responses ?? [] };
+      setServerRequests((prev) => {
+        if (prev.some((item) => item.id === normalized.id)) return prev;
+        return [normalized, ...prev];
+      });
+      if (userProfile.emergencyAlerts) {
+        addNotification({
+          title: `${req.urgency} ${req.bloodGroup} Request`,
+          message: `${req.unitsNeeded} unit(s) needed at ${req.hospitalName}.`,
+          kind: 'emergency',
+          targetTab: 'emergency',
+        });
+      }
+    };
+
+    const onUpdated = (payload: { id: string; status: RequestStatus }) => {
+      setServerRequests((prev) =>
+        prev.map((r) => (r.id === payload.id ? { ...r, status: payload.status } : r)),
+      );
+    };
+
+    const onResponse = (resp: RequestResponseItem) => {
+      setServerRequests((prev) =>
+        prev.map((r) =>
+          r.id === resp.requestId
+            ? { ...r, responses: [resp, ...(r.responses ?? [])] }
+            : r,
+        ),
+      );
+      addNotification({
+        title: `Blood Bank Response Received`,
+        message: `${resp.responderName} responded (${resp.status}).`,
+        kind: 'emergency',
+        targetTab: 'emergency',
+      });
+    };
+
+    const onInventoryUpdated = (payload: { bloodBankName: string }) => {
+      addNotification({
+        title: 'Verified Inventory Updated',
+        message: `${payload.bloodBankName} published updated live stock.`,
+        kind: 'inventory',
+        targetTab: 'home',
+      });
+      if (mapCenter) {
+        void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup);
+      }
+    };
+
+    const onDonorAlert = (payload: { bloodGroup: string; hospitalName: string; distanceKm: number }) => {
+      pushToast(
+        `Urgent ${payload.bloodGroup} donor match`,
+        `${payload.hospitalName} (~${payload.distanceKm.toFixed(1)} km away)`,
+        'warning',
+      );
+      addNotification({
+        title: `Compatible ${payload.bloodGroup} Match Nearby`,
+        message: `${payload.hospitalName} (~${payload.distanceKm.toFixed(1)} km away).`,
+        kind: 'donor',
+        targetTab: 'emergency',
+      });
+    };
+
+    socket.on('emergency:created', onCreated);
+    socket.on('emergency:updated', onUpdated);
+    socket.on('emergency:response', onResponse);
+    socket.on('inventory:updated', onInventoryUpdated);
+    socket.on('donor:notification', onDonorAlert);
+
+    if (donorProfile.donorId) {
+      socket.emit('join:donor', donorProfile.donorId);
+    }
+
+    return () => {
+      socket.off('emergency:created', onCreated);
+      socket.off('emergency:updated', onUpdated);
+      socket.off('emergency:response', onResponse);
+      socket.off('inventory:updated', onInventoryUpdated);
+      socket.off('donor:notification', onDonorAlert);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [donorProfile.donorId, userProfile.emergencyAlerts, mapCenter, requestedRadiusKm, selectedBloodGroup]);
+
+  const resolveCityCountry = useCallback(async (coords: Coordinates) => {
+    try {
+      const geoInfo = await reverseGeocodeApi(coords);
+      setCurrentCity(geoInfo.city);
+      setCurrentCountry(geoInfo.country);
+      const label = [geoInfo.city, geoInfo.country].filter(Boolean).join(', ');
+      if (label) setLocationLabel(label);
+    } catch {
+      setLocationLabel(`${coords.lat.toFixed(3)}, ${coords.lng.toFixed(3)}`);
+    }
+  }, []);
+
+  const loadNearby = useCallback(
+    async (center: Coordinates, radKm: number, bloodGroup: BloodGroup | null) => {
       fetchAbortRef.current?.abort();
       const controller = new AbortController();
       fetchAbortRef.current = controller;
@@ -164,16 +304,27 @@ export default function App() {
       setFetchError(null);
 
       try {
-        const result = await fetchNearbyFacilities(center, radKm, controller.signal);
+        const res = await fetchNearbyFacilitiesApi({
+          lat: center.lat,
+          lng: center.lng,
+          radiusKm: radKm,
+          autoExpand: radKm <= 10,
+          bloodGroup,
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) return;
-        setFacilities(result.facilities);
+
+        setFacilities(res.facilities);
+        setEffectiveRadiusKm(res.effectiveRadiusKm);
+        setExpandedFromKm(res.expanded ? res.requestedRadiusKm : null);
+        setUsedRoutesApi(res.usedRoutesApi);
       } catch (err) {
         if (controller.signal.aborted) return;
-        const msg =
+        setFetchError(
           err instanceof Error
             ? err.message
-            : 'Could not load nearby blood banks from OpenStreetMap.';
-        setFetchError(msg);
+            : 'Unable to fetch nearby blood banks from backend Google Places proxy.',
+        );
       } finally {
         if (!controller.signal.aborted) {
           setIsFetchingFacilities(false);
@@ -183,24 +334,14 @@ export default function App() {
     [],
   );
 
-  // Trigger live facility lookup whenever center or radius changes
+  // Trigger discovery whenever real center / radius / bloodGroup changes
   useEffect(() => {
-    void loadFacilities(mapCenter, radiusKm);
+    if (!mapCenter) return;
+    void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup);
     return () => {
       fetchAbortRef.current?.abort();
     };
-  }, [loadFacilities, mapCenter, radiusKm]);
-
-  // Recalculate distances if user grants live GPS location
-  const facilitiesWithDistance = useMemo(() => {
-    const ref = geo.coords ?? mapCenter;
-    return facilities
-      .map((item) => ({
-        ...item,
-        distanceKm: haversineDistanceKm(ref, item.coords),
-      }))
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [facilities, geo.coords, mapCenter]);
+  }, [loadNearby, mapCenter, requestedRadiusKm, selectedBloodGroup]);
 
   const handleUseCurrentLocation = useCallback(
     (silent = false) => {
@@ -208,24 +349,24 @@ export default function App() {
         (coords) => {
           setMapCenter(coords);
           setMapZoom(13);
-          setSearchLabel('your current location');
           setFlyTrigger((n) => n + 1);
           setSelectedFacility(null);
+          void resolveCityCountry(coords);
           if (!silent) {
-            pushToast('Location updated', 'Loading real blood banks & hospitals near you.', 'success');
+            pushToast('GPS location detected', 'Searching nearby hospitals & blood banks.', 'success');
           }
         },
         (message) => {
           if (!silent) {
-            pushToast('Location unavailable', message, 'warning');
+            pushToast('Location access needed', message, 'warning');
           }
         },
       );
     },
-    [geo, pushToast],
+    [geo, pushToast, resolveCityCountry],
   );
 
-  // Automatically ask for user location once on startup
+  // Auto-request browser geolocation once on load (NO hardcoded city fallback)
   const didAutoLocate = useRef(false);
   useEffect(() => {
     if (didAutoLocate.current) return;
@@ -233,59 +374,52 @@ export default function App() {
     handleUseCurrentLocation(true);
   }, [handleUseCurrentLocation]);
 
-  // Derived counts
-  const bloodBankCount = useMemo(
-    () => facilitiesWithDistance.filter((f) => f.kind !== 'hospital').length,
-    [facilitiesWithDistance],
-  );
-  const hospitalCount = useMemo(
-    () => facilitiesWithDistance.filter((f) => f.kind === 'hospital').length,
-    [facilitiesWithDistance],
-  );
-  const nearbyCount = useMemo(
-    () => facilitiesWithDistance.filter((f) => f.distanceKm <= 5).length,
-    [facilitiesWithDistance],
-  );
-  const activeRequestsCount = useMemo(
-    () => requests.filter((r) => r.status === 'Active').length,
-    [requests],
-  );
-  const verifiedBloodGroupCount = useMemo(() => {
-    const groups = new Set<BloodGroup>();
-    for (const f of facilitiesWithDistance) {
-      if (f.verifiedInventory) {
-        (Object.keys(f.verifiedInventory) as BloodGroup[]).forEach((g) => {
-          if ((f.verifiedInventory?.[g] ?? 0) > 0) groups.add(g);
-        });
-      }
+  const handleSelectSuggestion = async (suggestion: PlaceSuggestion) => {
+    try {
+      const place = await fetchPlaceDetailsApi(suggestion.placeId, geo.coords ?? mapCenter);
+      setMapCenter(place.coords);
+      setMapZoom(13);
+      setFlyTrigger((n) => n + 1);
+      setSelectedFacility(place.types.includes('locality') || place.types.includes('country') ? null : place);
+      const label = [place.city, place.country].filter(Boolean).join(', ') || suggestion.mainText;
+      setLocationLabel(label);
+      setCurrentCity(place.city);
+      setCurrentCountry(place.country);
+    } catch (err) {
+      pushToast('Place lookup failed', err instanceof Error ? err.message : undefined, 'error');
     }
-    return groups.size;
-  }, [facilitiesWithDistance]);
-
-  const filteredMapFacilities = useMemo(() => {
-    return facilitiesWithDistance.filter((item) => {
-      if (selectedBloodGroup && item.kind === 'hospital') return false;
-      if (filterCategory === 'all_blood_banks') return item.kind !== 'hospital';
-      if (filterCategory === 'hospitals') return item.kind === 'hospital';
-      if (filterCategory === 'nearby') return item.distanceKm <= 5;
-      return true;
-    });
-  }, [facilitiesWithDistance, filterCategory, selectedBloodGroup]);
-
-  const handleSelectPlace = (place: PlaceSuggestion) => {
-    setMapCenter(place.coords);
-    setMapZoom(13);
-    setFlyTrigger((n) => n + 1);
-    setSearchLabel(place.shortTitle);
-    setSelectedFacility(null);
-    pushToast(`Moved map to ${place.shortTitle}`, 'Fetching real nearby blood banks…', 'info');
   };
 
-  const handlePickMapCenter = (coords: Coordinates) => {
-    setMapCenter(coords);
-    setSearchLabel(`${coords.lat.toFixed(3)}, ${coords.lng.toFixed(3)}`);
+  const handleSearchTextSubmit = async (query: string) => {
+    try {
+      const matches = await textSearchPlacesApi(query, geo.coords ?? mapCenter);
+      if (matches.length === 0) {
+        pushToast('No results found', `Could not locate "${query}" via Google Places.`, 'warning');
+        return;
+      }
+      const top = matches[0];
+      setMapCenter(top.coords);
+      setMapZoom(13);
+      setFlyTrigger((n) => n + 1);
+      setSelectedFacility(top);
+      setLocationLabel([top.city, top.country].filter(Boolean).join(', ') || top.name);
+      void resolveCityCountry(top.coords);
+    } catch (err) {
+      pushToast('Search error', err instanceof Error ? err.message : undefined, 'error');
+    }
+  };
+
+  const handleSearchThisArea = (center: Coordinates) => {
+    setMapCenter(center);
     setSelectedFacility(null);
-    pushToast('Search area updated', 'Loading blood banks near selected point.', 'info');
+    void resolveCityCountry(center);
+  };
+
+  const handlePickManualLocation = (coords: Coordinates) => {
+    setMapCenter(coords);
+    setSelectedFacility(null);
+    void resolveCityCountry(coords);
+    pushToast('Search center moved', 'Discovering blood banks around pinned coordinates.', 'info');
   };
 
   const handleShowOnMap = (facility: BloodFacility) => {
@@ -296,91 +430,157 @@ export default function App() {
     setFlyTrigger((n) => n + 1);
   };
 
+  const handleExpandRadius = () => {
+    const steps = [5, 10, 25, 50, 100];
+    const next = steps.find((s) => s > effectiveRadiusKm) ?? 100;
+    setRequestedRadiusKm(next);
+  };
+
+  // Counts & filtered list
+  const bloodBankCount = useMemo(() => facilities.filter((f) => f.kind !== 'hospital').length, [facilities]);
+  const hospitalCount = useMemo(() => facilities.filter((f) => f.kind === 'hospital').length, [facilities]);
+  const nearbyCount = useMemo(() => facilities.filter((f) => f.distanceKm <= 5).length, [facilities]);
+  const verifiedCount = useMemo(() => facilities.filter((f) => f.inventoryState === 'verified').length, [facilities]);
+  const activeRequestsCount = useMemo(
+    () => allRequests.filter((r) => r.status === 'Active').length,
+    [allRequests],
+  );
+  const verifiedBloodGroupCount = useMemo(() => {
+    const groups = new Set<BloodGroup>();
+    for (const f of facilities) {
+      for (const inv of f.inventory) {
+        if (inv.status === 'verified' && inv.unitsAvailable > 0) groups.add(inv.bloodGroup);
+      }
+    }
+    return groups.size;
+  }, [facilities]);
+
+  const filteredFacilities = useMemo(() => {
+    return facilities.filter((item) => {
+      if (filterCategory === 'all_blood_banks') return item.kind !== 'hospital';
+      if (filterCategory === 'hospitals') return item.kind === 'hospital';
+      if (filterCategory === 'nearby') return item.distanceKm <= 5;
+      if (filterCategory === 'verified_only') return item.inventoryState === 'verified';
+      return true;
+    });
+  }, [facilities, filterCategory]);
+
   const handleOpenRequestModal = (facility?: BloodFacility | null) => {
     setRequestPrefill(facility ?? selectedFacility ?? null);
     setRequestModalOpen(true);
   };
 
-  const handleSubmitRequest = (
-    payload: Omit<EmergencyRequest, 'id' | 'status' | 'createdAt'>,
-  ) => {
-    const newRequest: EmergencyRequest = {
-      ...payload,
-      id: createId('req'),
-      status: 'Active',
-      createdAt: new Date().toISOString(),
-    };
-    setRequests((prev) => [newRequest, ...prev]);
-
-    if (userProfile.emergencyAlerts) {
-      addNotification({
-        title: `${payload.urgency} ${payload.bloodGroup} Request Saved`,
-        message: `${payload.unitsNeeded} unit(s) for ${payload.hospitalName}. Saved locally in Emergency Requests.`,
-        kind: 'emergency',
-        targetTab: 'emergency',
+  const handleSubmitRequest = async (payload: {
+    patientName: string;
+    bloodGroup: BloodGroup;
+    unitsNeeded: number;
+    urgency: 'Critical' | 'Urgent' | 'Scheduled';
+    hospitalName: string;
+    hospitalPlaceId?: string | null;
+    locationText: string;
+    coords: Coordinates | null;
+    contactPhone: string;
+    notes: string;
+  }) => {
+    if (backendHealth?.database.connected && payload.coords) {
+      const res = await createEmergencyRequestApi({
+        ...payload,
+        city: currentCity,
+        country: currentCountry,
+        lat: payload.coords.lat,
+        lng: payload.coords.lng,
+        matchRadiusKm: Math.max(25, effectiveRadiusKm),
       });
+      pushToast(
+        'Emergency dispatched globally',
+        `Notified ${res.matchedDonorCount} eligible donor(s) & ${res.matchedBloodBanks.length} registered bank(s).`,
+        'success',
+      );
+      return;
     }
 
+    const localReq: EmergencyRequest = {
+      id: createId('req'),
+      patientName: payload.patientName,
+      bloodGroup: payload.bloodGroup,
+      unitsNeeded: payload.unitsNeeded,
+      urgency: payload.urgency,
+      hospitalName: payload.hospitalName,
+      hospitalPlaceId: payload.hospitalPlaceId,
+      locationText: payload.locationText,
+      city: currentCity,
+      country: currentCountry,
+      coords: payload.coords ?? undefined,
+      contactPhone: payload.contactPhone,
+      notes: payload.notes,
+      status: 'Active',
+      createdAt: new Date().toISOString(),
+      source: 'local',
+    };
+    setLocalRequests((prev) => [localReq, ...prev]);
+    addNotification({
+      title: `${payload.urgency} ${payload.bloodGroup} Request Saved (Local)`,
+      message: `${payload.unitsNeeded} unit(s) at ${payload.hospitalName}. Connect PostgreSQL for live donor dispatch.`,
+      kind: 'emergency',
+      targetTab: 'emergency',
+    });
     pushToast(
-      'Emergency request created',
-      `${payload.bloodGroup} (${payload.unitsNeeded} unit${payload.unitsNeeded > 1 ? 's' : ''}) at ${payload.hospitalName}.`,
-      'success',
+      'Saved locally (DB offline)',
+      'Configure PostgreSQL in server/.env to notify nearby donors & blood banks in real time.',
+      'warning',
     );
   };
 
-  const handleUpdateRequestStatus = (id: string, status: RequestStatus) => {
-    setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+  const handleUpdateRequestStatus = async (id: string, status: RequestStatus) => {
+    if (backendHealth?.database.connected) {
+      try {
+        await updateEmergencyStatusApi(id, status);
+      } catch (err) {
+        pushToast('Update failed', err instanceof Error ? err.message : undefined, 'error');
+        return;
+      }
+    } else {
+      setLocalRequests((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+    }
     pushToast(`Request marked ${status}`, undefined, status === 'Fulfilled' ? 'success' : 'info');
   };
 
-  const handleSaveDonor = (profile: DonorProfile) => {
-    setDonorProfile(profile);
+  const handleSaveDonor = async (profile: DonorProfile) => {
+    let donorId = profile.donorId;
+    if (backendHealth?.database.connected) {
+      const res = await registerDonorApi(profile, geo.coords ?? mapCenter);
+      donorId = res.donor.id;
+      getSocket().emit('join:donor', donorId);
+      fetchRegisteredDonorCountApi()
+        .then(setDonorNetworkCount)
+        .catch(() => {});
+      pushToast('Donor registered in PostgreSQL', 'Subscribed to real-time compatible alerts.', 'success');
+    } else {
+      pushToast('Donor saved locally', 'Connect PostgreSQL to join the live donor network.', 'warning');
+    }
+    setDonorProfile({ ...profile, donorId });
     setUserProfile((prev) => ({
       ...prev,
       fullName: profile.fullName || prev.fullName,
       bloodGroup: profile.bloodGroup,
       phone: profile.phone || prev.phone,
     }));
-    addNotification({
-      title: 'Donor Profile Active',
-      message: `Registered locally as a ${profile.bloodGroup} donor.`,
-      kind: 'donor',
-      targetTab: 'donor',
-    });
-    pushToast('Donor profile saved', `Blood group ${profile.bloodGroup} updated locally.`, 'success');
-  };
-
-  const handleAddDonation = (record: Omit<DonationRecord, 'id'>) => {
-    setDonations((prev) => [{ ...record, id: createId('don') }, ...prev].sort((a, b) => b.date.localeCompare(a.date)));
-    setDonorProfile((prev) => ({
-      ...prev,
-      lastDonationDate:
-        !prev.lastDonationDate || record.date > prev.lastDonationDate
-          ? record.date
-          : prev.lastDonationDate,
-    }));
-    pushToast('Donation logged', 'Eligibility cooldown timer updated.', 'success');
-  };
-
-  const handleDeleteDonation = (id: string) => {
-    setDonations((prev) => prev.filter((d) => d.id !== id));
-    pushToast('Donation record removed', undefined, 'info');
-  };
-
-  const handleSaveUserProfile = (profile: UserProfile) => {
-    setUserProfile(profile);
-    setRadiusKm(profile.defaultRadiusKm);
-    pushToast('Preferences saved', undefined, 'success');
   };
 
   const handleClearLocalData = () => {
-    setRequests([]);
+    setLocalRequests([]);
     setDonations([]);
     setDonorProfile(DEFAULT_DONOR_PROFILE);
     setUserProfile(DEFAULT_USER_PROFILE);
-    setNotifications(INITIAL_NOTIFICATIONS);
-    pushToast('Local data cleared', 'All browser-saved profiles and requests were reset.', 'warning');
+    setNotifications([]);
+    pushToast('Local preferences cleared', undefined, 'info');
   };
+
+  const registeredDonorsDisplay = backendHealth?.database.connected
+    ? donorNetworkCount
+    : donorProfile.isRegistered
+      ? 1
+      : 0;
 
   return (
     <div className="app-shell">
@@ -388,122 +588,170 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         notifications={notifications}
-        onMarkAllRead={() =>
-          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-        }
+        onMarkAllRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
         onMarkRead={(id) =>
-          setNotifications((prev) =>
-            prev.map((n) => (n.id === id ? { ...n, read: true } : n)),
-          )
+          setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
         }
         activeRequestsCount={activeRequestsCount}
         isFetchingMap={isFetchingFacilities}
-        facilityCount={facilitiesWithDistance.length}
+        facilityCount={facilities.length}
         userProfile={userProfile}
       />
 
       <main className="app-main">
         {activeTab === 'home' && (
           <div className="map-dashboard">
-            <BloodLinkMap
-              center={mapCenter}
-              zoom={mapZoom}
-              userLocation={geo.coords}
-              facilities={filteredMapFacilities}
+            <NearbySidePanel
+              open={sidePanelOpen}
+              onToggleOpen={() => setSidePanelOpen((prev) => !prev)}
+              facilities={filteredFacilities}
               selectedFacilityId={selectedFacility?.id ?? null}
-              onSelectFacility={setSelectedFacility}
-              onClearSelection={() => setSelectedFacility(null)}
-              onPickMapCenter={handlePickMapCenter}
-              flyTrigger={flyTrigger}
+              selectedBloodGroup={selectedBloodGroup}
+              effectiveRadiusKm={effectiveRadiusKm}
+              expandedFromKm={expandedFromKm}
+              usedRoutesApi={usedRoutesApi}
+              locationLabel={locationLabel}
+              isLoading={isFetchingFacilities}
+              userLocation={geo.coords}
+              onSelectFacility={handleShowOnMap}
+              onExpandRadius={handleExpandRadius}
+              onOpenRegisterBank={(fac) => {
+                setRegisterBankPrefill(fac ?? null);
+                setRegisterBankOpen(true);
+              }}
             />
 
-            <div className="map-top-overlay">
-              <FloatingSearchBar
-                query={searchQuery}
-                onQueryChange={setSearchQuery}
-                facilities={facilitiesWithDistance}
-                onSelectFacility={handleShowOnMap}
-                onSelectPlace={handleSelectPlace}
-                onUseCurrentLocation={() => handleUseCurrentLocation(false)}
-                isLocating={geo.status === 'requesting'}
-                filtersOpen={filtersOpen}
-                onToggleFilters={() => setFiltersOpen((prev) => !prev)}
-                onRequestBlood={() => handleOpenRequestModal(selectedFacility)}
-              />
-
-              <FilterBar
-                visible={filtersOpen}
-                category={filterCategory}
-                onCategoryChange={setFilterCategory}
-                selectedBloodGroup={selectedBloodGroup}
-                onBloodGroupChange={setSelectedBloodGroup}
-                radiusKm={radiusKm}
-                onRadiusChange={setRadiusKm}
-                bloodBankCount={bloodBankCount}
-                hospitalCount={hospitalCount}
-                nearbyCount={nearbyCount}
-              />
-
-              {/* Compact stats strip renders inside top overlay on mobile via CSS */}
-              <StatsCards
-                bloodBankCount={bloodBankCount}
-                hospitalCount={hospitalCount}
-                activeRequestsCount={activeRequestsCount}
-                verifiedBloodGroupCount={verifiedBloodGroupCount}
-                registeredDonorsCount={donorProfile.isRegistered ? 1 : 0}
-                onNavigate={setActiveTab}
-                onRequestBlood={() => handleOpenRequestModal(null)}
-              />
-            </div>
-
-            {isFetchingFacilities && (
-              <div className="map-loading-pill" role="status">
-                <Loader2 size={15} className="spin" />
-                Loading real blood banks near {searchLabel}…
-              </div>
-            )}
-
-            {!isFetchingFacilities && fetchError && (
-              <div className="map-error-banner" role="alert">
-                <AlertTriangle size={17} color="#d92332" style={{ flexShrink: 0 }} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <strong>Map data temporarily unreachable</strong>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--color-slate)' }}>
-                    {fetchError}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void loadFacilities(mapCenter, radiusKm)}
-                >
-                  <RefreshCw size={13} />
-                  Retry
-                </button>
-              </div>
-            )}
-
-            {selectedFacility && (
-              <FacilityCard
-                facility={selectedFacility}
+            <div className="map-canvas-area">
+              <BloodLinkMap
+                center={mapCenter}
+                zoom={mapZoom}
                 userLocation={geo.coords}
-                onClose={() => setSelectedFacility(null)}
-                onViewDetails={setDetailsFacility}
-                onRequestHere={(fac) => handleOpenRequestModal(fac)}
+                facilities={filteredFacilities}
+                selectedFacilityId={selectedFacility?.id ?? null}
+                onSelectFacility={setSelectedFacility}
+                onClearSelection={() => setSelectedFacility(null)}
+                onSearchThisArea={handleSearchThisArea}
+                onPickManualLocation={handlePickManualLocation}
+                flyTrigger={flyTrigger}
+                hasSelectedFacility={Boolean(selectedFacility)}
               />
-            )}
+
+              <div className="map-top-overlay">
+                <FloatingSearchBar
+                  query={searchQuery}
+                  onQueryChange={setSearchQuery}
+                  locationBias={geo.coords ?? mapCenter}
+                  currentLocationLabel={locationLabel}
+                  facilities={facilities}
+                  onSelectFacility={handleShowOnMap}
+                  onSelectSuggestion={(s) => void handleSelectSuggestion(s)}
+                  onSearchTextSubmit={(q) => void handleSearchTextSubmit(q)}
+                  onUseCurrentLocation={() => handleUseCurrentLocation(false)}
+                  isLocating={geo.status === 'requesting'}
+                  filtersOpen={filtersOpen}
+                  onToggleFilters={() => setFiltersOpen((prev) => !prev)}
+                  onRequestBlood={() => handleOpenRequestModal(selectedFacility)}
+                />
+
+                <FilterBar
+                  visible={filtersOpen}
+                  category={filterCategory}
+                  onCategoryChange={setFilterCategory}
+                  selectedBloodGroup={selectedBloodGroup}
+                  onBloodGroupChange={setSelectedBloodGroup}
+                  radiusKm={requestedRadiusKm}
+                  onRadiusChange={setRequestedRadiusKm}
+                  bloodBankCount={bloodBankCount}
+                  hospitalCount={hospitalCount}
+                  nearbyCount={nearbyCount}
+                  verifiedCount={verifiedCount}
+                />
+
+                <StatsCards
+                  bloodBankCount={bloodBankCount}
+                  hospitalCount={hospitalCount}
+                  activeRequestsCount={activeRequestsCount}
+                  verifiedBloodGroupCount={verifiedBloodGroupCount}
+                  registeredDonorsCount={registeredDonorsDisplay}
+                  onNavigate={setActiveTab}
+                  onRequestBlood={() => handleOpenRequestModal(null)}
+                />
+              </div>
+
+              {/* Permission denied / waiting banner (NO hardcoded city fallback!) */}
+              {!mapCenter && (geo.status === 'denied' || geo.status === 'unavailable' || geo.status === 'error') && (
+                <div className="map-error-banner" role="alert">
+                  <Crosshair size={17} color="#d92332" style={{ flexShrink: 0 }} />
+                  <div style={{ flex: 1 }}>
+                    <strong>Location access unavailable</strong>
+                    <div style={{ fontSize: '0.73rem', color: 'var(--color-slate)' }}>
+                      {geo.errorMessage || 'Search any city or country above to explore blood banks worldwide.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => handleUseCurrentLocation(false)}
+                  >
+                    Retry GPS
+                  </button>
+                </div>
+              )}
+
+              {isFetchingFacilities && (
+                <div className="map-loading-pill" role="status">
+                  <Loader2 size={15} className="spin" />
+                  Searching Google Places near {locationLabel || 'location'}…
+                </div>
+              )}
+
+              {!isFetchingFacilities && fetchError && (
+                <div className="map-error-banner" role="alert">
+                  <AlertTriangle size={17} color="#d92332" style={{ flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong>Discovery service unavailable</strong>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--color-slate)' }}>{fetchError}</div>
+                  </div>
+                  {mapCenter && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup)}
+                    >
+                      <RefreshCw size={13} /> Retry
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {selectedFacility && (
+                <FacilityCard
+                  facility={selectedFacility}
+                  userLocation={geo.coords}
+                  onClose={() => setSelectedFacility(null)}
+                  onViewDetails={setDetailsFacility}
+                  onRequestHere={(fac) => handleOpenRequestModal(fac)}
+                />
+              )}
+            </div>
           </div>
         )}
 
         {activeTab === 'blood_banks' && (
           <BloodBanksView
-            facilities={facilitiesWithDistance}
+            facilities={facilities}
             userLocation={geo.coords}
-            searchLabel={searchLabel}
+            searchLabel={locationLabel || 'your area'}
             isLoading={isFetchingFacilities}
-            onRefresh={() => void loadFacilities(mapCenter, radiusKm)}
+            onRefresh={() => {
+              if (mapCenter) void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup);
+            }}
             onShowOnMap={handleShowOnMap}
             onViewDetails={setDetailsFacility}
+            onOpenRegisterBank={(fac) => {
+              setRegisterBankPrefill(fac ?? null);
+              setRegisterBankOpen(true);
+            }}
           />
         )}
 
@@ -512,28 +760,38 @@ export default function App() {
             donorProfile={donorProfile}
             onSaveDonor={handleSaveDonor}
             donations={donations}
-            onAddDonation={handleAddDonation}
-            onDeleteDonation={handleDeleteDonation}
-            facilities={facilitiesWithDistance}
+            onAddDonation={(record) => {
+              setDonations((prev) => [{ ...record, id: createId('don') }, ...prev]);
+              setDonorProfile((prev) => ({ ...prev, lastDonationDate: record.date }));
+              pushToast('Donation logged', 'Eligibility cooldown updated.', 'success');
+            }}
+            onDeleteDonation={(id) => setDonations((prev) => prev.filter((d) => d.id !== id))}
+            facilities={facilities}
             userLocation={geo.coords}
-            requests={requests}
+            requests={allRequests}
             onShowOnMap={handleShowOnMap}
           />
         )}
 
         {activeTab === 'emergency' && (
           <EmergencyRequestsView
-            requests={requests}
+            requests={allRequests}
             onOpenNewRequest={() => handleOpenRequestModal(null)}
-            onUpdateStatus={handleUpdateRequestStatus}
+            onUpdateStatus={(id, status) => void handleUpdateRequestStatus(id, status)}
+            onResponseSaved={(msg) => pushToast('Response sent', msg, 'success')}
           />
         )}
 
         {activeTab === 'profile' && (
           <ProfileView
             profile={userProfile}
-            onSaveProfile={handleSaveUserProfile}
+            onSaveProfile={(next) => {
+              setUserProfile(next);
+              setRequestedRadiusKm(next.defaultRadiusKm);
+              pushToast('Preferences saved', undefined, 'success');
+            }}
             geoStatus={geo.status}
+            backendHealth={backendHealth}
             onRequestLocation={() => handleUseCurrentLocation(false)}
             onClearLocalData={handleClearLocalData}
           />
@@ -551,16 +809,34 @@ export default function App() {
         userLocation={geo.coords}
         onClose={() => setDetailsFacility(null)}
         onRequestHere={(fac) => handleOpenRequestModal(fac)}
+        onRegisterBank={(fac) => {
+          setRegisterBankPrefill(fac);
+          setRegisterBankOpen(true);
+        }}
         onCopySuccess={(msg) => pushToast(msg, undefined, 'success')}
       />
 
       <EmergencyRequestModal
         open={requestModalOpen}
         prefillFacility={requestPrefill}
+        currentCoords={geo.coords ?? mapCenter}
+        currentLocationLabel={locationLabel}
+        nearbyFacilities={facilities}
         defaultBloodGroup={userProfile.bloodGroup}
         defaultPhone={userProfile.phone}
         onClose={() => setRequestModalOpen(false)}
         onSubmit={handleSubmitRequest}
+      />
+
+      <BloodBankRegisterModal
+        open={registerBankOpen}
+        prefillFacility={registerBankPrefill}
+        defaultCoords={geo.coords ?? mapCenter}
+        onClose={() => setRegisterBankOpen(false)}
+        onRegistered={(msg) => {
+          pushToast('Verified portal updated', msg, 'success');
+          if (mapCenter) void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup);
+        }}
       />
 
       <ToastStack

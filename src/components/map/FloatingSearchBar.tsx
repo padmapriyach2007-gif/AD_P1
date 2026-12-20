@@ -10,16 +10,19 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import type { BloodFacility, PlaceSuggestion } from '../../types/bloodlink';
+import type { BloodFacility, Coordinates, PlaceSuggestion } from '../../types/bloodlink';
 import { formatDistance } from '../../services/geo';
-import { searchPlaces } from '../../services/osm';
+import { autocompletePlacesApi } from '../../services/api';
 
 interface FloatingSearchBarProps {
   query: string;
   onQueryChange: (q: string) => void;
+  locationBias: Coordinates | null;
+  currentLocationLabel: string | null;
   facilities: BloodFacility[];
   onSelectFacility: (facility: BloodFacility) => void;
-  onSelectPlace: (place: PlaceSuggestion) => void;
+  onSelectSuggestion: (suggestion: PlaceSuggestion) => void;
+  onSearchTextSubmit: (query: string) => void;
   onUseCurrentLocation: () => void;
   isLocating: boolean;
   filtersOpen: boolean;
@@ -30,9 +33,12 @@ interface FloatingSearchBarProps {
 export function FloatingSearchBar({
   query,
   onQueryChange,
+  locationBias,
+  currentLocationLabel,
   facilities,
   onSelectFacility,
-  onSelectPlace,
+  onSelectSuggestion,
+  onSearchTextSubmit,
   onUseCurrentLocation,
   isLocating,
   filtersOpen,
@@ -40,8 +46,8 @@ export function FloatingSearchBar({
   onRequestBlood,
 }: FloatingSearchBarProps) {
   const [focused, setFocused] = useState(false);
-  const [placeResults, setPlaceResults] = useState<PlaceSuggestion[]>([]);
-  const [searchingPlaces, setSearchingPlaces] = useState(false);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [searching, setSearching] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -54,32 +60,32 @@ export function FloatingSearchBar({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  // Debounced live Nominatim location search
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 3) {
-      setPlaceResults([]);
-      setSearchingPlaces(false);
+    if (trimmed.length < 2) {
       return;
     }
 
     const controller = new AbortController();
-    setSearchingPlaces(true);
     const timer = window.setTimeout(() => {
-      searchPlaces(trimmed, controller.signal)
-        .then((results) => {
-          if (!controller.signal.aborted) setPlaceResults(results);
+      setSearching(true);
+      autocompletePlacesApi(trimmed, locationBias, controller.signal)
+        .then((items) => {
+          if (!controller.signal.aborted) setSuggestions(items);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSuggestions([]);
         })
         .finally(() => {
-          if (!controller.signal.aborted) setSearchingPlaces(false);
+          if (!controller.signal.aborted) setSearching(false);
         });
-    }, 380);
+    }, 320);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [locationBias, query]);
 
   const localMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -88,43 +94,34 @@ export function FloatingSearchBar({
       .filter(
         (f) =>
           f.name.toLowerCase().includes(q) ||
-          (f.address && f.address.toLowerCase().includes(q)) ||
-          (f.city && f.city.toLowerCase().includes(q)) ||
-          f.kind.replace('_', ' ').includes(q),
+          f.address.toLowerCase().includes(q) ||
+          (f.city?.toLowerCase().includes(q) ?? false) ||
+          (f.country?.toLowerCase().includes(q) ?? false),
       )
       .slice(0, 5);
   }, [facilities, query]);
 
   const showDropdown =
-    focused && query.trim().length >= 2 && (localMatches.length > 0 || placeResults.length > 0 || searchingPlaces);
+    focused &&
+    query.trim().length >= 2 &&
+    (localMatches.length > 0 || suggestions.length > 0 || searching);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    if (suggestions.length > 0) {
+      onSelectSuggestion(suggestions[0]);
+      setFocused(false);
+      return;
+    }
     if (localMatches.length > 0) {
       onSelectFacility(localMatches[0]);
       setFocused(false);
       return;
     }
-    if (placeResults.length > 0) {
-      onSelectPlace(placeResults[0]);
-      setFocused(false);
-      return;
-    }
-    const trimmed = query.trim();
-    if (trimmed.length >= 2) {
-      setSearchingPlaces(true);
-      searchPlaces(trimmed)
-        .then((results) => {
-          if (results.length > 0) {
-            onSelectPlace(results[0]);
-            setFocused(false);
-          } else {
-            setPlaceResults([]);
-            setFocused(true);
-          }
-        })
-        .finally(() => setSearchingPlaces(false));
-    }
+    onSearchTextSubmit(trimmed);
+    setFocused(false);
   };
 
   return (
@@ -135,11 +132,18 @@ export function FloatingSearchBar({
           <input
             type="text"
             className="search-input"
-            placeholder="Search blood banks, hospitals or locations..."
+            placeholder="Search any city, country, hospital, or blood bank..."
             value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              onQueryChange(val);
+              if (val.trim().length < 2) {
+                setSuggestions([]);
+                setSearching(false);
+              }
+            }}
             onFocus={() => setFocused(true)}
-            aria-label="Search blood banks, hospitals or locations"
+            aria-label="Search blood banks, hospitals, cities, or countries"
           />
 
           {query && (
@@ -148,7 +152,7 @@ export function FloatingSearchBar({
               className="search-tool-btn"
               onClick={() => {
                 onQueryChange('');
-                setPlaceResults([]);
+                setSuggestions([]);
               }}
               aria-label="Clear search"
             >
@@ -160,7 +164,7 @@ export function FloatingSearchBar({
             type="button"
             className="search-tool-btn"
             onClick={onUseCurrentLocation}
-            title="Use my current location"
+            title="Detect / refresh my GPS location"
             aria-label="Use my current location"
           >
             {isLocating ? <Loader2 size={17} className="spin" /> : <Crosshair size={17} />}
@@ -182,11 +186,18 @@ export function FloatingSearchBar({
           </button>
         </form>
 
+        {currentLocationLabel && (
+          <div className="location-subtitle-pill">
+            <MapPin size={12} color="#1d6fe2" />
+            <span>{currentLocationLabel}</span>
+          </div>
+        )}
+
         {showDropdown && (
           <div className="search-dropdown" role="listbox">
             {localMatches.length > 0 && (
               <>
-                <div className="search-group-label">Nearby mapped facilities</div>
+                <div className="search-group-label">Loaded nearby facilities</div>
                 {localMatches.map((item) => {
                   const isBlood = item.kind !== 'hospital';
                   return (
@@ -207,8 +218,8 @@ export function FloatingSearchBar({
                           {item.name}
                         </span>
                         <span className="search-result-sub" style={{ display: 'block' }}>
-                          {formatDistance(item.distanceKm)} away
-                          {item.address ? ` · ${item.address}` : ''}
+                          {formatDistance(item.distanceKm)}
+                          {item.durationText ? ` · ${item.durationText}` : ''} · {item.address}
                         </span>
                       </span>
                     </button>
@@ -217,24 +228,24 @@ export function FloatingSearchBar({
               </>
             )}
 
-            {searchingPlaces && placeResults.length === 0 && (
+            {searching && suggestions.length === 0 && (
               <div className="search-result-row" style={{ color: 'var(--color-muted)', fontSize: '0.82rem' }}>
                 <Loader2 size={15} className="spin" />
-                Searching places via OpenStreetMap…
+                Searching worldwide via Google Places…
               </div>
             )}
 
-            {placeResults.length > 0 && (
+            {suggestions.length > 0 && (
               <>
-                <div className="search-group-label">Locations &amp; cities</div>
-                {placeResults.map((place) => (
+                <div className="search-group-label">Google Places worldwide</div>
+                {suggestions.map((s) => (
                   <button
-                    key={place.id}
+                    key={s.placeId}
                     type="button"
                     className="search-result-row"
                     onClick={() => {
-                      onSelectPlace(place);
-                      onQueryChange(place.shortTitle);
+                      onSelectSuggestion(s);
+                      onQueryChange(s.mainText);
                       setFocused(false);
                     }}
                   >
@@ -243,10 +254,10 @@ export function FloatingSearchBar({
                     </span>
                     <span className="search-result-text">
                       <span className="search-result-title" style={{ display: 'block' }}>
-                        {place.shortTitle}
+                        {s.mainText}
                       </span>
                       <span className="search-result-sub" style={{ display: 'block' }}>
-                        {place.subtitle || place.displayName}
+                        {s.secondaryText || s.fullText}
                       </span>
                     </span>
                   </button>
@@ -257,11 +268,7 @@ export function FloatingSearchBar({
         )}
       </div>
 
-      <button
-        type="button"
-        className="request-blood-cta"
-        onClick={onRequestBlood}
-      >
+      <button type="button" className="request-blood-cta" onClick={onRequestBlood}>
         <span className="cta-pulse-dot" aria-hidden="true" />
         <Siren size={17} />
         <span>Request Blood Now</span>

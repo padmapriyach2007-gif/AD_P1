@@ -1,28 +1,30 @@
-import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Copy,
   ExternalLink,
   Globe,
+  HelpCircle,
   Navigation,
   Phone,
+  ShieldCheck,
   Siren,
   X,
 } from 'lucide-react';
 import type { BloodFacility, Coordinates } from '../../types/bloodlink';
 import {
   buildDirectionsUrl,
-  buildOsmViewUrl,
   formatCoords,
   formatDistance,
+  formatTimestamp,
 } from '../../services/geo';
-import { reverseGeocode } from '../../services/osm';
 
 interface FacilityDetailsModalProps {
   facility: BloodFacility | null;
   userLocation: Coordinates | null;
   onClose: () => void;
   onRequestHere: (facility: BloodFacility) => void;
+  onRegisterBank: (facility: BloodFacility) => void;
   onCopySuccess: (message: string) => void;
 }
 
@@ -31,24 +33,9 @@ export function FacilityDetailsModal({
   userLocation,
   onClose,
   onRequestHere,
+  onRegisterBank,
   onCopySuccess,
 }: FacilityDetailsModalProps) {
-  const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!facility) return;
-    setResolvedAddress(facility.address);
-    if (facility.address) return;
-
-    const controller = new AbortController();
-    reverseGeocode(facility.coords, controller.signal).then((addr) => {
-      if (!controller.signal.aborted && addr) {
-        setResolvedAddress(addr);
-      }
-    });
-    return () => controller.abort();
-  }, [facility]);
-
   if (!facility) return null;
 
   const isBlood = facility.kind !== 'hospital';
@@ -56,7 +43,7 @@ export function FacilityDetailsModal({
     facility.kind === 'blood_bank'
       ? 'Blood Bank'
       : facility.kind === 'donation_center'
-        ? 'Blood Donation Center'
+        ? 'Donation Center'
         : 'Hospital';
 
   const handleCopyCoords = async () => {
@@ -69,13 +56,7 @@ export function FacilityDetailsModal({
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${facility.name} full details`}
-      onClick={onClose}
-    >
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
@@ -84,21 +65,29 @@ export function FacilityDetailsModal({
                 {kindLabel}
               </span>
               <span className="badge-pill distance">
-                {formatDistance(facility.distanceKm)} away
+                {formatDistance(facility.distanceKm)}
+                {facility.distanceSource === 'routes_api' ? ' driving' : ' straight-line'}
               </span>
-              <span className="badge-pill warning">
-                <AlertTriangle size={11} />
-                Stock unverified
-              </span>
+              {facility.durationText && (
+                <span className="badge-pill neutral">{facility.durationText}</span>
+              )}
+              {facility.inventoryState === 'verified' ? (
+                <span className="badge-pill success">
+                  <CheckCircle2 size={11} /> Verified stock
+                </span>
+              ) : facility.inventoryState === 'unavailable' ? (
+                <span className="badge-pill warning">
+                  <AlertTriangle size={11} /> Inventory unavailable
+                </span>
+              ) : (
+                <span className="badge-pill neutral">
+                  <HelpCircle size={11} /> Not yet registered
+                </span>
+              )}
             </div>
             <h2 className="modal-title">{facility.name}</h2>
           </div>
-          <button
-            type="button"
-            className="fc-close-btn"
-            onClick={onClose}
-            aria-label="Close modal"
-          >
+          <button type="button" className="fc-close-btn" onClick={onClose} aria-label="Close modal">
             <X size={16} />
           </button>
         </div>
@@ -106,14 +95,12 @@ export function FacilityDetailsModal({
         <div className="modal-body">
           <div className="meta-table">
             <div className="meta-cell" style={{ gridColumn: '1 / -1' }}>
-              <div className="meta-cell-label">Full Address</div>
-              <div className="meta-cell-val">
-                {resolvedAddress || 'Not listed in OpenStreetMap — use Directions for exact pin.'}
-              </div>
+              <div className="meta-cell-label">Address</div>
+              <div className="meta-cell-val">{facility.address}</div>
             </div>
 
             <div className="meta-cell">
-              <div className="meta-cell-label">Phone / Contact</div>
+              <div className="meta-cell-label">Phone</div>
               <div className="meta-cell-val">
                 {facility.phone ? (
                   <a
@@ -130,24 +117,6 @@ export function FacilityDetailsModal({
             </div>
 
             <div className="meta-cell">
-              <div className="meta-cell-label">Opening Hours</div>
-              <div className="meta-cell-val">
-                {facility.openingHours || (
-                  <span style={{ color: 'var(--color-muted)' }}>Not reported</span>
-                )}
-              </div>
-            </div>
-
-            <div className="meta-cell">
-              <div className="meta-cell-label">Operator</div>
-              <div className="meta-cell-val">
-                {facility.operator || (
-                  <span style={{ color: 'var(--color-muted)' }}>Not specified</span>
-                )}
-              </div>
-            </div>
-
-            <div className="meta-cell">
               <div className="meta-cell-label">Coordinates</div>
               <div className="meta-cell-val" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                 <span>{formatCoords(facility.coords)}</span>
@@ -156,7 +125,6 @@ export function FacilityDetailsModal({
                   className="fc-close-btn"
                   style={{ width: 26, height: 26 }}
                   onClick={handleCopyCoords}
-                  title="Copy coordinates"
                   aria-label="Copy coordinates"
                 >
                   <Copy size={12} />
@@ -164,6 +132,49 @@ export function FacilityDetailsModal({
               </div>
             </div>
           </div>
+
+          {facility.inventoryState === 'verified' && facility.inventory.length > 0 && (
+            <div className="fc-stock-box" style={{ marginTop: 0 }}>
+              <div className="fc-stock-title">
+                <span>Verified BloodLink Inventory</span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--color-muted)' }}>
+                  Updated {formatTimestamp(facility.lastInventoryUpdatedAt)}
+                </span>
+              </div>
+              <div className="blood-group-grid" style={{ marginTop: 8 }}>
+                {facility.inventory.map((rec) => (
+                  <div
+                    key={rec.bloodGroup}
+                    style={{
+                      padding: '8px 6px',
+                      borderRadius: 10,
+                      textAlign: 'center',
+                      background: rec.unitsAvailable > 0 ? 'var(--color-success-soft)' : 'var(--color-white)',
+                      border: '1px solid var(--color-border)',
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--color-primary)' }}>
+                      {rec.bloodGroup}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 600 }}>
+                      {rec.unitsAvailable} units
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {facility.openingHours.length > 0 && (
+            <div className="meta-cell">
+              <div className="meta-cell-label">Opening Hours</div>
+              <div style={{ marginTop: 5, fontSize: '0.78rem', color: 'var(--color-slate)', display: 'grid', gap: 2 }}>
+                {facility.openingHours.map((line) => (
+                  <div key={line}>{line}</div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {facility.website && (
             <a
@@ -179,34 +190,40 @@ export function FacilityDetailsModal({
             </a>
           )}
 
-          <div className="disclaimer-banner">
-            <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div>
-              <strong>Real-time inventory transparency:</strong> BloodLink AI does not display
-              estimated or fabricated blood stock counts. This facility&apos;s location is sourced live
-              from OpenStreetMap, and verified blood group inventory requires connecting the
-              facility&apos;s live API or confirming directly by phone.
-            </div>
-          </div>
+          {facility.googleMapsUri && (
+            <a
+              href={facility.googleMapsUri}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ fontSize: '0.78rem', color: 'var(--color-hospital)', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              View on Google Maps <ExternalLink size={12} />
+            </a>
+          )}
 
-          <a
-            href={buildOsmViewUrl(facility.osmType, facility.osmId)}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              fontSize: '0.77rem',
-              color: 'var(--color-slate)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-          >
-            View source record on OpenStreetMap ({facility.osmType}/{facility.osmId})
-            <ExternalLink size={12} />
-          </a>
+          <div className="disclaimer-banner">
+            <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              Google Places identifies facility locations worldwide; verified stock counts are
+              shown strictly from registered BloodLink AI database records.
+            </span>
+          </div>
         </div>
 
         <div className="modal-footer" style={{ flexWrap: 'wrap' }}>
+          {isBlood && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                onClose();
+                onRegisterBank(facility);
+              }}
+            >
+              <ShieldCheck size={15} />
+              {facility.isRegistered ? 'Update Stock' : 'Register Bank'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-outline"
@@ -216,16 +233,16 @@ export function FacilityDetailsModal({
             }}
           >
             <Siren size={15} />
-            Request Blood Here
+            Request Blood
           </button>
           <a
-            href={buildDirectionsUrl(facility.coords, userLocation)}
+            href={buildDirectionsUrl(facility.coords, userLocation, facility.placeId)}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-primary"
           >
             <Navigation size={15} />
-            Open Directions
+            Directions
           </a>
         </div>
       </div>
