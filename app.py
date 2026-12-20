@@ -1,0 +1,1588 @@
+"""BloodLink AI — Smart Blood Bank & Emergency Donor Network (Streamlit App).
+
+Worldwide deployment-ready Streamlit entrypoint supporting:
+1. Optional BloodLink Express + PostgreSQL backend (via API_BASE_URL secret/env)
+2. Real Google Places API (New), Routes API & Geocoding (via GOOGLE_MAPS_SERVER_API_KEY)
+3. Automatic real OpenStreetMap Nominatim bounded fallback when Google key is unset
+   — NO hardcoded city defaults, NO fabricated blood banks, NO fake stock counts.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import math
+import os
+import uuid
+from typing import Any
+
+import folium
+import requests
+import streamlit as st
+from streamlit_folium import st_folium
+
+# ---------------------------------------------------------------------------
+# Configuration & Constants
+# ---------------------------------------------------------------------------
+st.set_page_config(
+    page_title="BloodLink AI — Smart Blood Bank & Emergency Donor Network",
+    page_icon="🩸",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+BLOOD_GROUPS: list[str] = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"]
+
+COMPATIBLE_DONORS: dict[str, list[str]] = {
+    "O-": ["O-"],
+    "O+": ["O-", "O+"],
+    "A-": ["O-", "A-"],
+    "A+": ["O-", "O+", "A-", "A+"],
+    "B-": ["O-", "B-"],
+    "B+": ["O-", "O+", "B-", "B+"],
+    "AB-": ["O-", "A-", "B-", "AB-"],
+    "AB+": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
+}
+
+WHOLE_BLOOD_INTERVAL_DAYS = 90
+NOMINATIM_BASE = "https://nominatim.openstreetmap.org"
+NOMINATIM_HEADERS = {"User-Agent": "BloodLinkAI-Streamlit/1.0"}
+GOOGLE_PLACES_BASE = "https://places.googleapis.com/v1"
+GOOGLE_ROUTES_MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
+GOOGLE_GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json"
+
+PLACES_FIELD_MASK = ",".join(
+    [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.nationalPhoneNumber",
+        "places.internationalPhoneNumber",
+        "places.websiteUri",
+        "places.googleMapsUri",
+        "places.currentOpeningHours.openNow",
+        "places.addressComponents",
+    ]
+)
+
+
+def get_secret(key: str, default: str = "") -> str:
+    """Safely read a secret from Streamlit Secrets or environment variables."""
+    env_val = os.getenv(key, "").strip()
+    if env_val:
+        return env_val
+    try:
+        secret_val = str(st.secrets.get(key, "")).strip()
+        return secret_val or default
+    except Exception:
+        return default
+
+
+GOOGLE_SERVER_KEY = get_secret("GOOGLE_MAPS_SERVER_API_KEY") or get_secret("GOOGLE_MAPS_API_KEY")
+API_BASE_URL = get_secret("API_BASE_URL").rstrip("/")
+
+
+# ---------------------------------------------------------------------------
+# Brand Styling (White / Deep Red #D92332 / Dark Navy #17243A / Soft Grey)
+# ---------------------------------------------------------------------------
+def inject_styles() -> None:
+    st.markdown(
+        """
+        <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+
+        html, body, [class*="css"] {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            color: #17243A;
+        }
+        .stApp {
+            background: #FFFFFF;
+        }
+        .block-container {
+            padding-top: 1.25rem;
+            padding-bottom: 5.5rem;
+            max-width: 1320px;
+        }
+
+        /* Brand Top Header */
+        .bl-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 0.75rem 1.15rem;
+            background: #FFFFFF;
+            border: 1px solid #E5EAF1;
+            border-radius: 18px;
+            box-shadow: 0 4px 16px rgba(23, 36, 58, 0.05);
+            margin-bottom: 1rem;
+        }
+        .bl-brand {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+        }
+        .bl-logo {
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
+            background: linear-gradient(145deg, #F03545 0%, #B81423 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #FFFFFF;
+            font-size: 1.15rem;
+            box-shadow: 0 6px 14px rgba(217, 35, 50, 0.28);
+        }
+        .bl-title {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 1.18rem;
+            font-weight: 800;
+            color: #17243A;
+            line-height: 1.1;
+            margin: 0;
+        }
+        .bl-title span { color: #D92332; }
+        .bl-sub {
+            font-size: 0.74rem;
+            color: #7F8EA3;
+            margin: 2px 0 0;
+        }
+        .bl-source-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 11px;
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 600;
+            background: #E6F7F1;
+            color: #0D9468;
+            border: 1px solid rgba(13, 148, 104, 0.2);
+        }
+        .bl-source-pill.osm {
+            background: #F4F6F9;
+            color: #2E3F5B;
+            border-color: #D5DCE6;
+        }
+
+        /* KPI Stat Cards */
+        .bl-kpi {
+            background: #F4F6F9;
+            border: 1px solid #E5EAF1;
+            border-radius: 16px;
+            padding: 0.9rem 1rem;
+            height: 100%;
+        }
+        .bl-kpi-val {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 1.45rem;
+            font-weight: 800;
+            color: #17243A;
+            line-height: 1.15;
+        }
+        .bl-kpi-val.red { color: #D92332; }
+        .bl-kpi-val.green { color: #0D9468; }
+        .bl-kpi-label {
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: #5B6B82;
+            margin-top: 2px;
+        }
+        .bl-kpi-sub {
+            font-size: 0.68rem;
+            color: #7F8EA3;
+            margin-top: 2px;
+        }
+
+        /* Facility Cards */
+        .bl-card {
+            background: #FFFFFF;
+            border: 1px solid #E5EAF1;
+            border-radius: 16px;
+            padding: 0.95rem 1rem;
+            margin-bottom: 0.7rem;
+            box-shadow: 0 2px 8px rgba(23, 36, 58, 0.04);
+        }
+        .bl-card.verified {
+            border-color: rgba(13, 148, 104, 0.45);
+            background: #F9FEFB;
+        }
+        .bl-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.68rem;
+            font-weight: 700;
+            margin-right: 5px;
+            margin-bottom: 4px;
+        }
+        .bl-badge.blood { background: #FDECEF; color: #D92332; }
+        .bl-badge.hospital { background: #E8F1FD; color: #1D6FE2; }
+        .bl-badge.dist { background: #F4F6F9; color: #17243A; }
+        .bl-badge.verified { background: #E6F7F1; color: #0D9468; }
+        .bl-badge.unavailable { background: #FEF5E7; color: #C87B0A; }
+        .bl-badge.unreg { background: #F4F6F9; color: #5B6B82; }
+        .bl-card-title {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 0.96rem;
+            font-weight: 700;
+            color: #17243A;
+            margin: 2px 0 4px;
+        }
+        .bl-card-meta {
+            font-size: 0.79rem;
+            color: #5B6B82;
+            line-height: 1.4;
+        }
+        .bl-dir-btn {
+            display: inline-block;
+            margin-top: 8px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            background: #D92332;
+            color: #FFFFFF !important;
+            text-decoration: none !important;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+        .bl-dir-btn:hover { background: #B81423; }
+
+        /* Signature Donor Hero */
+        .bl-donor-hero {
+            background: linear-gradient(135deg, #17243A 0%, #243757 60%, #7D1924 100%);
+            color: #FFFFFF;
+            border-radius: 22px;
+            padding: 1.4rem 1.6rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 12px 30px rgba(23, 36, 58, 0.16);
+        }
+        .bl-donor-hero h2 {
+            color: #FFFFFF;
+            margin: 0.25rem 0 0.35rem;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+        .bl-donor-hero p {
+            color: rgba(255, 255, 255, 0.82);
+            margin: 0;
+            font-size: 0.88rem;
+        }
+
+        /* Notice Banner */
+        .bl-notice {
+            background: #FEF5E7;
+            border: 1px solid rgba(200, 123, 10, 0.25);
+            color: #7D4E08;
+            border-radius: 12px;
+            padding: 0.68rem 0.9rem;
+            font-size: 0.8rem;
+            margin: 0.5rem 0 0.85rem;
+        }
+
+        /* Circular Elevated DONOR Button accent inside top/bottom nav */
+        .bl-donor-fab-preview {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0.25rem 0 0.9rem;
+        }
+        .bl-donor-circle {
+            width: 78px;
+            height: 78px;
+            border-radius: 50%;
+            border: 4px solid #FFFFFF;
+            background: linear-gradient(145deg, #F33B4B 0%, #D92332 52%, #A51422 100%);
+            box-shadow: 0 12px 26px rgba(217, 35, 50, 0.42), 0 4px 10px rgba(217, 35, 50, 0.25);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #FFFFFF;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: 0.62rem;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+        }
+        .bl-donor-caption {
+            font-size: 0.72rem;
+            font-weight: 800;
+            color: #D92332;
+            margin-top: 4px;
+        }
+        div.stButton > button[kind="primary"] {
+            background: #D92332;
+            border-color: #D92332;
+            border-radius: 999px;
+            font-weight: 700;
+        }
+        div.stButton > button[kind="primary"]:hover {
+            background: #BE1C2A;
+            border-color: #BE1C2A;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Geospatial & Compatibility Helpers
+# ---------------------------------------------------------------------------
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return r * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h))
+
+
+def format_distance(km: float | None) -> str:
+    if km is None or not math.isfinite(km):
+        return "—"
+    if km < 1:
+        return f"{max(50, round(km * 1000))} m"
+    if km < 10:
+        return f"{km:.1f} km"
+    return f"{round(km)} km"
+
+
+def format_duration(seconds: float | None) -> str | None:
+    if seconds is None or not math.isfinite(seconds):
+        return None
+    mins = max(1, round(seconds / 60))
+    if mins < 60:
+        return f"{mins} min"
+    hrs, rem = divmod(mins, 60)
+    return f"{hrs}h {rem}m" if rem else f"{hrs}h"
+
+
+def directions_url(
+    dest_lat: float,
+    dest_lng: float,
+    origin_lat: float | None = None,
+    origin_lng: float | None = None,
+    place_id: str | None = None,
+) -> str:
+    params = f"api=1&destination={dest_lat},{dest_lng}&travelmode=driving"
+    if place_id and not place_id.startswith(("node-", "way-", "relation-", "registered-")):
+        params += f"&destination_place_id={place_id}"
+    if origin_lat is not None and origin_lng is not None:
+        params += f"&origin={origin_lat},{origin_lng}"
+    return f"https://www.google.com/maps/dir/?{params}"
+
+
+# ---------------------------------------------------------------------------
+# Worldwide Real Data Services (Backend API -> Google Places New -> OSM)
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=60, show_spinner=False)
+def check_backend_health() -> dict[str, Any] | None:
+    if not API_BASE_URL:
+        return None
+    try:
+        r = requests.get(f"{API_BASE_URL}/api/health", timeout=5)
+        if r.ok:
+            return r.json()
+    except Exception:
+        return None
+    return None
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def geocode_query(query: str) -> dict[str, Any] | None:
+    """Resolve any city, country, address, or hospital worldwide to coordinates."""
+    q = query.strip()
+    if len(q) < 2:
+        return None
+
+    # 1. BloodLink Express Backend
+    if API_BASE_URL:
+        try:
+            r = requests.get(f"{API_BASE_URL}/api/places/search", params={"q": q}, timeout=8)
+            if r.ok:
+                places = r.json().get("places") or []
+                if places:
+                    top = places[0]
+                    return {
+                        "lat": float(top["coords"]["lat"]),
+                        "lng": float(top["coords"]["lng"]),
+                        "label": ", ".join(filter(None, [top.get("city"), top.get("country")]))
+                        or top.get("name")
+                        or q,
+                        "address": top.get("address") or q,
+                        "city": top.get("city"),
+                        "country": top.get("country"),
+                        "source": "Google Places API (via backend)",
+                    }
+        except Exception:
+            pass
+
+    # 2. Direct Google Geocoding API
+    if GOOGLE_SERVER_KEY:
+        try:
+            r = requests.get(
+                GOOGLE_GEOCODE_URL,
+                params={"address": q, "key": GOOGLE_SERVER_KEY},
+                timeout=8,
+            )
+            if r.ok:
+                results = r.json().get("results") or []
+                if results:
+                    first = results[0]
+                    loc = first["geometry"]["location"]
+                    comps = first.get("address_components", [])
+                    city = next(
+                        (c["long_name"] for c in comps if "locality" in c.get("types", [])),
+                        None,
+                    )
+                    country = next(
+                        (c["long_name"] for c in comps if "country" in c.get("types", [])),
+                        None,
+                    )
+                    return {
+                        "lat": float(loc["lat"]),
+                        "lng": float(loc["lng"]),
+                        "label": ", ".join(filter(None, [city, country]))
+                        or first.get("formatted_address", q),
+                        "address": first.get("formatted_address", q),
+                        "city": city,
+                        "country": country,
+                        "source": "Google Geocoding API",
+                    }
+        except Exception:
+            pass
+
+    # 3. OpenStreetMap Nominatim (real worldwide geocoding, no key required)
+    try:
+        r = requests.get(
+            f"{NOMINATIM_BASE}/search",
+            params={"q": q, "format": "jsonv2", "addressdetails": 1, "limit": 1},
+            headers=NOMINATIM_HEADERS,
+            timeout=10,
+        )
+        if r.ok and r.json():
+            item = r.json()[0]
+            addr = item.get("address", {})
+            city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
+            country = addr.get("country")
+            return {
+                "lat": float(item["lat"]),
+                "lng": float(item["lon"]),
+                "label": ", ".join(filter(None, [city, country]))
+                or item.get("display_name", q).split(",")[0],
+                "address": item.get("display_name", q),
+                "city": city,
+                "country": country,
+                "source": "OpenStreetMap Nominatim",
+            }
+    except Exception:
+        return None
+    return None
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def reverse_geocode_coords(lat: float, lng: float) -> str:
+    """Resolve lat/lng to human-readable City, Country."""
+    if GOOGLE_SERVER_KEY:
+        try:
+            r = requests.get(
+                GOOGLE_GEOCODE_URL,
+                params={"latlng": f"{lat},{lng}", "key": GOOGLE_SERVER_KEY},
+                timeout=8,
+            )
+            if r.ok:
+                results = r.json().get("results") or []
+                if results:
+                    comps = results[0].get("address_components", [])
+                    city = next(
+                        (c["long_name"] for c in comps if "locality" in c.get("types", [])),
+                        None,
+                    )
+                    country = next(
+                        (c["long_name"] for c in comps if "country" in c.get("types", [])),
+                        None,
+                    )
+                    label = ", ".join(filter(None, [city, country]))
+                    if label:
+                        return label
+        except Exception:
+            pass
+
+    try:
+        r = requests.get(
+            f"{NOMINATIM_BASE}/reverse",
+            params={"lat": lat, "lon": lng, "format": "jsonv2", "zoom": 12},
+            headers=NOMINATIM_HEADERS,
+            timeout=8,
+        )
+        if r.ok:
+            addr = r.json().get("address", {})
+            city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
+            country = addr.get("country")
+            label = ", ".join(filter(None, [city, country]))
+            if label:
+                return label
+    except Exception:
+        pass
+    return f"{lat:.4f}, {lng:.4f}"
+
+
+def _classify_name_and_types(name: str, types: list[str], hint: str = "") -> str:
+    low = name.lower()
+    tset = {t.lower() for t in types}
+    h = hint.lower()
+    if any(k in low for k in ["blood bank", "blood center", "blood centre", "bloodbank", "transfusion", "red cross"]) or h == "blood bank":
+        if "hospital" in low and "blood" not in low:
+            return "hospital"
+        return "blood_bank"
+    if any(k in low for k in ["blood donation", "plasma", "donor"]) or "donation" in h:
+        if "hospital" in low and "blood" not in low:
+            return "hospital"
+        return "donation_center"
+    if "hospital" in tset or "medical_clinic" in tset or "hospital" in low:
+        return "hospital"
+    return "blood_bank"
+
+
+def _google_places_text(query: str, lat: float, lng: float, radius_m: int) -> list[dict[str, Any]]:
+    r = requests.post(
+        f"{GOOGLE_PLACES_BASE}/places:searchText",
+        headers={
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": GOOGLE_SERVER_KEY,
+            "X-Goog-FieldMask": PLACES_FIELD_MASK,
+        },
+        json={
+            "textQuery": query,
+            "pageSize": 20,
+            "locationBias": {
+                "circle": {
+                    "center": {"latitude": lat, "longitude": lng},
+                    "radius": min(max(radius_m, 1000), 50000),
+                }
+            },
+        },
+        timeout=12,
+    )
+    if not r.ok:
+        return []
+    return r.json().get("places") or []
+
+
+def _google_places_nearby(lat: float, lng: float, radius_m: int) -> list[dict[str, Any]]:
+    r = requests.post(
+        f"{GOOGLE_PLACES_BASE}/places:searchNearby",
+        headers={
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": GOOGLE_SERVER_KEY,
+            "X-Goog-FieldMask": PLACES_FIELD_MASK,
+        },
+        json={
+            "includedTypes": ["hospital", "medical_clinic"],
+            "maxResultCount": 20,
+            "rankPreference": "DISTANCE",
+            "locationRestriction": {
+                "circle": {
+                    "center": {"latitude": lat, "longitude": lng},
+                    "radius": min(max(radius_m, 1000), 50000),
+                }
+            },
+        },
+        timeout=12,
+    )
+    if not r.ok:
+        return []
+    return r.json().get("places") or []
+
+
+def _enrich_google_routes(lat: float, lng: float, facilities: list[dict[str, Any]]) -> bool:
+    """Enrich top 25 facilities with real Google Routes API driving distance & ETA."""
+    if not GOOGLE_SERVER_KEY or not facilities:
+        return False
+    targets = facilities[:25]
+    try:
+        r = requests.post(
+            GOOGLE_ROUTES_MATRIX_URL,
+            headers={
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": GOOGLE_SERVER_KEY,
+                "X-Goog-FieldMask": "originIndex,destinationIndex,duration,distanceMeters,condition",
+            },
+            json={
+                "origins": [{"waypoint": {"location": {"latLng": {"latitude": lat, "longitude": lng}}}}],
+                "destinations": [
+                    {
+                        "waypoint": {
+                            "location": {
+                                "latLng": {
+                                    "latitude": f["coords"]["lat"],
+                                    "longitude": f["coords"]["lng"],
+                                }
+                            }
+                        }
+                    }
+                    for f in targets
+                ],
+                "travelMode": "DRIVE",
+                "routingPreference": "TRAFFIC_AWARE",
+            },
+            timeout=12,
+        )
+        if not r.ok:
+            return False
+        for el in r.json():
+            if el.get("condition") != "ROUTE_EXISTS":
+                continue
+            idx = el.get("destinationIndex")
+            dist_m = el.get("distanceMeters")
+            dur_str = el.get("duration", "")
+            if isinstance(idx, int) and 0 <= idx < len(targets) and isinstance(dist_m, (int, float)):
+                sec = float(dur_str.rstrip("s")) if dur_str.endswith("s") else None
+                targets[idx]["distanceKm"] = dist_m / 1000.0
+                targets[idx]["distanceSource"] = "routes_api"
+                targets[idx]["durationSeconds"] = sec
+                targets[idx]["durationText"] = format_duration(sec)
+        return True
+    except Exception:
+        return False
+
+
+def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str, Any]]:
+    """Real worldwide OpenStreetMap Nominatim bounded search fallback."""
+    lat_d = radius_km / 111.32
+    lng_d = radius_km / (111.32 * max(0.2, math.cos(math.radians(lat))))
+    viewbox = f"{lng - lng_d:.5f},{lat + lat_d:.5f},{lng + lng_d:.5f},{lat - lat_d:.5f}"
+
+    results: dict[str, dict[str, Any]] = {}
+    for term, forced_kind, limit in [
+        ("blood bank", "blood_bank", 30),
+        ("blood donation", "donation_center", 12),
+        ("hospital", "hospital", 25),
+    ]:
+        try:
+            r = requests.get(
+                f"{NOMINATIM_BASE}/search",
+                params={
+                    "q": term,
+                    "format": "jsonv2",
+                    "bounded": 1,
+                    "viewbox": viewbox,
+                    "limit": limit,
+                    "extratags": 1,
+                    "addressdetails": 1,
+                },
+                headers=NOMINATIM_HEADERS,
+                timeout=10,
+            )
+            if not r.ok:
+                continue
+            for item in r.json():
+                f_lat, f_lng = float(item["lat"]), float(item["lon"])
+                dist = haversine_km(lat, lng, f_lat, f_lng)
+                if dist > radius_km * 1.2:
+                    continue
+                osm_key = f"{item.get('osm_type', 'node')}-{item.get('osm_id', item.get('place_id'))}"
+                name = (item.get("name") or item.get("display_name", "").split(",")[0]).strip()
+                extra = item.get("extratags") or {}
+                addr = item.get("address") or {}
+                kind = _classify_name_and_types(name, [str(item.get("type", ""))], term) or forced_kind
+                if osm_key in results and results[osm_key]["kind"] != "hospital":
+                    continue
+                results[osm_key] = {
+                    "id": osm_key,
+                    "placeId": osm_key,
+                    "name": name or "Medical Facility",
+                    "kind": kind,
+                    "coords": {"lat": f_lat, "lng": f_lng},
+                    "address": item.get("display_name", "Address unavailable"),
+                    "city": addr.get("city") or addr.get("town") or addr.get("village"),
+                    "country": addr.get("country"),
+                    "phone": extra.get("phone") or extra.get("contact:phone") or extra.get("mobile"),
+                    "website": extra.get("website") or extra.get("contact:website"),
+                    "openNow": None,
+                    "distanceKm": dist,
+                    "distanceSource": "haversine",
+                    "durationSeconds": None,
+                    "durationText": None,
+                    "inventoryState": "not_registered",
+                    "inventory": [],
+                    "lastInventoryUpdatedAt": None,
+                    "hasCompatibleVerifiedStock": False,
+                    "compatibleUnitsAvailable": 0,
+                }
+        except Exception:
+            continue
+    return sorted(results.values(), key=lambda x: x["distanceKm"])
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def discover_facilities(
+    lat: float,
+    lng: float,
+    radius_km: int,
+    auto_expand: bool,
+    blood_group: str | None,
+) -> dict[str, Any]:
+    """Fetch real nearby blood banks and hospitals using best available live source."""
+    # 1. BloodLink Express + PostgreSQL Backend (includes verified inventory!)
+    if API_BASE_URL:
+        try:
+            params: dict[str, Any] = {
+                "lat": lat,
+                "lng": lng,
+                "radiusKm": radius_km,
+                "autoExpand": "true" if auto_expand else "false",
+            }
+            if blood_group:
+                params["bloodGroup"] = blood_group
+            r = requests.get(f"{API_BASE_URL}/api/facilities/nearby", params=params, timeout=18)
+            if r.ok:
+                data = r.json()
+                data["source"] = "BloodLink Backend (Google Places + PostgreSQL)"
+                return data
+        except Exception:
+            pass
+
+    # 2. Direct Google Places API (New) + Routes API
+    if GOOGLE_SERVER_KEY:
+        radii = [radius_km]
+        if auto_expand:
+            for step in (10, 25):
+                if step > radius_km:
+                    radii.append(step)
+
+        by_id: dict[str, dict[str, Any]] = {}
+        effective_r = radius_km
+        for r_km in radii:
+            effective_r = r_km
+            radius_m = r_km * 1000
+            by_id = {}
+            batches = [
+                (_google_places_text("blood bank", lat, lng, radius_m), "blood bank"),
+                (_google_places_text("blood donation center", lat, lng, radius_m), "blood donation center"),
+                (_google_places_text("blood transfusion center", lat, lng, radius_m), "blood transfusion center"),
+                (_google_places_nearby(lat, lng, radius_m), ""),
+            ]
+            for places, hint in batches:
+                for p in places:
+                    pid = p.get("id")
+                    loc = p.get("location") or {}
+                    p_lat, p_lng = loc.get("latitude"), loc.get("longitude")
+                    if not pid or p_lat is None or p_lng is None:
+                        continue
+                    dist = haversine_km(lat, lng, p_lat, p_lng)
+                    if dist > r_km * 1.35:
+                        continue
+                    name = (p.get("displayName") or {}).get("text") or "Medical Facility"
+                    kind = _classify_name_and_types(name, p.get("types") or [], hint)
+                    if pid in by_id and by_id[pid]["kind"] != "hospital":
+                        continue
+                    comps = p.get("addressComponents") or []
+                    city = next((c.get("longText") for c in comps if "locality" in c.get("types", [])), None)
+                    country = next((c.get("longText") for c in comps if "country" in c.get("types", [])), None)
+                    by_id[pid] = {
+                        "id": pid,
+                        "placeId": pid,
+                        "name": name,
+                        "kind": kind,
+                        "coords": {"lat": p_lat, "lng": p_lng},
+                        "address": p.get("formattedAddress") or "Address unavailable",
+                        "city": city,
+                        "country": country,
+                        "phone": p.get("internationalPhoneNumber") or p.get("nationalPhoneNumber"),
+                        "website": p.get("websiteUri"),
+                        "openNow": (p.get("currentOpeningHours") or {}).get("openNow"),
+                        "distanceKm": dist,
+                        "distanceSource": "haversine",
+                        "durationSeconds": None,
+                        "durationText": None,
+                        "inventoryState": "not_registered",
+                        "inventory": [],
+                        "lastInventoryUpdatedAt": None,
+                        "hasCompatibleVerifiedStock": False,
+                        "compatibleUnitsAvailable": 0,
+                    }
+            blood_banks_found = sum(1 for v in by_id.values() if v["kind"] != "hospital")
+            if blood_banks_found >= 3 or not auto_expand:
+                break
+
+        facilities = sorted(by_id.values(), key=lambda x: x["distanceKm"])
+        used_routes = _enrich_google_routes(lat, lng, facilities)
+        facilities.sort(
+            key=lambda f: (
+                0 if f["hasCompatibleVerifiedStock"] else 1,
+                f["durationSeconds"] if f["durationSeconds"] is not None else float("inf"),
+                f["distanceKm"],
+            )
+        )
+        return {
+            "facilities": facilities,
+            "effectiveRadiusKm": effective_r,
+            "requestedRadiusKm": radius_km,
+            "expanded": effective_r > radius_km,
+            "usedRoutesApi": used_routes,
+            "source": "Google Places API (New)" + (" + Routes API" if used_routes else ""),
+        }
+
+    # 3. Live OpenStreetMap Nominatim fallback (real facilities, zero fake stock)
+    radii = [radius_km]
+    if auto_expand:
+        for step in (10, 25):
+            if step > radius_km:
+                radii.append(step)
+
+    effective_r = radius_km
+    facilities = []
+    for r_km in radii:
+        effective_r = r_km
+        facilities = _discover_via_osm(lat, lng, r_km)
+        if sum(1 for f in facilities if f["kind"] != "hospital") >= 3 or not auto_expand:
+            break
+
+    return {
+        "facilities": facilities,
+        "effectiveRadiusKm": effective_r,
+        "requestedRadiusKm": radius_km,
+        "expanded": effective_r > radius_km,
+        "usedRoutesApi": False,
+        "source": "OpenStreetMap Nominatim (live fallback)",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Session State Initialization
+# ---------------------------------------------------------------------------
+def init_state() -> None:
+    defaults: dict[str, Any] = {
+        "active_page": "Dashboard",
+        "center": None,
+        "location_label": None,
+        "location_source": None,
+        "facilities": [],
+        "effective_radius_km": 5,
+        "expanded_from_km": None,
+        "used_routes_api": False,
+        "data_source": "Not loaded",
+        "emergency_requests": [],
+        "donations": [],
+        "donor_profile": {
+            "isRegistered": False,
+            "fullName": "",
+            "bloodGroup": "O+",
+            "phone": "",
+            "city": "",
+            "country": "",
+            "age": 25,
+            "weightKg": 65,
+            "lastDonationDate": "",
+            "availableForEmergency": True,
+            "consentNotifications": False,
+        },
+    }
+    for key, val in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = val
+
+    # Support optional ?lat=...&lng=... URL params (e.g. from mobile GPS links)
+    if st.session_state.center is None:
+        qp = st.query_params
+        if "lat" in qp and "lng" in qp:
+            try:
+                lat, lng = float(qp["lat"]), float(qp["lng"])
+                if -90 <= lat <= 90 and -180 <= lng <= 180:
+                    st.session_state.center = (lat, lng)
+                    st.session_state.location_label = reverse_geocode_coords(lat, lng)
+            except ValueError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# UI Rendering Helpers
+# ---------------------------------------------------------------------------
+def render_inventory_badge(state: str, units: int = 0, bg_filter: str | None = None) -> str:
+    if state == "verified":
+        extra = f" ({units}u)" if bg_filter and units > 0 else ""
+        return f'<span class="bl-badge verified">✓ Verified stock{extra}</span>'
+    if state == "unavailable":
+        return '<span class="bl-badge unavailable">⚠ Inventory unavailable</span>'
+    return '<span class="bl-badge unreg">Not yet registered</span>'
+
+
+def build_folium_map(
+    center: tuple[float, float] | None,
+    facilities: list[dict[str, Any]],
+) -> folium.Map:
+    map_center = center if center else (20.0, 0.0)
+    zoom = 13 if center else 2
+
+    m = folium.Map(
+        location=map_center,
+        zoom_start=zoom,
+        tiles="CartoDB positron",
+        control_scale=True,
+    )
+
+    if center:
+        folium.Marker(
+            location=center,
+            tooltip="Selected location",
+            icon=folium.DivIcon(
+                html="""
+                <div style="width:20px;height:20px;border-radius:50%;background:#1D6FE2;
+                border:3px solid #FFFFFF;box-shadow:0 0 0 6px rgba(29,111,226,0.22);"></div>
+                """,
+                icon_size=(20, 20),
+                icon_anchor=(10, 10),
+            ),
+        ).add_to(m)
+
+    for fac in facilities:
+        is_hospital = fac["kind"] == "hospital"
+        has_verified = fac.get("hasCompatibleVerifiedStock", False)
+        f_lat, f_lng = fac["coords"]["lat"], fac["coords"]["lng"]
+
+        if is_hospital:
+            icon_html = """
+            <div style="width:28px;height:28px;border-radius:9px;background:#1D6FE2;
+            border:2px solid #FFFFFF;box-shadow:0 4px 10px rgba(29,111,226,0.38);
+            color:#FFFFFF;font-weight:800;font-size:14px;display:flex;align-items:center;
+            justify-content:center;">H</div>
+            """
+            anchor = (14, 14)
+        else:
+            ring = "box-shadow:0 0 0 4px rgba(13,148,104,0.55),0 6px 12px rgba(217,35,50,0.4);" if has_verified else "box-shadow:0 5px 10px rgba(217,35,50,0.36);"
+            icon_html = f"""
+            <div style="width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);
+            background:linear-gradient(145deg,#F03545,#A81421);border:2px solid #FFFFFF;{ring}
+            display:flex;align-items:center;justify-content:center;">
+                <span style="transform:rotate(45deg);color:#FFFFFF;font-weight:800;font-size:12px;">+</span>
+            </div>
+            """
+            anchor = (13, 26)
+
+        dir_link = directions_url(
+            f_lat,
+            f_lng,
+            center[0] if center else None,
+            center[1] if center else None,
+            fac.get("placeId"),
+        )
+        inv_label = (
+            "Verified stock"
+            if fac["inventoryState"] == "verified"
+            else "Inventory unavailable"
+            if fac["inventoryState"] == "unavailable"
+            else "Not yet registered"
+        )
+        phone_html = (
+            f"<div><b>Phone:</b> {html.escape(str(fac['phone']))}</div>" if fac.get("phone") else ""
+        )
+        dur_html = f" · {html.escape(fac['durationText'])}" if fac.get("durationText") else ""
+        popup_html = f"""
+        <div style="font-family:Inter,sans-serif;min-width:220px;max-width:270px;color:#17243A;">
+            <div style="font-weight:800;font-size:13px;margin-bottom:4px;">{html.escape(fac['name'])}</div>
+            <div style="font-size:11px;color:#5B6B82;margin-bottom:6px;">{html.escape(fac['address'])}</div>
+            <div style="font-size:11px;"><b>Distance:</b> {format_distance(fac['distanceKm'])}{dur_html}</div>
+            {phone_html}
+            <div style="font-size:11px;margin-top:3px;"><b>Stock:</b> {inv_label}</div>
+            <a href="{dir_link}" target="_blank" rel="noopener"
+               style="display:inline-block;margin-top:8px;padding:4px 10px;border-radius:999px;
+               background:#D92332;color:#FFFFFF;text-decoration:none;font-size:11px;font-weight:700;">
+               Directions ↗
+            </a>
+        </div>
+        """
+
+        folium.Marker(
+            location=(f_lat, f_lng),
+            tooltip=f"{fac['name']} ({format_distance(fac['distanceKm'])})",
+            popup=folium.Popup(popup_html, max_width=290),
+            icon=folium.DivIcon(html=icon_html, icon_size=(28, 28), icon_anchor=anchor),
+        ).add_to(m)
+
+    return m
+
+
+def render_facility_card(
+    fac: dict[str, Any],
+    origin: tuple[float, float] | None,
+    bg_filter: str | None = None,
+) -> None:
+    kind_badge = (
+        '<span class="bl-badge blood">🩸 Blood Bank</span>'
+        if fac["kind"] == "blood_bank"
+        else '<span class="bl-badge blood">🩸 Donation Center</span>'
+        if fac["kind"] == "donation_center"
+        else '<span class="bl-badge hospital">🏥 Hospital</span>'
+    )
+    dur = f" · {html.escape(fac['durationText'])} drive" if fac.get("durationText") else ""
+    drive_tag = " drive" if fac.get("distanceSource") == "routes_api" else " away"
+    dist_badge = f'<span class="bl-badge dist">{format_distance(fac["distanceKm"])}{drive_tag}{dur}</span>'
+    inv_badge = render_inventory_badge(
+        fac["inventoryState"],
+        fac.get("compatibleUnitsAvailable", 0),
+        bg_filter,
+    )
+    phone_line = (
+        f'<div>📞 <a href="tel:{html.escape(str(fac["phone"]))}">{html.escape(str(fac["phone"]))}</a></div>'
+        if fac.get("phone")
+        else '<div style="color:#7F8EA3;">📞 Phone unavailable</div>'
+    )
+    dir_href = directions_url(
+        fac["coords"]["lat"],
+        fac["coords"]["lng"],
+        origin[0] if origin else None,
+        origin[1] if origin else None,
+        fac.get("placeId"),
+    )
+    card_cls = "bl-card verified" if fac.get("hasCompatibleVerifiedStock") else "bl-card"
+    st.markdown(
+        f"""
+        <div class="{card_cls}">
+            <div>{kind_badge}{dist_badge}{inv_badge}</div>
+            <div class="bl-card-title">{html.escape(fac['name'])}</div>
+            <div class="bl-card-meta">
+                <div>📍 {html.escape(fac['address'])}</div>
+                {phone_line}
+            </div>
+            <a class="bl-dir-btn" href="{dir_href}" target="_blank" rel="noopener">Directions ↗</a>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def submit_emergency_request(payload: dict[str, Any]) -> tuple[bool, str]:
+    """Send emergency request to Express/PostgreSQL backend when available, else store in session."""
+    if API_BASE_URL and payload.get("lat") is not None and payload.get("lng") is not None:
+        try:
+            r = requests.post(
+                f"{API_BASE_URL}/api/emergency-requests",
+                json=payload,
+                timeout=10,
+            )
+            if r.ok:
+                data = r.json()
+                req = data["request"]
+                req["source"] = "server"
+                st.session_state.emergency_requests.insert(0, req)
+                return (
+                    True,
+                    f"Dispatched globally! Notified {data.get('matchedDonorCount', 0)} eligible donor(s) "
+                    f"and {len(data.get('matchedBloodBanks', []))} registered bank(s).",
+                )
+        except Exception:
+            pass
+
+    local_req = {
+        **payload,
+        "id": f"req-{uuid.uuid4().hex[:8]}",
+        "status": "Active",
+        "createdAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "source": "session",
+    }
+    st.session_state.emergency_requests.insert(0, local_req)
+    return (
+        True,
+        "Saved in this session. Connect API_BASE_URL + PostgreSQL in Secrets for live donor & blood bank alerts.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Main App
+# ---------------------------------------------------------------------------
+def main() -> None:
+    init_state()
+    inject_styles()
+
+    backend_health = check_backend_health()
+    active_source_label = (
+        "Google Places + PostgreSQL"
+        if backend_health and backend_health.get("googleMapsServerKeyConfigured")
+        else "Google Places API (New)"
+        if GOOGLE_SERVER_KEY
+        else "OpenStreetMap Live (no key)"
+    )
+    pill_cls = "bl-source-pill" if ("Google" in active_source_label) else "bl-source-pill osm"
+
+    st.markdown(
+        f"""
+        <div class="bl-header">
+            <div class="bl-brand">
+                <div class="bl-logo">🩸</div>
+                <div>
+                    <p class="bl-title">BloodLink <span>AI</span></p>
+                    <p class="bl-sub">Smart Blood Bank &amp; Emergency Donor Network</p>
+                </div>
+            </div>
+            <div class="{pill_cls}">● {html.escape(active_source_label)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Navigation bar featuring the prominent circular red DONOR button
+    nav_cols = st.columns([1.2, 1.2, 1.4, 1.3, 1.1], vertical_alignment="center")
+    with nav_cols[0]:
+        if st.button("🗺️ Dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
+            st.session_state.active_page = "Dashboard"
+            st.rerun()
+    with nav_cols[1]:
+        if st.button("🏥 Blood Banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
+            st.session_state.active_page = "Blood Banks"
+            st.rerun()
+    with nav_cols[2]:
+        st.markdown(
+            """
+            <div class="bl-donor-fab-preview">
+                <div class="bl-donor-circle">
+                    <span style="font-size:1.35rem;line-height:1;">❤️</span>
+                    <span>DONOR</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Open Donor", key="fab_donor_btn", use_container_width=True, type="primary" if st.session_state.active_page == "Donor" else "secondary"):
+            st.session_state.active_page = "Donor"
+            st.rerun()
+    with nav_cols[3]:
+        active_req_count = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
+        label = f"🚨 Emergency ({active_req_count})" if active_req_count else "🚨 Emergency"
+        if st.button(label, use_container_width=True, type="primary" if st.session_state.active_page == "Emergency" else "secondary"):
+            st.session_state.active_page = "Emergency"
+            st.rerun()
+    with nav_cols[4]:
+        if st.button("⚙️ Status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
+            st.session_state.active_page = "Status"
+            st.rerun()
+
+    page = st.session_state.active_page
+    if page == "Dashboard":
+        render_dashboard_page()
+    elif page == "Blood Banks":
+        render_blood_banks_page()
+    elif page == "Donor":
+        render_donor_page()
+    elif page == "Emergency":
+        render_emergency_page()
+    else:
+        render_status_page(backend_health)
+
+
+def render_dashboard_page() -> None:
+    st.markdown("#### Worldwide Location Search & Emergency Dispatch")
+
+    s_col1, s_col2, s_col3, s_col4 = st.columns([3.4, 1.15, 1.15, 1.35])
+    with s_col1:
+        query = st.text_input(
+            "Search",
+            placeholder="Search any city, country, hospital, or address worldwide...",
+            label_visibility="collapsed",
+        )
+    with s_col2:
+        radius_km = st.selectbox(
+            "Radius",
+            options=[5, 10, 25, 50, 100],
+            index=0,
+            format_func=lambda r: f"Radius: {r} km",
+            label_visibility="collapsed",
+        )
+    with s_col3:
+        search_clicked = st.button("🔍 Search", use_container_width=True, type="primary")
+    with s_col4:
+        blood_filter = st.selectbox(
+            "Blood group",
+            options=["All groups", *BLOOD_GROUPS],
+            index=0,
+            label_visibility="collapsed",
+        )
+
+    selected_bg = None if blood_filter == "All groups" else blood_filter
+
+    with st.expander("Or enter exact GPS coordinates manually", expanded=False):
+        c1, c2, c3 = st.columns([1.2, 1.2, 1])
+        lat_in = c1.number_input("Latitude", min_value=-90.0, max_value=90.0, value=0.0, format="%.5f")
+        lng_in = c2.number_input("Longitude", min_value=-180.0, max_value=180.0, value=0.0, format="%.5f")
+        if c3.button("Use Coordinates", use_container_width=True):
+            st.session_state.center = (lat_in, lng_in)
+            st.session_state.location_label = reverse_geocode_coords(lat_in, lng_in)
+            st.rerun()
+
+    if search_clicked and query.strip():
+        with st.spinner("Locating place worldwide..."):
+            geo = geocode_query(query)
+        if not geo:
+            st.error(f'Could not find "{query.strip()}". Try adding a city or country name.')
+        else:
+            st.session_state.center = (geo["lat"], geo["lng"])
+            st.session_state.location_label = geo["label"]
+            with st.spinner(f"Discovering blood banks & hospitals near {geo['label']}..."):
+                result = discover_facilities(
+                    geo["lat"], geo["lng"], radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg
+                )
+            st.session_state.facilities = result["facilities"]
+            st.session_state.effective_radius_km = result["effectiveRadiusKm"]
+            st.session_state.expanded_from_km = result["requestedRadiusKm"] if result.get("expanded") else None
+            st.session_state.used_routes_api = result.get("usedRoutesApi", False)
+            st.session_state.data_source = result.get("source", "Live API")
+    elif st.session_state.center is not None and search_clicked:
+        lat, lng = st.session_state.center
+        with st.spinner("Refreshing nearby facilities..."):
+            result = discover_facilities(lat, lng, radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
+        st.session_state.facilities = result["facilities"]
+        st.session_state.effective_radius_km = result["effectiveRadiusKm"]
+        st.session_state.expanded_from_km = result["requestedRadiusKm"] if result.get("expanded") else None
+        st.session_state.used_routes_api = result.get("usedRoutesApi", False)
+        st.session_state.data_source = result.get("source", "Live API")
+
+    facilities: list[dict[str, Any]] = st.session_state.facilities
+    blood_banks = [f for f in facilities if f["kind"] != "hospital"]
+    hospitals = [f for f in facilities if f["kind"] == "hospital"]
+    verified_count = sum(1 for f in facilities if f["inventoryState"] == "verified")
+    active_reqs = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
+
+    # KPI Row
+    k1, k2, k3, k4 = st.columns(4)
+    k1.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val red">{len(blood_banks)}</div>'
+        f'<div class="bl-kpi-label">Nearby Blood Banks</div>'
+        f'<div class="bl-kpi-sub">+{len(hospitals)} hospitals mapped</div></div>',
+        unsafe_allow_html=True,
+    )
+    k2.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val">{active_reqs}</div>'
+        f'<div class="bl-kpi-label">Active Requests</div>'
+        f'<div class="bl-kpi-sub">Emergency dispatch</div></div>',
+        unsafe_allow_html=True,
+    )
+    k3.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val green">{verified_count if verified_count else "—"}</div>'
+        f'<div class="bl-kpi-label">Verified Stock Feeds</div>'
+        f'<div class="bl-kpi-sub">{"Live DB connected" if verified_count else "No live feed yet"}</div></div>',
+        unsafe_allow_html=True,
+    )
+    donor_count = 1 if st.session_state.donor_profile["isRegistered"] else 0
+    k4.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val">{donor_count}</div>'
+        f'<div class="bl-kpi-label">Registered Donor</div>'
+        f'<div class="bl-kpi-sub">{"Active profile" if donor_count else "Join in Donor tab"}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+    if selected_bg and verified_count == 0:
+        st.markdown(
+            f'<div class="bl-notice">⚠️ No nearby registered blood banks have published verified '
+            f'<strong>{html.escape(selected_bg)}</strong>-compatible stock yet. Real nearby blood banks '
+            f'are shown below so you can call them directly.</div>',
+            unsafe_allow_html=True,
+        )
+
+    if st.session_state.center is None:
+        st.info(
+            "Enter any city, country, hospital, or address in the search bar above (or expand GPS coordinates) "
+            "to load real nearby blood banks and hospitals. No city is hardcoded."
+        )
+
+    category = st.radio(
+        "Show on map",
+        options=["All Facilities", "Blood Banks", "Hospitals", "Verified Stock Only"],
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+    filtered = [
+        f
+        for f in facilities
+        if (
+            category == "All Facilities"
+            or (category == "Blood Banks" and f["kind"] != "hospital")
+            or (category == "Hospitals" and f["kind"] == "hospital")
+            or (category == "Verified Stock Only" and f["inventoryState"] == "verified")
+        )
+    ]
+
+    map_col, panel_col = st.columns([1.65, 1])
+    with map_col:
+        fmap = build_folium_map(st.session_state.center, filtered)
+        st_folium(fmap, height=520, use_container_width=True, returned_objects=[])
+        if st.session_state.location_label:
+            exp_note = (
+                f" (auto-expanded from {st.session_state.expanded_from_km} km)"
+                if st.session_state.expanded_from_km
+                else ""
+            )
+            st.caption(
+                f"📍 **{st.session_state.location_label}** · Radius: **{st.session_state.effective_radius_km} km**"
+                f"{exp_note} · Source: {st.session_state.data_source}"
+            )
+
+    with panel_col:
+        st.markdown("#### Nearby Facilities")
+        with st.expander("🚨 Request Blood Now", expanded=False):
+            _render_quick_request_form(facilities)
+
+        if not filtered:
+            st.caption("No facilities match the current filter yet.")
+        else:
+            for fac in filtered[:18]:
+                render_facility_card(fac, st.session_state.center, selected_bg)
+
+
+def _render_quick_request_form(facilities: list[dict[str, Any]]) -> None:
+    with st.form("quick_emergency_form", clear_on_submit=True):
+        bg = st.selectbox("Required Blood Group", BLOOD_GROUPS, index=0)
+        c1, c2 = st.columns(2)
+        patient = c1.text_input("Patient Name / Case ID *")
+        phone = c2.text_input("Contact Phone *")
+        c3, c4 = st.columns(2)
+        units = c3.number_input("Units Needed", min_value=1, max_value=50, value=2)
+        urgency = c4.selectbox("Urgency", ["Critical", "Urgent", "Scheduled"])
+        fac_names = ["(Enter manually)"] + [f["name"] for f in facilities[:25]]
+        picked = st.selectbox("Nearby Hospital / Blood Bank", fac_names)
+        manual_hosp = st.text_input("Or Hospital Name")
+        notes = st.text_area("Notes (component, ward)", height=68)
+        submitted = st.form_submit_button("Send Emergency Request", type="primary", use_container_width=True)
+
+        if submitted:
+            chosen = next((f for f in facilities if f["name"] == picked), None)
+            hosp_name = chosen["name"] if chosen else manual_hosp.strip()
+            if not patient.strip() or not phone.strip() or not hosp_name:
+                st.error("Patient name, contact phone, and hospital name are required.")
+            else:
+                center = st.session_state.center
+                lat = chosen["coords"]["lat"] if chosen else (center[0] if center else None)
+                lng = chosen["coords"]["lng"] if chosen else (center[1] if center else None)
+                _, msg = submit_emergency_request(
+                    {
+                        "patientName": patient.strip(),
+                        "bloodGroup": bg,
+                        "unitsNeeded": int(units),
+                        "urgency": urgency,
+                        "hospitalName": hosp_name,
+                        "hospitalPlaceId": chosen.get("placeId") if chosen else None,
+                        "locationText": chosen["address"] if chosen else (st.session_state.location_label or hosp_name),
+                        "lat": lat,
+                        "lng": lng,
+                        "contactPhone": phone.strip(),
+                        "notes": notes.strip(),
+                    }
+                )
+                st.success(msg)
+
+
+def render_blood_banks_page() -> None:
+    st.markdown("### Blood Banks & Hospitals Directory")
+    facilities: list[dict[str, Any]] = st.session_state.facilities
+    if not facilities:
+        st.info("Search a location on the Dashboard first to populate real nearby facilities.")
+        return
+
+    c1, c2 = st.columns([2.5, 1])
+    text_filter = c1.text_input("Filter by name or address", placeholder="Type name, street, or city...")
+    kind_filter = c2.selectbox("Type", ["Blood Banks", "Hospitals", "All", "Verified Only"])
+
+    q = text_filter.strip().lower()
+    items = [
+        f
+        for f in facilities
+        if (
+            kind_filter == "All"
+            or (kind_filter == "Blood Banks" and f["kind"] != "hospital")
+            or (kind_filter == "Hospitals" and f["kind"] == "hospital")
+            or (kind_filter == "Verified Only" and f["inventoryState"] == "verified")
+        )
+        and (not q or q in f["name"].lower() or q in f["address"].lower())
+    ]
+    st.caption(f"Showing {len(items)} real facilities. Stock is never fabricated.")
+
+    cols = st.columns(2)
+    for idx, fac in enumerate(items):
+        with cols[idx % 2]:
+            render_facility_card(fac, st.session_state.center)
+
+
+def render_donor_page() -> None:
+    dp = st.session_state.donor_profile
+    st.markdown(
+        f"""
+        <div class="bl-donor-hero">
+            <span class="bl-badge blood">❤️ DONOR COMMAND CENTER</span>
+            <h2>{"Welcome back, " + html.escape(dp["fullName"]) if dp["isRegistered"] and dp["fullName"] else "Become a BloodLink AI Donor"}</h2>
+            <p>Register your blood group, consent to emergency alerts, verify whole-blood eligibility, and view real nearby donation centers.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    left, right = st.columns([1.2, 0.8])
+    with left:
+        with st.form("donor_profile_form"):
+            st.markdown("#### Donor Profile & Consent")
+            bg = st.selectbox("Your Blood Group", BLOOD_GROUPS, index=BLOOD_GROUPS.index(dp["bloodGroup"]))
+            c1, c2 = st.columns(2)
+            full_name = c1.text_input("Full Name *", value=dp["fullName"])
+            phone = c2.text_input("Phone Number *", value=dp["phone"])
+            c3, c4 = st.columns(2)
+            city = c3.text_input("City", value=dp["city"] or (st.session_state.location_label or ""))
+            country = c4.text_input("Country", value=dp["country"])
+            c5, c6 = st.columns(2)
+            age = c5.number_input("Age (years)", min_value=16, max_value=80, value=int(dp["age"] or 25))
+            weight = c6.number_input("Weight (kg)", min_value=30, max_value=250, value=int(dp["weightKg"] or 65))
+            last_str = st.text_input("Last Donation Date (YYYY-MM-DD, optional)", value=dp["lastDonationDate"])
+            avail = st.checkbox("Available for emergency matching", value=bool(dp["availableForEmergency"]))
+            consent = st.checkbox("I consent to receive emergency blood notifications", value=bool(dp["consentNotifications"]))
+
+            if st.form_submit_button("Save Donor Profile", type="primary"):
+                if not full_name.strip() or not phone.strip():
+                    st.error("Name and phone number are required.")
+                else:
+                    updated = {
+                        "isRegistered": True,
+                        "fullName": full_name.strip(),
+                        "bloodGroup": bg,
+                        "phone": phone.strip(),
+                        "city": city.strip(),
+                        "country": country.strip(),
+                        "age": int(age),
+                        "weightKg": int(weight),
+                        "lastDonationDate": last_str.strip(),
+                        "availableForEmergency": avail,
+                        "consentNotifications": consent,
+                    }
+                    st.session_state.donor_profile = updated
+                    if API_BASE_URL:
+                        try:
+                            center = st.session_state.center
+                            requests.post(
+                                f"{API_BASE_URL}/api/donors/register",
+                                json={
+                                    "fullName": updated["fullName"],
+                                    "bloodGroup": bg,
+                                    "phone": updated["phone"],
+                                    "city": updated["city"] or None,
+                                    "country": updated["country"] or None,
+                                    "lat": center[0] if center else None,
+                                    "lng": center[1] if center else None,
+                                    "age": updated["age"],
+                                    "weightKg": updated["weightKg"],
+                                    "lastDonationDate": updated["lastDonationDate"] or None,
+                                    "availableForEmergency": avail,
+                                    "consentNotifications": consent,
+                                },
+                                timeout=8,
+                            )
+                        except Exception:
+                            pass
+                    st.success(f"Donor profile saved ({bg}).")
+
+    with right:
+        st.markdown("#### Quick Eligibility Check")
+        healthy = st.checkbox("Feeling healthy and well-rested today", value=True)
+        no_fever = st.checkbox("No fever, cold, or antibiotics (14 days)", value=True)
+        no_tattoo = st.checkbox("No tattoo/piercing/surgery (6 months)", value=True)
+
+        days_left = 0
+        if dp["lastDonationDate"]:
+            try:
+                last_d = dt.date.fromisoformat(dp["lastDonationDate"])
+                next_d = last_d + dt.timedelta(days=WHOLE_BLOOD_INTERVAL_DAYS)
+                days_left = max(0, (next_d - dt.date.today()).days)
+            except ValueError:
+                days_left = 0
+
+        eligible = 18 <= int(dp["age"]) <= 65 and int(dp["weightKg"]) >= 50 and healthy and no_fever and no_tattoo and days_left == 0
+        if eligible:
+            st.success("You appear eligible to donate! Final screening happens at the blood bank.")
+        elif days_left > 0:
+            st.warning(f"Recovery cooldown active: ~{days_left} day(s) remaining.")
+        else:
+            st.warning("Complete profile age (18–65), weight (≥50 kg), and health checks.")
+
+        compat_reqs = [
+            r
+            for r in st.session_state.emergency_requests
+            if r.get("status") == "Active" and dp["bloodGroup"] in COMPATIBLE_DONORS.get(r["bloodGroup"], [])
+        ]
+        st.markdown(f"#### Compatible Active Requests ({len(compat_reqs)})")
+        if not compat_reqs:
+            st.caption(f"No active requests matching {dp['bloodGroup']} right now.")
+        for req in compat_reqs:
+            st.warning(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req['contactPhone']}")
+
+    centers = [f for f in st.session_state.facilities if f["kind"] != "hospital"][:4]
+    if centers:
+        st.markdown("#### Nearby Blood Banks to Donate")
+        cols = st.columns(2)
+        for i, fac in enumerate(centers):
+            with cols[i % 2]:
+                render_facility_card(fac, st.session_state.center)
+
+
+def render_emergency_page() -> None:
+    st.markdown("### Emergency Blood Requests")
+    with st.expander("➕ Create New Emergency Request", expanded=not st.session_state.emergency_requests):
+        _render_quick_request_form(st.session_state.facilities)
+
+    reqs = st.session_state.emergency_requests
+    if not reqs:
+        st.info("No emergency requests logged yet.")
+        return
+
+    for idx, req in enumerate(reqs):
+        with st.container(border=True):
+            c1, c2 = st.columns([3, 1])
+            c1.markdown(
+                f"**{req['patientName']}** · "
+                f"<span class='bl-badge blood'>{html.escape(req['bloodGroup'])} · {req['unitsNeeded']} unit(s)</span>"
+                f"<span class='bl-badge unavailable'>{html.escape(req['urgency'])}</span>"
+                f"<span class='bl-badge verified' style='margin-left:4px;'>{html.escape(req['status'])}</span>",
+                unsafe_allow_html=True,
+            )
+            c1.caption(f"📍 {req['hospitalName']} — {req.get('locationText', '')} · 📞 {req['contactPhone']}")
+            if req.get("notes"):
+                c1.write(req["notes"])
+
+            if req.get("status") == "Active":
+                if c2.button("✓ Fulfilled", key=f"ful_{idx}", use_container_width=True):
+                    st.session_state.emergency_requests[idx]["status"] = "Fulfilled"
+                    st.rerun()
+                if c2.button("Cancel", key=f"can_{idx}", use_container_width=True):
+                    st.session_state.emergency_requests[idx]["status"] = "Cancelled"
+                    st.rerun()
+
+
+def render_status_page(backend_health: dict[str, Any] | None) -> None:
+    st.markdown("### Deployment, APIs & Security Status")
+    st.markdown(
+        """
+        This Streamlit app works immediately worldwide with real OpenStreetMap data, and
+        automatically upgrades to **Google Places API (New)**, **Routes API**, and **PostgreSQL
+        verified stock** when you add keys in Streamlit Cloud **Settings → Secrets**.
+        """
+    )
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Google Maps Server Key", "Configured" if GOOGLE_SERVER_KEY else "Not set (OSM active)")
+    c2.metric("Express Backend API", "Connected" if backend_health else "Not configured")
+    db_ok = bool(backend_health and (backend_health.get("database") or {}).get("connected"))
+    c3.metric("PostgreSQL Verified DB", "Connected" if db_ok else "Offline")
+
+    st.code(
+        """# Streamlit Community Cloud -> App Settings -> Secrets
+GOOGLE_MAPS_SERVER_API_KEY = "your_restricted_google_api_key"
+API_BASE_URL = "https://your-bloodlink-backend.example.com"
+""",
+        language="toml",
+    )
+    st.success(
+        "Security note: API keys are read from server-side secrets/env vars only and never exposed "
+        "in client JavaScript. Google Places responses are cached briefly in memory only."
+    )
+
+
+if __name__ == "__main__":
+    main()

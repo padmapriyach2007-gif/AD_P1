@@ -82,3 +82,14 @@ npm run dev
 | `POST` | `/api/emergency-requests` | Create request, match nearby registered banks & eligible consenting donors, emit Socket.IO alerts |
 | `PATCH` | `/api/emergency-requests/:id/status` | Update status (`Active` / `Fulfilled` / `Cancelled`) |
 | `POST` | `/api/emergency-requests/:id/respond` | Authorized blood bank or donor response |
+
+## Deploying on Streamlit Community Cloud
+
+The repository includes a ready-to-deploy [app.py](app.py), [requirements.txt](requirements.txt), and [.streamlit/config.toml](.streamlit/config.toml).
+
+1. Open [share.streamlit.io](https://share.streamlit.io) and connect `padmapriyach2007-gif/AD_P1`.
+2. Set **Branch** to `main` and **Main file path** to `app.py`.
+3. *(Optional)* In **App Settings → Secrets**, paste the keys from [.streamlit/secrets.toml.example](.streamlit/secrets.toml.example):
+   - `GOOGLE_MAPS_SERVER_API_KEY` — enables **Google Places API (New)**, **Routes API**, and **Geocoding API**.
+   - `API_BASE_URL` — connects to your deployed Express + PostgreSQL backend for verified live stock and real-time donor matching.
+   - Without secrets configured, `app.py` still discovers real blood banks and hospitals worldwide via live OpenStreetMap Nominatim (never showing fake stock).

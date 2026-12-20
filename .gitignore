@@ -17,6 +17,9 @@ dist-ssr
 server/.env
 server/node_modules
 server/dist
+.streamlit/secrets.toml
+__pycache__/
+*.pyc
 
 # Editor directories and files
 .vscode/*
