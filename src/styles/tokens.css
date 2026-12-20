@@ -1,59 +1,59 @@
 :root {
-  /* Blood Donation Healthcare Palette */
+  /* Enterprise Healthcare Blood Donation Design System */
   --color-white: #ffffff;
-  --color-bg-soft: #fff7f8;
-  --color-bg-rose-start: #fff0f2;
-  --color-bg-rose-mid: #ffe0e5;
-  --color-primary: #dc143c;
-  --color-primary-hover: #b81031;
-  --color-primary-deep: #8b0000;
-  --color-primary-bright: #ff4d6d;
-  --color-primary-soft: #ffedf1;
-  --color-primary-border: rgba(220, 20, 60, 0.2);
+  --color-bg-soft: #fafafc;
+  --color-primary: #c8102e;
+  --color-primary-hover: #a60d26;
+  --color-primary-deep: #7a1025;
+  --color-primary-bright: #dc2626;
+  --color-accent-rose: #f4a6b5;
+  --color-primary-soft: #fdf2f4;
+  --color-primary-border: rgba(200, 16, 46, 0.22);
 
-  --color-navy: #172337;
-  --color-navy-soft: #2b3b55;
-  --color-slate: #566379;
-  --color-muted: #78849a;
+  --color-navy: #172033;
+  --color-navy-soft: #334155;
+  --color-slate: #64748b;
+  --color-muted: #94a3b8;
 
-  --color-surface: rgba(255, 245, 247, 0.88);
-  --color-surface-hover: rgba(255, 229, 234, 0.9);
-  --color-glass: rgba(255, 255, 255, 0.84);
-  --color-glass-strong: rgba(255, 255, 255, 0.92);
-  --color-border: rgba(220, 20, 60, 0.12);
-  --color-border-strong: rgba(139, 0, 0, 0.18);
+  --color-surface: #f4f5f8;
+  --color-surface-hover: #eceef3;
+  --color-glass: rgba(255, 255, 255, 0.94);
+  --color-glass-strong: rgba(255, 255, 255, 0.98);
+  --color-border: #e8eaf0;
+  --color-border-strong: #d6dae5;
 
   /* Semantic accents */
   --color-hospital: #1d6fe2;
-  --color-hospital-soft: #e8f1fd;
-  --color-success: #0d9468;
-  --color-success-soft: #e6f7f1;
-  --color-warning: #c87b0a;
-  --color-warning-soft: #fef5e7;
+  --color-hospital-soft: #eff6ff;
+  --color-success: #15966b;
+  --color-success-soft: #ecfdf5;
+  --color-emergency: #dc2626;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
 
   /* Typography */
-  --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Manrope', 'Inter', system-ui, -apple-system, sans-serif;
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 
-  /* Radii */
-  --radius-xs: 8px;
-  --radius-sm: 12px;
-  --radius-md: 16px;
-  --radius-lg: 20px;
-  --radius-xl: 26px;
+  /* Unified Border Radius System (12-16px cards) */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
   --radius-pill: 999px;
 
-  /* Subtle Crimson-Tinted Shadows */
-  --shadow-xs: 0 2px 6px rgba(139, 0, 0, 0.04), 0 1px 2px rgba(23, 35, 55, 0.04);
-  --shadow-sm: 0 6px 16px rgba(139, 0, 0, 0.065), 0 2px 4px rgba(23, 35, 55, 0.04);
-  --shadow-md: 0 12px 30px rgba(139, 0, 0, 0.095), 0 3px 8px rgba(23, 35, 55, 0.05);
-  --shadow-lg: 0 22px 52px rgba(139, 0, 0, 0.13), 0 5px 14px rgba(23, 35, 55, 0.06);
-  --shadow-red: 0 10px 26px rgba(220, 20, 60, 0.34), 0 3px 10px rgba(139, 0, 0, 0.2);
-  --shadow-donor: 0 16px 34px rgba(220, 20, 60, 0.44), 0 6px 14px rgba(139, 0, 0, 0.26);
+  /* Refined Neutral Shadows */
+  --shadow-xs: 0 1px 2px rgba(23, 32, 51, 0.04);
+  --shadow-sm: 0 2px 8px rgba(23, 32, 51, 0.05), 0 1px 2px rgba(23, 32, 51, 0.03);
+  --shadow-md: 0 8px 24px rgba(23, 32, 51, 0.08), 0 2px 6px rgba(23, 32, 51, 0.04);
+  --shadow-lg: 0 16px 40px rgba(23, 32, 51, 0.11), 0 4px 10px rgba(23, 32, 51, 0.05);
+  --shadow-red: 0 6px 18px rgba(200, 16, 46, 0.24), 0 2px 6px rgba(122, 16, 37, 0.14);
+  --shadow-donor: 0 10px 24px rgba(200, 16, 46, 0.3), 0 4px 10px rgba(122, 16, 37, 0.18);
 
   /* Layout measurements */
   --topnav-height: 62px;
-  --bottom-nav-clearance: 108px;
+  --bottom-nav-clearance: 104px;
 
   /* Z-index stack */
   --z-map: 1;
@@ -65,7 +65,7 @@
   --z-modal-backdrop: 1000;
   --z-toast: 1200;
 
-  /* Transitions */
+  /* Calm Transitions */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 }

@@ -1,10 +1,10 @@
-"""BloodLink AI — Smart Blood Bank & Emergency Donor Network (Streamlit App).
+"""BloodLink AI â€” Smart Blood Bank & Emergency Donor Network (Streamlit App).
 
 Worldwide deployment-ready Streamlit entrypoint supporting:
 1. Optional BloodLink Express + PostgreSQL backend (via API_BASE_URL secret/env)
 2. Real Google Places API (New), Routes API & Geocoding (via GOOGLE_MAPS_SERVER_API_KEY)
 3. Automatic real OpenStreetMap Nominatim bounded fallback when Google key is unset
-   — NO hardcoded city defaults, NO fabricated blood banks, NO fake stock counts.
+   â€” NO hardcoded city defaults, NO fabricated blood banks, NO fake stock counts.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from streamlit_folium import st_folium
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="BloodLink AI — Smart Blood Bank & Emergency Donor Network",
-    page_icon="🩸",
+    page_title="BloodLink AI â€” Smart Blood Bank & Emergency Donor Network",
+    page_icon="ðŸ©¸",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -85,31 +85,36 @@ API_BASE_URL = get_secret("API_BASE_URL").rstrip("/")
 
 
 # ---------------------------------------------------------------------------
-# Brand Styling (White / Deep Red #D92332 / Dark Navy #17243A / Soft Grey)
+# Brand Styling — Enterprise Healthcare Design System
+# Primary: #C8102E · Secondary: #7A1025 · Accent: #F4A6B5 · Bg: #FAFAFC
+# Surface: #FFFFFF · Text: #172033 · Muted: #64748B · Border: #E8EAF0
+# Success: #15966B · Emergency: #DC2626 · Headings: Manrope · Body: Inter
 # ---------------------------------------------------------------------------
 def inject_styles() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
 
         html, body, [class*="css"] {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            color: #172337;
+            color: #172033;
+        }
+        h1, h2, h3, h4 {
+            font-family: 'Manrope', 'Inter', system-ui, sans-serif !important;
+            color: #172033 !important;
+            letter-spacing: -0.02em;
         }
 
-        /* Elegant Blood Donation Gradient Backdrop */
+        /* Clean Off-White Background with Whisper-Soft Crimson/Blush Lighting */
         .stApp {
             background:
-                radial-gradient(ellipse 68% 52% at 8% 8%, rgba(220, 20, 60, 0.08) 0%, transparent 60%),
-                radial-gradient(ellipse 56% 46% at 92% 14%, rgba(255, 77, 109, 0.11) 0%, transparent 58%),
-                radial-gradient(ellipse 62% 52% at 84% 88%, rgba(139, 0, 0, 0.065) 0%, transparent 60%),
-                radial-gradient(ellipse 54% 44% at 14% 86%, rgba(255, 192, 203, 0.2) 0%, transparent 62%),
-                linear-gradient(145deg, #FFF0F2 0%, #FFE0E5 42%, #FFF7F8 72%, #FFFFFF 100%) !important;
-            background-attachment: fixed !important;
+                radial-gradient(ellipse 52% 38% at 96% 0%, rgba(200, 16, 46, 0.045) 0%, transparent 62%),
+                radial-gradient(ellipse 46% 36% at 4% 100%, rgba(244, 166, 181, 0.09) 0%, transparent 60%),
+                #FAFAFC !important;
         }
 
-        /* Ambient non-interactive floating cells & flowing waves */
+        /* Static microscopic blood-cell corner accent (no floating objects, no cartoon drops) */
         .bl-bg-layer {
             position: fixed;
             inset: 0;
@@ -117,113 +122,71 @@ def inject_styles() -> None:
             pointer-events: none;
             overflow: hidden;
         }
-        .bl-bg-aurora {
-            position: absolute;
-            inset: -12%;
-            background:
-                radial-gradient(circle at 24% 28%, rgba(255, 77, 109, 0.11), transparent 36%),
-                radial-gradient(circle at 78% 66%, rgba(220, 20, 60, 0.09), transparent 38%),
-                radial-gradient(circle at 52% 12%, rgba(139, 0, 0, 0.05), transparent 32%);
-            filter: blur(30px);
-            animation: bl-aurora-shift 20s ease-in-out infinite alternate;
-        }
-        .bl-bg-wave-top {
+        .bl-bg-corner {
             position: absolute;
             top: 0;
-            left: 0;
-            width: 100%;
-            height: 210px;
-        }
-        .bl-bg-wave-bot {
-            position: absolute;
-            bottom: 0;
-            left: 0;
-            width: 100%;
-            height: 165px;
-        }
-        .bl-bg-float {
-            position: absolute;
-            will-change: transform;
-        }
-        .bl-f1 { width: 42px; top: 14%; left: 3%; animation: bl-float-a 12s ease-in-out infinite; }
-        .bl-f2 { width: 64px; top: 22%; right: 4%; animation: bl-float-b 15s ease-in-out infinite; }
-        .bl-f3 { width: 54px; bottom: 18%; left: 6%; animation: bl-float-b 17s ease-in-out infinite reverse; }
-        .bl-f4 { width: 34px; bottom: 22%; right: 8%; animation: bl-float-a 13s ease-in-out infinite reverse; }
-        .bl-f5 { width: 46px; top: 56%; left: 48%; opacity: 0.65; animation: bl-float-a 19s ease-in-out infinite; }
-
-        @keyframes bl-aurora-shift {
-            0% { transform: translate3d(-2%, -1%, 0) scale(1); }
-            100% { transform: translate3d(2%, 2%, 0) scale(1.06); }
-        }
-        @keyframes bl-float-a {
-            0%, 100% { transform: translateY(0px) rotate(0deg); }
-            50% { transform: translateY(-13px) rotate(4deg); }
-        }
-        @keyframes bl-float-b {
-            0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-            50% { transform: translate3d(9px, -11px, 0) scale(1.04); }
-        }
-        @media (prefers-reduced-motion: reduce) {
-            .bl-bg-aurora, .bl-bg-float { animation: none !important; }
+            right: 0;
+            width: 540px;
+            height: 360px;
         }
 
         [data-testid="stHeader"] {
-            background: rgba(255, 240, 242, 0.55) !important;
-            backdrop-filter: blur(10px);
+            background: rgba(250, 250, 252, 0.9) !important;
+            border-bottom: 1px solid #E8EAF0;
         }
         .block-container {
             position: relative;
             z-index: 2;
             padding-top: 1.25rem;
-            padding-bottom: 5.5rem;
+            padding-bottom: 4.5rem;
             max-width: 1320px;
         }
 
-        /* Translucent Glass Top Header */
+        /* Clean Enterprise Navigation Header */
         .bl-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
             flex-wrap: wrap;
-            padding: 0.8rem 1.2rem;
-            background: rgba(255, 255, 255, 0.84);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(220, 20, 60, 0.16);
-            border-radius: 20px;
-            box-shadow: 0 10px 28px rgba(139, 0, 0, 0.08), 0 2px 6px rgba(23, 35, 55, 0.04);
+            padding: 0.85rem 1.25rem;
+            background: #FFFFFF;
+            border: 1px solid #E8EAF0;
+            border-radius: 14px;
+            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04), 0 4px 12px rgba(23, 32, 51, 0.025);
             margin-bottom: 1rem;
         }
         .bl-brand {
             display: flex;
             align-items: center;
-            gap: 11px;
+            gap: 12px;
         }
         .bl-logo {
-            width: 40px;
-            height: 40px;
-            border-radius: 13px;
-            background: linear-gradient(145deg, #FF4D6D 0%, #DC143C 52%, #8B0000 100%);
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            background: #C8102E;
             display: flex;
             align-items: center;
             justify-content: center;
             color: #FFFFFF;
-            font-size: 1.2rem;
-            box-shadow: 0 8px 18px rgba(220, 20, 60, 0.34);
+            font-size: 1.1rem;
+            box-shadow: 0 2px 8px rgba(200, 16, 46, 0.22);
         }
         .bl-title {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            font-size: 1.2rem;
-            font-weight: 800;
-            color: #172337;
-            line-height: 1.1;
+            font-family: 'Manrope', 'Inter', sans-serif;
+            font-size: 1.16rem;
+            font-weight: 700;
+            color: #172033;
+            line-height: 1.15;
             margin: 0;
+            letter-spacing: -0.02em;
         }
-        .bl-title span { color: #DC143C; }
+        .bl-title span { color: #C8102E; }
         .bl-sub {
             font-size: 0.74rem;
-            color: #566379;
+            font-weight: 500;
+            color: #64748B;
             margin: 2px 0 0;
         }
         .bl-source-pill {
@@ -232,287 +195,251 @@ def inject_styles() -> None:
             gap: 6px;
             padding: 5px 12px;
             border-radius: 999px;
-            font-size: 0.74rem;
+            font-size: 0.73rem;
             font-weight: 600;
-            background: rgba(230, 247, 241, 0.92);
-            color: #0D9468;
-            border: 1px solid rgba(13, 148, 104, 0.24);
+            background: #ECFDF5;
+            color: #15966B;
+            border: 1px solid rgba(21, 150, 107, 0.2);
         }
         .bl-source-pill.osm {
-            background: rgba(255, 240, 242, 0.92);
-            color: #8B0000;
-            border-color: rgba(220, 20, 60, 0.22);
+            background: #F4F5F8;
+            color: #334155;
+            border-color: #E8EAF0;
         }
 
-        /* Glass KPI Stat Cards */
+        /* Enterprise KPI Statistics Cards */
         .bl-kpi {
-            background: rgba(255, 255, 255, 0.82);
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
-            border: 1px solid rgba(220, 20, 60, 0.14);
-            border-radius: 18px;
-            padding: 0.95rem 1.05rem;
-            box-shadow: 0 8px 22px rgba(139, 0, 0, 0.065), 0 2px 5px rgba(23, 35, 55, 0.03);
+            background: #FFFFFF;
+            border: 1px solid #E8EAF0;
+            border-radius: 14px;
+            padding: 1rem 1.1rem;
+            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04), 0 4px 12px rgba(23, 32, 51, 0.025);
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
             height: 100%;
         }
-        .bl-kpi-val {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            font-size: 1.48rem;
-            font-weight: 800;
-            color: #172337;
-            line-height: 1.15;
+        .bl-kpi:hover {
+            border-color: #D6DAE5;
+            box-shadow: 0 6px 18px rgba(23, 32, 51, 0.06);
         }
-        .bl-kpi-val.red { color: #DC143C; }
-        .bl-kpi-val.green { color: #0D9468; }
+        .bl-kpi-val {
+            font-family: 'Manrope', 'Inter', sans-serif;
+            font-size: 1.55rem;
+            font-weight: 700;
+            color: #172033;
+            line-height: 1.15;
+            font-variant-numeric: tabular-nums;
+        }
+        .bl-kpi-val.red { color: #C8102E; }
+        .bl-kpi-val.green { color: #15966B; }
         .bl-kpi-label {
-            font-size: 0.76rem;
+            font-size: 0.78rem;
             font-weight: 600;
-            color: #566379;
-            margin-top: 2px;
+            color: #172033;
+            margin-top: 4px;
         }
         .bl-kpi-sub {
-            font-size: 0.68rem;
-            color: #78849A;
+            font-size: 0.7rem;
+            font-weight: 400;
+            color: #64748B;
             margin-top: 2px;
         }
 
-        /* Glass Facility Cards */
+        /* Crisp White Facility Cards */
         .bl-card {
-            background: rgba(255, 255, 255, 0.86);
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
-            border: 1px solid rgba(220, 20, 60, 0.14);
-            border-radius: 18px;
+            background: #FFFFFF;
+            border: 1px solid #E8EAF0;
+            border-radius: 14px;
             padding: 1rem 1.05rem;
-            margin-bottom: 0.72rem;
-            box-shadow: 0 8px 22px rgba(139, 0, 0, 0.06), 0 2px 4px rgba(23, 35, 55, 0.03);
-            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+            margin-bottom: 0.7rem;
+            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04);
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
         }
         .bl-card:hover {
-            transform: translateY(-1px);
-            border-color: rgba(220, 20, 60, 0.3);
-            box-shadow: 0 12px 28px rgba(139, 0, 0, 0.1);
+            border-color: #D6DAE5;
+            box-shadow: 0 6px 18px rgba(23, 32, 51, 0.065);
         }
         .bl-card.verified {
-            border-color: rgba(13, 148, 104, 0.45);
-            background: rgba(246, 254, 250, 0.92);
+            border-color: rgba(21, 150, 107, 0.4);
+            background: #FCFFFD;
         }
         .bl-badge {
             display: inline-block;
             padding: 2px 8px;
-            border-radius: 999px;
+            border-radius: 6px;
             font-size: 0.68rem;
-            font-weight: 700;
+            font-weight: 600;
             margin-right: 5px;
             margin-bottom: 4px;
+            letter-spacing: 0.01em;
         }
-        .bl-badge.blood { background: #FFEDF1; color: #DC143C; }
-        .bl-badge.hospital { background: #E8F1FD; color: #1D6FE2; }
-        .bl-badge.dist { background: #FFF2F4; color: #172337; }
-        .bl-badge.verified { background: #E6F7F1; color: #0D9468; }
-        .bl-badge.unavailable { background: #FEF5E7; color: #C87B0A; }
-        .bl-badge.unreg { background: #F6F1F3; color: #566379; }
+        .bl-badge.blood { background: #FDF2F4; color: #C8102E; border: 1px solid rgba(200, 16, 46, 0.14); }
+        .bl-badge.hospital { background: #EFF6FF; color: #1D6FE2; border: 1px solid rgba(29, 111, 226, 0.14); }
+        .bl-badge.dist { background: #F4F5F8; color: #172033; }
+        .bl-badge.verified { background: #ECFDF5; color: #15966B; border: 1px solid rgba(21, 150, 107, 0.18); }
+        .bl-badge.unavailable { background: #FFFBEB; color: #B45309; border: 1px solid rgba(180, 83, 9, 0.16); }
+        .bl-badge.unreg { background: #F4F5F8; color: #64748B; }
         .bl-card-title {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: 'Manrope', 'Inter', sans-serif;
             font-size: 0.96rem;
             font-weight: 700;
-            color: #172337;
-            margin: 2px 0 4px;
+            color: #172033;
+            margin: 3px 0 4px;
         }
         .bl-card-meta {
             font-size: 0.79rem;
-            color: #566379;
-            line-height: 1.4;
+            color: #64748B;
+            line-height: 1.45;
         }
         .bl-dir-btn {
             display: inline-block;
-            margin-top: 8px;
+            margin-top: 9px;
             padding: 5px 13px;
-            border-radius: 999px;
-            background: linear-gradient(135deg, #FF4D6D 0%, #DC143C 55%, #8B0000 100%);
+            border-radius: 8px;
+            background: #C8102E;
             color: #FFFFFF !important;
             text-decoration: none !important;
             font-size: 0.75rem;
             font-weight: 600;
-            box-shadow: 0 5px 14px rgba(220, 20, 60, 0.28);
+            transition: background-color 0.15s ease;
         }
-        .bl-dir-btn:hover { opacity: 0.92; }
+        .bl-dir-btn:hover { background: #A60D26; }
 
-        /* Signature Donor Hero */
+        /* Refined Donor Identity Hero */
         .bl-donor-hero {
-            background: linear-gradient(135deg, #172337 0%, #5C1020 55%, #DC143C 100%);
+            background: linear-gradient(135deg, #172033 0%, #3E1021 72%, #7A1025 100%);
             color: #FFFFFF;
-            border-radius: 22px;
-            padding: 1.5rem 1.7rem;
+            border-radius: 16px;
+            padding: 1.5rem 1.75rem;
             margin-bottom: 1rem;
-            box-shadow: 0 18px 38px rgba(139, 0, 0, 0.22);
+            box-shadow: 0 10px 28px rgba(23, 32, 51, 0.12);
         }
         .bl-donor-hero h2 {
-            color: #FFFFFF;
-            margin: 0.25rem 0 0.35rem;
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            color: #FFFFFF !important;
+            margin: 0.3rem 0 0.35rem;
+            font-family: 'Manrope', 'Inter', sans-serif !important;
         }
         .bl-donor-hero p {
-            color: rgba(255, 255, 255, 0.86);
+            color: rgba(255, 255, 255, 0.82);
             margin: 0;
             font-size: 0.88rem;
+            line-height: 1.5;
         }
 
         /* Notice Banner */
         .bl-notice {
-            background: rgba(255, 245, 231, 0.92);
-            border: 1px solid rgba(200, 123, 10, 0.28);
-            color: #7D4E08;
-            border-radius: 14px;
+            background: #FFFBEB;
+            border: 1px solid #FDE68A;
+            color: #92400E;
+            border-radius: 12px;
             padding: 0.72rem 0.95rem;
             font-size: 0.8rem;
             margin: 0.5rem 0 0.85rem;
-            box-shadow: 0 4px 14px rgba(139, 0, 0, 0.05);
         }
 
-        /* Circular Elevated DONOR Button */
+        /* Minimal Distinctive DONOR Circular Identity */
         .bl-donor-fab-preview {
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            margin: 0.25rem 0 0.9rem;
+            margin: 0.15rem 0 0.65rem;
         }
         .bl-donor-circle {
-            width: 80px;
-            height: 80px;
+            width: 68px;
+            height: 68px;
             border-radius: 50%;
-            border: 4px solid #FFFFFF;
-            background: linear-gradient(145deg, #FF4D6D 0%, #DC143C 48%, #8B0000 100%);
-            box-shadow: 0 14px 30px rgba(220, 20, 60, 0.45), 0 5px 12px rgba(139, 0, 0, 0.28);
+            border: 3px solid #FFFFFF;
+            background: linear-gradient(160deg, #C8102E 0%, #7A1025 100%);
+            box-shadow: 0 8px 20px rgba(200, 16, 46, 0.26), 0 2px 6px rgba(23, 32, 51, 0.1);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
             color: #FFFFFF;
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            font-size: 0.62rem;
-            font-weight: 800;
-            letter-spacing: 0.1em;
+            font-family: 'Manrope', 'Inter', sans-serif;
+            font-size: 0.58rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
         }
         .bl-donor-caption {
             font-size: 0.72rem;
-            font-weight: 800;
-            color: #DC143C;
+            font-weight: 700;
+            color: #C8102E;
             margin-top: 4px;
         }
 
-        /* Glass Surfaces for Streamlit Forms, Expanders, Containers, Inputs */
+        /* Consistent White Surfaces for Forms, Expanders, Containers, Inputs */
         [data-testid="stForm"],
         [data-testid="stExpander"],
         [data-testid="stVerticalBlockBorderWrapper"] {
-            background: rgba(255, 255, 255, 0.84) !important;
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
-            border: 1px solid rgba(220, 20, 60, 0.14) !important;
-            border-radius: 18px !important;
-            box-shadow: 0 8px 24px rgba(139, 0, 0, 0.06) !important;
+            background: #FFFFFF !important;
+            border: 1px solid #E8EAF0 !important;
+            border-radius: 14px !important;
+            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04) !important;
         }
         [data-testid="stTextInput"] input,
         [data-testid="stNumberInput"] input,
         [data-testid="stTextArea"] textarea,
         [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
-            background: rgba(255, 255, 255, 0.94) !important;
-            border-color: rgba(220, 20, 60, 0.18) !important;
-            border-radius: 12px !important;
-            color: #172337 !important;
+            background: #FFFFFF !important;
+            border: 1px solid #E8EAF0 !important;
+            border-radius: 10px !important;
+            color: #172033 !important;
+        }
+        [data-testid="stTextInput"] input:focus,
+        [data-testid="stNumberInput"] input:focus,
+        [data-testid="stTextArea"] textarea:focus {
+            border-color: #C8102E !important;
+            box-shadow: 0 0 0 3px rgba(200, 16, 46, 0.1) !important;
         }
         [data-testid="stMetric"] {
-            background: rgba(255, 255, 255, 0.84);
-            border: 1px solid rgba(220, 20, 60, 0.14);
-            border-radius: 16px;
-            padding: 0.8rem 1rem;
-            box-shadow: 0 6px 18px rgba(139, 0, 0, 0.06);
+            background: #FFFFFF;
+            border: 1px solid #E8EAF0;
+            border-radius: 14px;
+            padding: 0.85rem 1.05rem;
+            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04);
         }
         iframe[title*="streamlit_folium"] {
-            border-radius: 18px !important;
-            border: 1px solid rgba(220, 20, 60, 0.18) !important;
-            box-shadow: 0 12px 30px rgba(139, 0, 0, 0.09) !important;
+            border-radius: 14px !important;
+            border: 1px solid #E8EAF0 !important;
+            box-shadow: 0 2px 10px rgba(23, 32, 51, 0.05) !important;
         }
         div.stButton > button[kind="primary"] {
-            background: linear-gradient(135deg, #FF4D6D 0%, #DC143C 52%, #8B0000 100%) !important;
-            border-color: #DC143C !important;
+            background: #C8102E !important;
+            border-color: #C8102E !important;
             color: #FFFFFF !important;
-            border-radius: 999px !important;
-            font-weight: 700 !important;
-            box-shadow: 0 6px 16px rgba(220, 20, 60, 0.28) !important;
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            box-shadow: 0 1px 2px rgba(200, 16, 46, 0.2) !important;
+            transition: background-color 0.15s ease, box-shadow 0.15s ease !important;
         }
         div.stButton > button[kind="primary"]:hover {
-            opacity: 0.94;
-            box-shadow: 0 10px 22px rgba(220, 20, 60, 0.36) !important;
+            background: #A60D26 !important;
+            border-color: #A60D26 !important;
+            box-shadow: 0 4px 12px rgba(200, 16, 46, 0.26) !important;
         }
         div.stButton > button[kind="secondary"] {
-            background: rgba(255, 255, 255, 0.86) !important;
-            border: 1px solid rgba(220, 20, 60, 0.18) !important;
-            color: #172337 !important;
-            border-radius: 999px !important;
-            font-weight: 600 !important;
-            box-shadow: 0 3px 10px rgba(139, 0, 0, 0.05) !important;
+            background: #FFFFFF !important;
+            border: 1px solid #E8EAF0 !important;
+            color: #172033 !important;
+            border-radius: 10px !important;
+            font-weight: 500 !important;
+            transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease !important;
         }
         div.stButton > button[kind="secondary"]:hover {
-            border-color: #DC143C !important;
-            color: #DC143C !important;
-            background: rgba(255, 240, 242, 0.95) !important;
+            border-color: #D6DAE5 !important;
+            background: #FDF2F4 !important;
+            color: #C8102E !important;
         }
         </style>
 
-        <!-- Ambient Blood-Drop, RBC & Flowing Liquid Wave Layer -->
+        <!-- Minimal Static Corner Ring Pattern (Zero Floating Animations) -->
         <div class="bl-bg-layer" aria-hidden="true">
-            <div class="bl-bg-aurora"></div>
-            <svg class="bl-bg-wave-top" viewBox="0 0 1440 280" preserveAspectRatio="none" fill="none">
-                <path d="M0,115 C240,190 470,18 780,88 C1080,158 1260,34 1440,76 L1440,0 L0,0 Z"
-                      fill="url(#bl-st-w1)"/>
-                <path d="M0,56 C320,132 580,6 890,66 C1170,122 1320,26 1440,48 L1440,0 L0,0 Z"
-                      fill="url(#bl-st-w2)"/>
-                <defs>
-                    <linearGradient id="bl-st-w1" x1="0" y1="0" x2="1440" y2="180" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#DC143C" stop-opacity="0.06"/>
-                        <stop offset="52%" stop-color="#FF4D6D" stop-opacity="0.085"/>
-                        <stop offset="100%" stop-color="#8B0000" stop-opacity="0.045"/>
-                    </linearGradient>
-                    <linearGradient id="bl-st-w2" x1="1440" y1="0" x2="0" y2="130" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#DC143C" stop-opacity="0.05"/>
-                        <stop offset="100%" stop-color="#FFE0E5" stop-opacity="0.22"/>
-                    </linearGradient>
-                </defs>
-            </svg>
-            <svg class="bl-bg-wave-bot" viewBox="0 0 1440 220" preserveAspectRatio="none" fill="none">
-                <path d="M0,140 C260,64 520,196 820,124 C1100,56 1280,158 1440,112 L1440,220 L0,220 Z"
-                      fill="url(#bl-st-w3)"/>
-                <defs>
-                    <linearGradient id="bl-st-w3" x1="0" y1="220" x2="1440" y2="70" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#8B0000" stop-opacity="0.055"/>
-                        <stop offset="55%" stop-color="#FF4D6D" stop-opacity="0.08"/>
-                        <stop offset="100%" stop-color="#DC143C" stop-opacity="0.04"/>
-                    </linearGradient>
-                </defs>
-            </svg>
-            <svg class="bl-bg-float bl-f1" viewBox="0 0 48 60" fill="none">
-                <path d="M24 3 C24 3 5 24 5 37 C5 47.5 13.5 56 24 56 C34.5 56 43 47.5 43 37 C43 24 24 3 24 3 Z"
-                      fill="#DC143C" fill-opacity="0.075" stroke="#DC143C" stroke-opacity="0.15" stroke-width="1.5"/>
-                <ellipse cx="17" cy="31" rx="3" ry="6" transform="rotate(24 17 31)" fill="#FFFFFF" fill-opacity="0.45"/>
-            </svg>
-            <svg class="bl-bg-float bl-f2" viewBox="0 0 64 64" fill="none">
-                <circle cx="32" cy="32" r="25" fill="#FF4D6D" fill-opacity="0.08" stroke="#DC143C" stroke-opacity="0.14" stroke-width="1.5"/>
-                <circle cx="32" cy="32" r="13" fill="#8B0000" fill-opacity="0.06"/>
-                <circle cx="32" cy="32" r="7" fill="#FFFFFF" fill-opacity="0.3"/>
-            </svg>
-            <svg class="bl-bg-float bl-f3" viewBox="0 0 64 64" fill="none">
-                <ellipse cx="32" cy="32" rx="25" ry="19" transform="rotate(-18 32 32)" fill="#DC143C" fill-opacity="0.065" stroke="#FF4D6D" stroke-opacity="0.16" stroke-width="1.5"/>
-                <ellipse cx="32" cy="32" rx="12" ry="8" transform="rotate(-18 32 32)" fill="#8B0000" fill-opacity="0.05"/>
-            </svg>
-            <svg class="bl-bg-float bl-f4" viewBox="0 0 48 60" fill="none">
-                <path d="M24 3 C24 3 6 24 6 37 C6 47 14 55 24 55 C34 55 42 47 42 37 C42 24 24 3 24 3 Z"
-                      fill="#FF4D6D" fill-opacity="0.085" stroke="#8B0000" stroke-opacity="0.12" stroke-width="1.4"/>
-            </svg>
-            <svg class="bl-bg-float bl-f5" viewBox="0 0 64 64" fill="none">
-                <circle cx="32" cy="32" r="21" fill="#8B0000" fill-opacity="0.05" stroke="#DC143C" stroke-opacity="0.12" stroke-width="1.4"/>
-                <circle cx="32" cy="32" r="10" fill="#FF4D6D" fill-opacity="0.06"/>
+            <svg class="bl-bg-corner" viewBox="0 0 600 400" fill="none">
+                <circle cx="520" cy="60" r="160" stroke="#C8102E" stroke-opacity="0.035" stroke-width="1.2"/>
+                <circle cx="520" cy="60" r="105" stroke="#F4A6B5" stroke-opacity="0.1" stroke-width="1"/>
+                <circle cx="430" cy="145" r="44" stroke="#C8102E" stroke-opacity="0.03" stroke-width="1"/>
+                <circle cx="430" cy="145" r="18" fill="#F4A6B5" fill-opacity="0.055"/>
             </svg>
         </div>
         """,
@@ -534,7 +461,7 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 def format_distance(km: float | None) -> str:
     if km is None or not math.isfinite(km):
-        return "—"
+        return "â€”"
     if km < 1:
         return f"{max(50, round(km * 1000))} m"
     if km < 10:
@@ -1154,9 +1081,9 @@ def init_state() -> None:
 def render_inventory_badge(state: str, units: int = 0, bg_filter: str | None = None) -> str:
     if state == "verified":
         extra = f" ({units}u)" if bg_filter and units > 0 else ""
-        return f'<span class="bl-badge verified">✓ Verified stock{extra}</span>'
+        return f'<span class="bl-badge verified">âœ“ Verified stock{extra}</span>'
     if state == "unavailable":
-        return '<span class="bl-badge unavailable">⚠ Inventory unavailable</span>'
+        return '<span class="bl-badge unavailable">âš  Inventory unavailable</span>'
     return '<span class="bl-badge unreg">Not yet registered</span>'
 
 
@@ -1234,7 +1161,7 @@ def build_folium_map(
         phone_html = (
             f"<div><b>Phone:</b> {html.escape(str(fac.get('phone')))}</div>" if fac.get("phone") else ""
         )
-        dur_html = f" · {html.escape(str(fac.get('durationText')))}" if fac.get("durationText") else ""
+        dur_html = f" Â· {html.escape(str(fac.get('durationText')))}" if fac.get("durationText") else ""
         popup_html = f"""
         <div style="font-family:Inter,sans-serif;min-width:220px;max-width:270px;color:#17243A;">
             <div style="font-weight:800;font-size:13px;margin-bottom:4px;">{safe_name}</div>
@@ -1245,7 +1172,7 @@ def build_folium_map(
             <a href="{dir_link}" target="_blank" rel="noopener"
                style="display:inline-block;margin-top:8px;padding:4px 10px;border-radius:999px;
                background:#D92332;color:#FFFFFF;text-decoration:none;font-size:11px;font-weight:700;">
-               Directions ↗
+               Directions â†—
             </a>
         </div>
         """
@@ -1266,13 +1193,13 @@ def render_facility_card(
     bg_filter: str | None = None,
 ) -> None:
     kind_badge = (
-        '<span class="bl-badge blood">🩸 Blood Bank</span>'
+        '<span class="bl-badge blood">ðŸ©¸ Blood Bank</span>'
         if fac["kind"] == "blood_bank"
-        else '<span class="bl-badge blood">🩸 Donation Center</span>'
+        else '<span class="bl-badge blood">ðŸ©¸ Donation Center</span>'
         if fac["kind"] == "donation_center"
-        else '<span class="bl-badge hospital">🏥 Hospital</span>'
+        else '<span class="bl-badge hospital">ðŸ¥ Hospital</span>'
     )
-    dur = f" · {html.escape(fac['durationText'])} drive" if fac.get("durationText") else ""
+    dur = f" Â· {html.escape(fac['durationText'])} drive" if fac.get("durationText") else ""
     drive_tag = " drive" if fac.get("distanceSource") == "routes_api" else " away"
     dist_badge = f'<span class="bl-badge dist">{format_distance(fac["distanceKm"])}{drive_tag}{dur}</span>'
     inv_badge = render_inventory_badge(
@@ -1284,9 +1211,9 @@ def render_facility_card(
     safe_addr = html.escape(str(fac.get("address") or "Address unavailable"))
     phone_val = fac.get("phone")
     phone_line = (
-        f'<div>📞 <a href="tel:{html.escape(str(phone_val), quote=True)}">{html.escape(str(phone_val))}</a></div>'
+        f'<div>ðŸ“ž <a href="tel:{html.escape(str(phone_val), quote=True)}">{html.escape(str(phone_val))}</a></div>'
         if phone_val
-        else '<div style="color:#7F8EA3;">📞 Phone unavailable</div>'
+        else '<div style="color:#7F8EA3;">ðŸ“ž Phone unavailable</div>'
     )
     dir_href = html.escape(
         directions_url(
@@ -1310,11 +1237,11 @@ def render_facility_card(
             <div>{kind_badge}{dist_badge}{inv_badge}</div>
             <div class="bl-card-title">{safe_name}</div>
             <div class="bl-card-meta">
-                <div>📍 {safe_addr}</div>
+                <div>ðŸ“ {safe_addr}</div>
                 {phone_line}
                 {updated_line}
             </div>
-            <a class="bl-dir-btn" href="{dir_href}" target="_blank" rel="noopener">Directions ↗</a>
+            <a class="bl-dir-btn" href="{dir_href}" target="_blank" rel="noopener">Directions â†—</a>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1379,13 +1306,13 @@ def main() -> None:
         f"""
         <div class="bl-header">
             <div class="bl-brand">
-                <div class="bl-logo">🩸</div>
+                <div class="bl-logo">ðŸ©¸</div>
                 <div>
                     <p class="bl-title">BloodLink <span>AI</span></p>
                     <p class="bl-sub">Smart Blood Bank &amp; Emergency Donor Network</p>
                 </div>
             </div>
-            <div class="{pill_cls}">● {html.escape(active_source_label)}</div>
+            <div class="{pill_cls}">â— {html.escape(active_source_label)}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1394,11 +1321,11 @@ def main() -> None:
     # Navigation bar featuring the prominent circular red DONOR button
     nav_cols = st.columns([1.2, 1.2, 1.4, 1.3, 1.1], vertical_alignment="center")
     with nav_cols[0]:
-        if st.button("🗺️ Dashboard", key="nav_dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
+        if st.button("ðŸ—ºï¸ Dashboard", key="nav_dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
             st.session_state.active_page = "Dashboard"
             st.rerun()
     with nav_cols[1]:
-        if st.button("🏥 Blood Banks", key="nav_banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
+        if st.button("ðŸ¥ Blood Banks", key="nav_banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
             st.session_state.active_page = "Blood Banks"
             st.rerun()
     with nav_cols[2]:
@@ -1406,7 +1333,7 @@ def main() -> None:
             """
             <div class="bl-donor-fab-preview">
                 <div class="bl-donor-circle">
-                    <span style="font-size:1.35rem;line-height:1;">❤️</span>
+                    <span style="font-size:1.35rem;line-height:1;">â¤ï¸</span>
                     <span>DONOR</span>
                 </div>
             </div>
@@ -1418,12 +1345,12 @@ def main() -> None:
             st.rerun()
     with nav_cols[3]:
         active_req_count = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
-        label = f"🚨 Emergency ({active_req_count})" if active_req_count else "🚨 Emergency"
+        label = f"ðŸš¨ Emergency ({active_req_count})" if active_req_count else "ðŸš¨ Emergency"
         if st.button(label, key="nav_emergency", use_container_width=True, type="primary" if st.session_state.active_page == "Emergency" else "secondary"):
             st.session_state.active_page = "Emergency"
             st.rerun()
     with nav_cols[4]:
-        if st.button("⚙️ Status", key="nav_status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
+        if st.button("âš™ï¸ Status", key="nav_status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
             st.session_state.active_page = "Status"
             st.rerun()
 
@@ -1459,7 +1386,7 @@ def render_dashboard_page() -> None:
             label_visibility="collapsed",
         )
     with s_col3:
-        search_clicked = st.button("🔍 Search", use_container_width=True, type="primary")
+        search_clicked = st.button("ðŸ” Search", use_container_width=True, type="primary")
     with s_col4:
         blood_filter = st.selectbox(
             "Blood group",
@@ -1514,7 +1441,7 @@ def render_dashboard_page() -> None:
 
     # KPI Row
     k1, k2, k3, k4 = st.columns(4)
-    verified_display = str(verified_count) if verified_count else "—"
+    verified_display = str(verified_count) if verified_count else "â€”"
     verified_sub = "Live DB connected" if verified_count else "No live feed yet"
     donor_count = 1 if st.session_state.donor_profile.get("isRegistered") else 0
     donor_sub = "Active profile" if donor_count else "Join in Donor tab"
@@ -1546,7 +1473,7 @@ def render_dashboard_page() -> None:
 
     if selected_bg and verified_count == 0:
         st.markdown(
-            f'<div class="bl-notice">⚠️ No nearby registered blood banks have published verified '
+            f'<div class="bl-notice">âš ï¸ No nearby registered blood banks have published verified '
             f'<strong>{html.escape(selected_bg)}</strong>-compatible stock yet. Real nearby blood banks '
             f'are shown below so you can call them directly.</div>',
             unsafe_allow_html=True,
@@ -1586,13 +1513,13 @@ def render_dashboard_page() -> None:
                 else ""
             )
             st.caption(
-                f"📍 **{st.session_state.location_label}** · Radius: **{st.session_state.effective_radius_km} km**"
-                f"{exp_note} · Source: {st.session_state.data_source}"
+                f"ðŸ“ **{st.session_state.location_label}** Â· Radius: **{st.session_state.effective_radius_km} km**"
+                f"{exp_note} Â· Source: {st.session_state.data_source}"
             )
 
     with panel_col:
         st.markdown("#### Nearby Facilities")
-        with st.expander("🚨 Request Blood Now", expanded=False):
+        with st.expander("ðŸš¨ Request Blood Now", expanded=False):
             _render_quick_request_form(facilities)
 
         if not filtered:
@@ -1685,7 +1612,7 @@ def render_donor_page() -> None:
     st.markdown(
         f"""
         <div class="bl-donor-hero">
-            <span class="bl-badge blood">❤️ DONOR COMMAND CENTER</span>
+            <span class="bl-badge blood">â¤ï¸ DONOR COMMAND CENTER</span>
             <h2>{hero_heading}</h2>
             <p>Register your blood group, consent to emergency alerts, verify whole-blood eligibility, and view real nearby donation centers.</p>
         </div>
@@ -1777,7 +1704,7 @@ def render_donor_page() -> None:
         elif days_left > 0:
             st.warning(f"Recovery cooldown active: ~{days_left} day(s) remaining.")
         else:
-            st.warning("Complete profile age (18–65), weight (≥50 kg), and health checks.")
+            st.warning("Complete profile age (18â€“65), weight (â‰¥50 kg), and health checks.")
 
         compat_reqs = [
             r
@@ -1788,7 +1715,7 @@ def render_donor_page() -> None:
         if not compat_reqs:
             st.caption(f"No active requests matching {dp['bloodGroup']} right now.")
         for req in compat_reqs:
-            st.warning(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req['contactPhone']}")
+            st.warning(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** â€” {req['hospitalName']} Â· {req['contactPhone']}")
 
     centers = [f for f in st.session_state.facilities if f["kind"] != "hospital"][:4]
     if centers:
@@ -1801,7 +1728,7 @@ def render_donor_page() -> None:
 
 def render_emergency_page() -> None:
     st.markdown("### Emergency Blood Requests")
-    with st.expander("➕ Create New Emergency Request", expanded=not st.session_state.emergency_requests):
+    with st.expander("âž• Create New Emergency Request", expanded=not st.session_state.emergency_requests):
         _render_quick_request_form(st.session_state.facilities)
 
     reqs = st.session_state.emergency_requests
@@ -1813,7 +1740,7 @@ def render_emergency_page() -> None:
         with st.container(border=True):
             c1, c2 = st.columns([3, 1])
             p_name = html.escape(str(req.get("patientName") or "Unknown patient"))
-            b_group = html.escape(str(req.get("bloodGroup") or "—"))
+            b_group = html.escape(str(req.get("bloodGroup") or "â€”"))
             units_n = _safe_int(req.get("unitsNeeded"), 1)
             urg = html.escape(str(req.get("urgency") or "Urgent"))
             stat = html.escape(str(req.get("status") or "Active"))
@@ -1821,18 +1748,18 @@ def render_emergency_page() -> None:
             loc_t = html.escape(str(req.get("locationText") or ""))
             c_phone = html.escape(str(req.get("contactPhone") or "Unavailable"))
             c1.markdown(
-                f"**{p_name}** · "
-                f"<span class='bl-badge blood'>{b_group} · {units_n} unit(s)</span>"
+                f"**{p_name}** Â· "
+                f"<span class='bl-badge blood'>{b_group} Â· {units_n} unit(s)</span>"
                 f"<span class='bl-badge unavailable'>{urg}</span>"
                 f"<span class='bl-badge verified' style='margin-left:4px;'>{stat}</span>",
                 unsafe_allow_html=True,
             )
-            c1.caption(f"📍 {hosp} — {loc_t} · 📞 {c_phone}")
+            c1.caption(f"ðŸ“ {hosp} â€” {loc_t} Â· ðŸ“ž {c_phone}")
             if req.get("notes"):
                 c1.write(str(req["notes"]))
 
             if req.get("status") == "Active":
-                if c2.button("✓ Fulfilled", key=f"ful_{idx}", use_container_width=True):
+                if c2.button("âœ“ Fulfilled", key=f"ful_{idx}", use_container_width=True):
                     st.session_state.emergency_requests[idx]["status"] = "Fulfilled"
                     st.rerun()
                 if c2.button("Cancel", key=f"can_{idx}", use_container_width=True):
@@ -1846,7 +1773,7 @@ def render_status_page(backend_health: dict[str, Any] | None) -> None:
         """
         This Streamlit app works immediately worldwide with real OpenStreetMap data, and
         automatically upgrades to **Google Places API (New)**, **Routes API**, and **PostgreSQL
-        verified stock** when you add keys in Streamlit Cloud **Settings → Secrets**.
+        verified stock** when you add keys in Streamlit Cloud **Settings â†’ Secrets**.
         """
     )
 
