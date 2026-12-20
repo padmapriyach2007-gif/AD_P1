@@ -85,10 +85,7 @@ API_BASE_URL = get_secret("API_BASE_URL").rstrip("/")
 
 
 # ---------------------------------------------------------------------------
-# Brand Styling — Enterprise Healthcare Design System
-# Primary: #C8102E · Secondary: #7A1025 · Accent: #F4A6B5 · Bg: #FAFAFC
-# Surface: #FFFFFF · Text: #172033 · Muted: #64748B · Border: #E8EAF0
-# Success: #15966B · Emergency: #DC2626 · Headings: Manrope · Body: Inter
+# Brand Styling — Dark Blood-Themed Gradient + White Glass Container
 # ---------------------------------------------------------------------------
 def inject_styles() -> None:
     st.markdown(
@@ -96,25 +93,29 @@ def inject_styles() -> None:
         <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
 
-        html, body, [class*="css"] {
-            font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            color: #172033;
-        }
-        h1, h2, h3, h4 {
-            font-family: 'Manrope', 'Inter', system-ui, sans-serif !important;
-            color: #172033 !important;
-            letter-spacing: -0.02em;
-        }
-
-        /* Clean Off-White Background with Whisper-Soft Crimson/Blush Lighting */
-        .stApp {
+        /* 1. BACKGROUND — Deep Blood Gradient + Subtle ECG/Blood-Drop SVG Overlay (~5% opacity) */
+        .stApp,
+        [data-testid="stAppViewContainer"] {
             background:
-                radial-gradient(ellipse 52% 38% at 96% 0%, rgba(200, 16, 46, 0.045) 0%, transparent 62%),
-                radial-gradient(ellipse 46% 36% at 4% 100%, rgba(244, 166, 181, 0.09) 0%, transparent 60%),
-                #FAFAFC !important;
+                radial-gradient(ellipse 68% 42% at 50% 6%, rgba(220, 38, 38, 0.25) 0%, transparent 62%),
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='110' viewBox='0 0 220 110'%3E%3Cpath d='M0 58 H62 L74 34 L88 82 L102 22 L116 68 L128 58 H220' fill='none' stroke='%23ffffff' stroke-opacity='0.055' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M188 18 C188 18 179 29 179 34 A9 9 0 0 0 197 34 C197 29 188 18 188 18 Z' fill='%23fecaca' fill-opacity='0.05'/%3E%3C/svg%3E"),
+                linear-gradient(135deg, #1a0000 0%, #4a0404 40%, #8b0000 100%) !important;
+            background-attachment: fixed !important;
+            background-repeat: no-repeat, repeat, no-repeat !important;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            color: #ffffff;
         }
 
-        /* Static microscopic blood-cell corner accent (no floating objects, no cartoon drops) */
+        [data-testid="stHeader"] {
+            background: transparent !important;
+            border-bottom: none !important;
+        }
+        [data-testid="stHeader"] button,
+        [data-testid="stHeader"] svg {
+            color: #fecaca !important;
+        }
+
+        /* Ambient crimson radial glow behind header / DONOR logo area */
         .bl-bg-layer {
             position: fixed;
             inset: 0;
@@ -122,38 +123,82 @@ def inject_styles() -> None:
             pointer-events: none;
             overflow: hidden;
         }
-        .bl-bg-corner {
+        .bl-bg-glow {
             position: absolute;
-            top: 0;
-            right: 0;
-            width: 540px;
+            top: -80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(920px, 120vw);
             height: 360px;
+            background: radial-gradient(ellipse at center, rgba(220, 38, 38, 0.25) 0%, transparent 70%);
+            filter: blur(18px);
         }
 
-        [data-testid="stHeader"] {
-            background: rgba(250, 250, 252, 0.9) !important;
-            border-bottom: 1px solid #E8EAF0;
-        }
+        /* 2. MAIN CONTENT CONTAINER — Semi-transparent White Glass */
         .block-container {
             position: relative;
             z-index: 2;
-            padding-top: 1.25rem;
-            padding-bottom: 4.5rem;
             max-width: 1320px;
+            margin: 1.5rem auto 2.5rem auto;
+            padding: 1.75rem 2rem 2.75rem 2rem !important;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+            color: #1f2937;
         }
 
-        /* Clean Enterprise Navigation Header */
+        /* 3. TEXT COLORS — Dark (#1f2937) inside white glass container, white/#fecaca outside */
+        .block-container,
+        .block-container p,
+        .block-container li,
+        .block-container label,
+        .block-container span,
+        .block-container h1,
+        .block-container h2,
+        .block-container h3,
+        .block-container h4 {
+            color: #1f2937;
+        }
+        .block-container h1,
+        .block-container h2,
+        .block-container h3,
+        .block-container h4 {
+            font-family: 'Manrope', 'Inter', system-ui, sans-serif !important;
+            color: #1f2937 !important;
+            letter-spacing: -0.02em;
+        }
+        .block-container [data-testid="stCaptionContainer"],
+        .block-container [data-testid="stCaptionContainer"] p {
+            color: #4b5563 !important;
+        }
+        /* Direct dark-background text (sidebar / footer / any element outside card) */
+        [data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #240202 0%, #4a0404 100%) !important;
+        }
+        [data-testid="stSidebar"] p,
+        [data-testid="stSidebar"] label,
+        [data-testid="stSidebar"] span,
+        [data-testid="stSidebar"] h1,
+        [data-testid="stSidebar"] h2,
+        [data-testid="stSidebar"] h3 {
+            color: #fecaca !important;
+        }
+
+        /* Header Bar */
         .bl-header {
+            position: relative;
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
             flex-wrap: wrap;
-            padding: 0.85rem 1.25rem;
-            background: #FFFFFF;
-            border: 1px solid #E8EAF0;
+            padding: 0.9rem 1.25rem;
+            background:
+                radial-gradient(ellipse 60% 120% at 50% 0%, rgba(220, 38, 38, 0.14) 0%, transparent 70%),
+                #ffffff;
+            border: 1px solid #fecaca;
             border-radius: 14px;
-            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04), 0 4px 12px rgba(23, 32, 51, 0.025);
+            box-shadow: 0 4px 18px rgba(220, 38, 38, 0.12);
             margin-bottom: 1rem;
         }
         .bl-brand {
@@ -165,28 +210,28 @@ def inject_styles() -> None:
             width: 38px;
             height: 38px;
             border-radius: 10px;
-            background: #C8102E;
+            background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #FFFFFF;
+            color: #ffffff !important;
             font-size: 1.1rem;
-            box-shadow: 0 2px 8px rgba(200, 16, 46, 0.22);
+            box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35);
         }
         .bl-title {
             font-family: 'Manrope', 'Inter', sans-serif;
-            font-size: 1.16rem;
-            font-weight: 700;
-            color: #172033;
+            font-size: 1.18rem;
+            font-weight: 800;
+            color: #1f2937 !important;
             line-height: 1.15;
             margin: 0;
             letter-spacing: -0.02em;
         }
-        .bl-title span { color: #C8102E; }
+        .bl-title span { color: #dc2626 !important; }
         .bl-sub {
             font-size: 0.74rem;
             font-weight: 500;
-            color: #64748B;
+            color: #4b5563 !important;
             margin: 2px 0 0;
         }
         .bl-source-pill {
@@ -197,70 +242,73 @@ def inject_styles() -> None:
             border-radius: 999px;
             font-size: 0.73rem;
             font-weight: 600;
-            background: #ECFDF5;
-            color: #15966B;
-            border: 1px solid rgba(21, 150, 107, 0.2);
+            background: #ecfdf5;
+            color: #047857 !important;
+            border: 1px solid rgba(4, 120, 87, 0.22);
         }
         .bl-source-pill.osm {
-            background: #F4F5F8;
-            color: #334155;
-            border-color: #E8EAF0;
+            background: #fef2f2;
+            color: #991b1b !important;
+            border-color: #fecaca;
         }
 
-        /* Enterprise KPI Statistics Cards */
+        /* 2b. STAT CARDS — Light background, 4px #dc2626 left border, soft red shadow on hover */
         .bl-kpi {
-            background: #FFFFFF;
-            border: 1px solid #E8EAF0;
+            background: #ffffff;
+            border: 1px solid #f3f4f6;
+            border-left: 4px solid #dc2626;
             border-radius: 14px;
             padding: 1rem 1.1rem;
-            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04), 0 4px 12px rgba(23, 32, 51, 0.025);
-            transition: border-color 0.16s ease, box-shadow 0.16s ease;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+            transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.16s ease;
             height: 100%;
         }
         .bl-kpi:hover {
-            border-color: #D6DAE5;
-            box-shadow: 0 6px 18px rgba(23, 32, 51, 0.06);
+            transform: translateY(-2px);
+            border-color: #fecaca;
+            border-left-color: #b91c1c;
+            box-shadow: 0 8px 24px rgba(220, 38, 38, 0.22);
         }
         .bl-kpi-val {
             font-family: 'Manrope', 'Inter', sans-serif;
             font-size: 1.55rem;
-            font-weight: 700;
-            color: #172033;
+            font-weight: 800;
+            color: #1f2937 !important;
             line-height: 1.15;
             font-variant-numeric: tabular-nums;
         }
-        .bl-kpi-val.red { color: #C8102E; }
-        .bl-kpi-val.green { color: #15966B; }
+        .bl-kpi-val.red { color: #dc2626 !important; }
+        .bl-kpi-val.green { color: #059669 !important; }
         .bl-kpi-label {
             font-size: 0.78rem;
             font-weight: 600;
-            color: #172033;
+            color: #1f2937 !important;
             margin-top: 4px;
         }
         .bl-kpi-sub {
             font-size: 0.7rem;
             font-weight: 400;
-            color: #64748B;
+            color: #6b7280 !important;
             margin-top: 2px;
         }
 
-        /* Crisp White Facility Cards */
+        /* Facility Cards */
         .bl-card {
-            background: #FFFFFF;
-            border: 1px solid #E8EAF0;
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
             border-radius: 14px;
             padding: 1rem 1.05rem;
             margin-bottom: 0.7rem;
-            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
             transition: border-color 0.16s ease, box-shadow 0.16s ease;
         }
         .bl-card:hover {
-            border-color: #D6DAE5;
-            box-shadow: 0 6px 18px rgba(23, 32, 51, 0.065);
+            border-color: #fca5a5;
+            box-shadow: 0 8px 20px rgba(220, 38, 38, 0.14);
         }
         .bl-card.verified {
-            border-color: rgba(21, 150, 107, 0.4);
-            background: #FCFFFD;
+            border-color: rgba(5, 150, 105, 0.45);
+            background: #fcfffd;
         }
         .bl-badge {
             display: inline-block;
@@ -272,22 +320,22 @@ def inject_styles() -> None:
             margin-bottom: 4px;
             letter-spacing: 0.01em;
         }
-        .bl-badge.blood { background: #FDF2F4; color: #C8102E; border: 1px solid rgba(200, 16, 46, 0.14); }
-        .bl-badge.hospital { background: #EFF6FF; color: #1D6FE2; border: 1px solid rgba(29, 111, 226, 0.14); }
-        .bl-badge.dist { background: #F4F5F8; color: #172033; }
-        .bl-badge.verified { background: #ECFDF5; color: #15966B; border: 1px solid rgba(21, 150, 107, 0.18); }
-        .bl-badge.unavailable { background: #FFFBEB; color: #B45309; border: 1px solid rgba(180, 83, 9, 0.16); }
-        .bl-badge.unreg { background: #F4F5F8; color: #64748B; }
+        .bl-badge.blood { background: #fee2e2; color: #991b1b !important; border: 1px solid #fecaca; }
+        .bl-badge.hospital { background: #eff6ff; color: #1d4ed8 !important; border: 1px solid rgba(29, 78, 216, 0.16); }
+        .bl-badge.dist { background: #f3f4f6; color: #1f2937 !important; }
+        .bl-badge.verified { background: #ecfdf5; color: #047857 !important; border: 1px solid rgba(4, 120, 87, 0.18); }
+        .bl-badge.unavailable { background: #fffbeb; color: #b45309 !important; border: 1px solid rgba(180, 83, 9, 0.18); }
+        .bl-badge.unreg { background: #f3f4f6; color: #4b5563 !important; }
         .bl-card-title {
             font-family: 'Manrope', 'Inter', sans-serif;
             font-size: 0.96rem;
             font-weight: 700;
-            color: #172033;
+            color: #1f2937 !important;
             margin: 3px 0 4px;
         }
         .bl-card-meta {
             font-size: 0.79rem;
-            color: #64748B;
+            color: #4b5563 !important;
             line-height: 1.45;
         }
         .bl-dir-btn {
@@ -295,31 +343,34 @@ def inject_styles() -> None:
             margin-top: 9px;
             padding: 5px 13px;
             border-radius: 8px;
-            background: #C8102E;
-            color: #FFFFFF !important;
+            background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+            color: #ffffff !important;
             text-decoration: none !important;
             font-size: 0.75rem;
             font-weight: 600;
-            transition: background-color 0.15s ease;
+            transition: filter 0.15s ease, box-shadow 0.15s ease;
         }
-        .bl-dir-btn:hover { background: #A60D26; }
+        .bl-dir-btn:hover {
+            filter: brightness(1.1);
+            box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35);
+        }
 
-        /* Refined Donor Identity Hero */
+        /* Donor Identity Hero */
         .bl-donor-hero {
-            background: linear-gradient(135deg, #172033 0%, #3E1021 72%, #7A1025 100%);
-            color: #FFFFFF;
+            background: linear-gradient(135deg, #1a0000 0%, #4a0404 45%, #8b0000 100%);
+            color: #ffffff !important;
             border-radius: 16px;
             padding: 1.5rem 1.75rem;
             margin-bottom: 1rem;
-            box-shadow: 0 10px 28px rgba(23, 32, 51, 0.12);
+            box-shadow: 0 10px 30px rgba(74, 4, 4, 0.35);
         }
         .bl-donor-hero h2 {
-            color: #FFFFFF !important;
+            color: #ffffff !important;
             margin: 0.3rem 0 0.35rem;
             font-family: 'Manrope', 'Inter', sans-serif !important;
         }
         .bl-donor-hero p {
-            color: rgba(255, 255, 255, 0.82);
+            color: #fecaca !important;
             margin: 0;
             font-size: 0.88rem;
             line-height: 1.5;
@@ -327,120 +378,202 @@ def inject_styles() -> None:
 
         /* Notice Banner */
         .bl-notice {
-            background: #FFFBEB;
-            border: 1px solid #FDE68A;
-            color: #92400E;
+            background: #fee2e2;
+            border: 1px solid #fca5a5;
+            color: #7f1d1d !important;
             border-radius: 12px;
             padding: 0.72rem 0.95rem;
             font-size: 0.8rem;
             margin: 0.5rem 0 0.85rem;
         }
 
-        /* Minimal Distinctive DONOR Circular Identity */
+        /* 5. DONOR CIRCULAR LOGO — Soft Crimson Glow + Heartbeat Pulse Animation */
         .bl-donor-fab-preview {
+            position: relative;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
             margin: 0.15rem 0 0.65rem;
         }
-        .bl-donor-circle {
-            width: 68px;
-            height: 68px;
+        .bl-donor-fab-preview::before {
+            content: "";
+            position: absolute;
+            width: 112px;
+            height: 112px;
             border-radius: 50%;
-            border: 3px solid #FFFFFF;
-            background: linear-gradient(160deg, #C8102E 0%, #7A1025 100%);
-            box-shadow: 0 8px 20px rgba(200, 16, 46, 0.26), 0 2px 6px rgba(23, 32, 51, 0.1);
+            background: radial-gradient(circle, rgba(220, 38, 38, 0.25) 0%, transparent 70%);
+            pointer-events: none;
+        }
+        .bl-donor-circle {
+            position: relative;
+            z-index: 1;
+            width: 72px;
+            height: 72px;
+            border-radius: 50%;
+            border: 3px solid #ffffff;
+            background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+            box-shadow: 0 8px 22px rgba(220, 38, 38, 0.38), 0 0 0 5px rgba(220, 38, 38, 0.14);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            color: #FFFFFF;
+            color: #ffffff !important;
             font-family: 'Manrope', 'Inter', sans-serif;
             font-size: 0.58rem;
-            font-weight: 700;
+            font-weight: 800;
             letter-spacing: 0.12em;
+            animation: bl-heartbeat 1.5s ease-in-out infinite;
+        }
+        .bl-donor-circle span {
+            color: #ffffff !important;
         }
         .bl-donor-caption {
             font-size: 0.72rem;
             font-weight: 700;
-            color: #C8102E;
+            color: #dc2626 !important;
             margin-top: 4px;
+        }
+
+        @keyframes bl-heartbeat {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.06); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .bl-donor-circle { animation: none !important; }
+        }
+
+        /* 4. BUTTONS, RADIOS, TABS & INFO BANNERS */
+        div.stButton > button[kind="primary"],
+        div.stFormSubmitButton > button {
+            background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%) !important;
+            border: none !important;
+            color: #ffffff !important;
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28) !important;
+            transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
+        }
+        div.stButton > button[kind="primary"] p,
+        div.stFormSubmitButton > button p {
+            color: #ffffff !important;
+        }
+        div.stButton > button[kind="primary"]:hover,
+        div.stFormSubmitButton > button:hover {
+            filter: brightness(1.1);
+            box-shadow: 0 6px 18px rgba(220, 38, 38, 0.38) !important;
+            transform: translateY(-1px);
+        }
+        div.stButton > button[kind="secondary"] {
+            background: #ffffff !important;
+            border: 1px solid #e5e7eb !important;
+            color: #1f2937 !important;
+            border-radius: 10px !important;
+            font-weight: 500 !important;
+            transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease !important;
+        }
+        div.stButton > button[kind="secondary"]:hover {
+            border-color: #dc2626 !important;
+            background: #fef2f2 !important;
+            color: #991b1b !important;
+        }
+
+        /* Radio buttons & selected tabs -> Blood Red #dc2626 */
+        [data-testid="stRadio"] input[type="radio"]:checked + div,
+        [data-testid="stRadio"] [aria-checked="true"] > div:first-child {
+            background-color: #dc2626 !important;
+            border-color: #dc2626 !important;
+        }
+        [data-testid="stRadio"] label {
+            color: #1f2937 !important;
+        }
+        [data-testid="stTabs"] button[aria-selected="true"] {
+            color: #dc2626 !important;
+            border-bottom-color: #dc2626 !important;
+            font-weight: 700 !important;
+        }
+
+        /* Info Banner ("Enter any city...") -> Light red tint #fee2e2, dark red text #7f1d1d */
+        [data-testid="stAlert"],
+        .stAlert {
+            background-color: #fee2e2 !important;
+            border: 1px solid #fca5a5 !important;
+            border-left: 4px solid #dc2626 !important;
+            border-radius: 12px !important;
+        }
+        [data-testid="stAlert"] p,
+        [data-testid="stAlert"] div,
+        [data-testid="stAlert"] svg,
+        .stAlert p {
+            color: #7f1d1d !important;
+            fill: #7f1d1d !important;
         }
 
         /* Consistent White Surfaces for Forms, Expanders, Containers, Inputs */
         [data-testid="stForm"],
         [data-testid="stExpander"],
         [data-testid="stVerticalBlockBorderWrapper"] {
-            background: #FFFFFF !important;
-            border: 1px solid #E8EAF0 !important;
+            background: #ffffff !important;
+            border: 1px solid #e5e7eb !important;
             border-radius: 14px !important;
-            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04) !important;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04) !important;
         }
         [data-testid="stTextInput"] input,
         [data-testid="stNumberInput"] input,
         [data-testid="stTextArea"] textarea,
         [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
-            background: #FFFFFF !important;
-            border: 1px solid #E8EAF0 !important;
+            background: #ffffff !important;
+            border: 1px solid #d1d5db !important;
             border-radius: 10px !important;
-            color: #172033 !important;
+            color: #1f2937 !important;
         }
         [data-testid="stTextInput"] input:focus,
         [data-testid="stNumberInput"] input:focus,
         [data-testid="stTextArea"] textarea:focus {
-            border-color: #C8102E !important;
-            box-shadow: 0 0 0 3px rgba(200, 16, 46, 0.1) !important;
+            border-color: #dc2626 !important;
+            box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14) !important;
         }
         [data-testid="stMetric"] {
-            background: #FFFFFF;
-            border: 1px solid #E8EAF0;
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-left: 4px solid #dc2626;
             border-radius: 14px;
             padding: 0.85rem 1.05rem;
-            box-shadow: 0 1px 3px rgba(23, 32, 51, 0.04);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
         }
         iframe[title*="streamlit_folium"] {
             border-radius: 14px !important;
-            border: 1px solid #E8EAF0 !important;
-            box-shadow: 0 2px 10px rgba(23, 32, 51, 0.05) !important;
+            border: 1px solid #fecaca !important;
+            box-shadow: 0 6px 20px rgba(74, 4, 4, 0.12) !important;
         }
-        div.stButton > button[kind="primary"] {
-            background: #C8102E !important;
-            border-color: #C8102E !important;
-            color: #FFFFFF !important;
-            border-radius: 10px !important;
-            font-weight: 600 !important;
-            box-shadow: 0 1px 2px rgba(200, 16, 46, 0.2) !important;
-            transition: background-color 0.15s ease, box-shadow 0.15s ease !important;
-        }
-        div.stButton > button[kind="primary"]:hover {
-            background: #A60D26 !important;
-            border-color: #A60D26 !important;
-            box-shadow: 0 4px 12px rgba(200, 16, 46, 0.26) !important;
-        }
-        div.stButton > button[kind="secondary"] {
-            background: #FFFFFF !important;
-            border: 1px solid #E8EAF0 !important;
-            color: #172033 !important;
-            border-radius: 10px !important;
-            font-weight: 500 !important;
-            transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease !important;
-        }
-        div.stButton > button[kind="secondary"]:hover {
-            border-color: #D6DAE5 !important;
-            background: #FDF2F4 !important;
-            color: #C8102E !important;
+
+        /* 6. RESPONSIVE — Desktop, Tablet, and Mobile */
+        @media (max-width: 768px) {
+            .block-container {
+                margin: 0.5rem 0.5rem 1.5rem 0.5rem;
+                padding: 1rem 0.9rem 2rem 0.9rem !important;
+                border-radius: 16px;
+            }
+            .bl-header {
+                padding: 0.75rem 0.9rem;
+            }
+            .bl-donor-circle {
+                width: 62px;
+                height: 62px;
+            }
+            .bl-kpi {
+                padding: 0.8rem 0.85rem;
+                margin-bottom: 0.5rem;
+            }
+            .bl-kpi-val {
+                font-size: 1.3rem;
+            }
         }
         </style>
 
-        <!-- Minimal Static Corner Ring Pattern (Zero Floating Animations) -->
+        <!-- Subtle Ambient Crimson Glow Behind Top Header / DONOR Area -->
         <div class="bl-bg-layer" aria-hidden="true">
-            <svg class="bl-bg-corner" viewBox="0 0 600 400" fill="none">
-                <circle cx="520" cy="60" r="160" stroke="#C8102E" stroke-opacity="0.035" stroke-width="1.2"/>
-                <circle cx="520" cy="60" r="105" stroke="#F4A6B5" stroke-opacity="0.1" stroke-width="1"/>
-                <circle cx="430" cy="145" r="44" stroke="#C8102E" stroke-opacity="0.03" stroke-width="1"/>
-                <circle cx="430" cy="145" r="18" fill="#F4A6B5" fill-opacity="0.055"/>
-            </svg>
+            <div class="bl-bg-glow"></div>
         </div>
         """,
         unsafe_allow_html=True,
