@@ -379,6 +379,39 @@ def directions_url(
 # ---------------------------------------------------------------------------
 # Worldwide Real Data Services (Backend API -> Google Places New -> OSM)
 # ---------------------------------------------------------------------------
+def _safe_json(response: requests.Response) -> Any:
+    """Safely parse JSON from an HTTP response without crashing on empty/HTML bodies."""
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        num = float(value)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _format_updated_at(iso_val: str | None) -> str:
+    if not iso_val:
+        return "Never updated"
+    try:
+        parsed = dt.datetime.fromisoformat(str(iso_val).replace("Z", "+00:00"))
+        return parsed.strftime("%b %d, %H:%M UTC")
+    except ValueError:
+        return str(iso_val)
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def check_backend_health() -> dict[str, Any] | None:
     if not API_BASE_URL:
@@ -386,7 +419,8 @@ def check_backend_health() -> dict[str, Any] | None:
     try:
         r = requests.get(f"{API_BASE_URL}/api/health", timeout=5)
         if r.ok:
-            return r.json()
+            data = _safe_json(r)
+            return data if isinstance(data, dict) else None
     except Exception:
         return None
     return None
@@ -404,12 +438,14 @@ def geocode_query(query: str) -> dict[str, Any] | None:
         try:
             r = requests.get(f"{API_BASE_URL}/api/places/search", params={"q": q}, timeout=8)
             if r.ok:
-                places = r.json().get("places") or []
-                if places:
+                payload = _safe_json(r)
+                places = payload.get("places") if isinstance(payload, dict) else None
+                if isinstance(places, list) and places:
                     top = places[0]
+                    coords = top.get("coords") or {}
                     return {
-                        "lat": float(top["coords"]["lat"]),
-                        "lng": float(top["coords"]["lng"]),
+                        "lat": _safe_float(coords.get("lat")),
+                        "lng": _safe_float(coords.get("lng")),
                         "label": ", ".join(filter(None, [top.get("city"), top.get("country")]))
                         or top.get("name")
                         or q,
@@ -430,22 +466,23 @@ def geocode_query(query: str) -> dict[str, Any] | None:
                 timeout=8,
             )
             if r.ok:
-                results = r.json().get("results") or []
-                if results:
+                payload = _safe_json(r)
+                results = payload.get("results") if isinstance(payload, dict) else None
+                if isinstance(results, list) and results:
                     first = results[0]
-                    loc = first["geometry"]["location"]
-                    comps = first.get("address_components", [])
+                    loc = (first.get("geometry") or {}).get("location") or {}
+                    comps = first.get("address_components") or []
                     city = next(
-                        (c["long_name"] for c in comps if "locality" in c.get("types", [])),
+                        (c.get("long_name") for c in comps if "locality" in c.get("types", [])),
                         None,
                     )
                     country = next(
-                        (c["long_name"] for c in comps if "country" in c.get("types", [])),
+                        (c.get("long_name") for c in comps if "country" in c.get("types", [])),
                         None,
                     )
                     return {
-                        "lat": float(loc["lat"]),
-                        "lng": float(loc["lng"]),
+                        "lat": _safe_float(loc.get("lat")),
+                        "lng": _safe_float(loc.get("lng")),
                         "label": ", ".join(filter(None, [city, country]))
                         or first.get("formatted_address", q),
                         "address": first.get("formatted_address", q),
@@ -464,21 +501,23 @@ def geocode_query(query: str) -> dict[str, Any] | None:
             headers=NOMINATIM_HEADERS,
             timeout=10,
         )
-        if r.ok and r.json():
-            item = r.json()[0]
-            addr = item.get("address", {})
-            city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
-            country = addr.get("country")
-            return {
-                "lat": float(item["lat"]),
-                "lng": float(item["lon"]),
-                "label": ", ".join(filter(None, [city, country]))
-                or item.get("display_name", q).split(",")[0],
-                "address": item.get("display_name", q),
-                "city": city,
-                "country": country,
-                "source": "OpenStreetMap Nominatim",
-            }
+        if r.ok:
+            data = _safe_json(r)
+            if isinstance(data, list) and data and isinstance(data[0], dict):
+                item = data[0]
+                addr = item.get("address") or {}
+                city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
+                country = addr.get("country")
+                display = str(item.get("display_name") or q)
+                return {
+                    "lat": _safe_float(item.get("lat")),
+                    "lng": _safe_float(item.get("lon")),
+                    "label": ", ".join(filter(None, [city, country])) or display.split(",")[0],
+                    "address": display,
+                    "city": city,
+                    "country": country,
+                    "source": "OpenStreetMap Nominatim",
+                }
     except Exception:
         return None
     return None
@@ -495,15 +534,16 @@ def reverse_geocode_coords(lat: float, lng: float) -> str:
                 timeout=8,
             )
             if r.ok:
-                results = r.json().get("results") or []
-                if results:
-                    comps = results[0].get("address_components", [])
+                payload = _safe_json(r)
+                results = payload.get("results") if isinstance(payload, dict) else None
+                if isinstance(results, list) and results:
+                    comps = results[0].get("address_components") or []
                     city = next(
-                        (c["long_name"] for c in comps if "locality" in c.get("types", [])),
+                        (c.get("long_name") for c in comps if "locality" in c.get("types", [])),
                         None,
                     )
                     country = next(
-                        (c["long_name"] for c in comps if "country" in c.get("types", [])),
+                        (c.get("long_name") for c in comps if "country" in c.get("types", [])),
                         None,
                     )
                     label = ", ".join(filter(None, [city, country]))
@@ -520,12 +560,14 @@ def reverse_geocode_coords(lat: float, lng: float) -> str:
             timeout=8,
         )
         if r.ok:
-            addr = r.json().get("address", {})
-            city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
-            country = addr.get("country")
-            label = ", ".join(filter(None, [city, country]))
-            if label:
-                return label
+            payload = _safe_json(r)
+            addr = payload.get("address") if isinstance(payload, dict) else {}
+            if isinstance(addr, dict):
+                city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
+                country = addr.get("country")
+                label = ", ".join(filter(None, [city, country]))
+                if label:
+                    return label
     except Exception:
         pass
     return f"{lat:.4f}, {lng:.4f}"
@@ -570,7 +612,9 @@ def _google_places_text(query: str, lat: float, lng: float, radius_m: int) -> li
     )
     if not r.ok:
         return []
-    return r.json().get("places") or []
+    payload = _safe_json(r)
+    places = payload.get("places") if isinstance(payload, dict) else None
+    return places if isinstance(places, list) else []
 
 
 def _google_places_nearby(lat: float, lng: float, radius_m: int) -> list[dict[str, Any]]:
@@ -596,7 +640,9 @@ def _google_places_nearby(lat: float, lng: float, radius_m: int) -> list[dict[st
     )
     if not r.ok:
         return []
-    return r.json().get("places") or []
+    payload = _safe_json(r)
+    places = payload.get("places") if isinstance(payload, dict) else None
+    return places if isinstance(places, list) else []
 
 
 def _enrich_google_routes(lat: float, lng: float, facilities: list[dict[str, Any]]) -> bool:
@@ -634,18 +680,22 @@ def _enrich_google_routes(lat: float, lng: float, facilities: list[dict[str, Any
         )
         if not r.ok:
             return False
-        for el in r.json():
-            if el.get("condition") != "ROUTE_EXISTS":
+        matrix = _safe_json(r)
+        if not isinstance(matrix, list):
+            return False
+        for el in matrix:
+            if not isinstance(el, dict) or el.get("condition") != "ROUTE_EXISTS":
                 continue
             idx = el.get("destinationIndex")
             dist_m = el.get("distanceMeters")
-            dur_str = el.get("duration", "")
+            dur_str = str(el.get("duration") or "")
             if isinstance(idx, int) and 0 <= idx < len(targets) and isinstance(dist_m, (int, float)):
-                sec = float(dur_str.rstrip("s")) if dur_str.endswith("s") else None
+                sec = _safe_float(dur_str.rstrip("s"), default=-1.0) if dur_str.endswith("s") else -1.0
+                valid_sec = sec if sec >= 0 else None
                 targets[idx]["distanceKm"] = dist_m / 1000.0
                 targets[idx]["distanceSource"] = "routes_api"
-                targets[idx]["durationSeconds"] = sec
-                targets[idx]["durationText"] = format_duration(sec)
+                targets[idx]["durationSeconds"] = valid_sec
+                targets[idx]["durationText"] = format_duration(valid_sec)
         return True
     except Exception:
         return False
@@ -680,15 +730,21 @@ def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str
             )
             if not r.ok:
                 continue
-            for item in r.json():
-                f_lat, f_lng = float(item["lat"]), float(item["lon"])
+            items = _safe_json(r)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict) or "lat" not in item or "lon" not in item:
+                    continue
+                f_lat, f_lng = _safe_float(item.get("lat")), _safe_float(item.get("lon"))
                 dist = haversine_km(lat, lng, f_lat, f_lng)
                 if dist > radius_km * 1.2:
                     continue
                 osm_key = f"{item.get('osm_type', 'node')}-{item.get('osm_id', item.get('place_id'))}"
-                name = (item.get("name") or item.get("display_name", "").split(",")[0]).strip()
-                extra = item.get("extratags") or {}
-                addr = item.get("address") or {}
+                raw_display = str(item.get("display_name") or "Address unavailable")
+                name = str(item.get("name") or raw_display.split(",")[0]).strip()
+                extra = item.get("extratags") if isinstance(item.get("extratags"), dict) else {}
+                addr = item.get("address") if isinstance(item.get("address"), dict) else {}
                 kind = _classify_name_and_types(name, [str(item.get("type", ""))], term) or forced_kind
                 if osm_key in results and results[osm_key]["kind"] != "hospital":
                     continue
@@ -698,7 +754,7 @@ def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str
                     "name": name or "Medical Facility",
                     "kind": kind,
                     "coords": {"lat": f_lat, "lng": f_lng},
-                    "address": item.get("display_name", "Address unavailable"),
+                    "address": raw_display,
                     "city": addr.get("city") or addr.get("town") or addr.get("village"),
                     "country": addr.get("country"),
                     "phone": extra.get("phone") or extra.get("contact:phone") or extra.get("mobile"),
@@ -741,9 +797,10 @@ def discover_facilities(
                 params["bloodGroup"] = blood_group
             r = requests.get(f"{API_BASE_URL}/api/facilities/nearby", params=params, timeout=18)
             if r.ok:
-                data = r.json()
-                data["source"] = "BloodLink Backend (Google Places + PostgreSQL)"
-                return data
+                data = _safe_json(r)
+                if isinstance(data, dict) and isinstance(data.get("facilities"), list):
+                    data["source"] = "BloodLink Backend (Google Places + PostgreSQL)"
+                    return data
         except Exception:
             pass
 
@@ -964,29 +1021,34 @@ def build_folium_map(
             """
             anchor = (13, 26)
 
-        dir_link = directions_url(
-            f_lat,
-            f_lng,
-            center[0] if center else None,
-            center[1] if center else None,
-            fac.get("placeId"),
+        dir_link = html.escape(
+            directions_url(
+                f_lat,
+                f_lng,
+                center[0] if center else None,
+                center[1] if center else None,
+                fac.get("placeId"),
+            ),
+            quote=True,
         )
         inv_label = (
             "Verified stock"
-            if fac["inventoryState"] == "verified"
+            if fac.get("inventoryState") == "verified"
             else "Inventory unavailable"
-            if fac["inventoryState"] == "unavailable"
+            if fac.get("inventoryState") == "unavailable"
             else "Not yet registered"
         )
+        safe_name = html.escape(str(fac.get("name") or "Medical Facility"))
+        safe_addr = html.escape(str(fac.get("address") or "Address unavailable"))
         phone_html = (
-            f"<div><b>Phone:</b> {html.escape(str(fac['phone']))}</div>" if fac.get("phone") else ""
+            f"<div><b>Phone:</b> {html.escape(str(fac.get('phone')))}</div>" if fac.get("phone") else ""
         )
-        dur_html = f" · {html.escape(fac['durationText'])}" if fac.get("durationText") else ""
+        dur_html = f" · {html.escape(str(fac.get('durationText')))}" if fac.get("durationText") else ""
         popup_html = f"""
         <div style="font-family:Inter,sans-serif;min-width:220px;max-width:270px;color:#17243A;">
-            <div style="font-weight:800;font-size:13px;margin-bottom:4px;">{html.escape(fac['name'])}</div>
-            <div style="font-size:11px;color:#5B6B82;margin-bottom:6px;">{html.escape(fac['address'])}</div>
-            <div style="font-size:11px;"><b>Distance:</b> {format_distance(fac['distanceKm'])}{dur_html}</div>
+            <div style="font-weight:800;font-size:13px;margin-bottom:4px;">{safe_name}</div>
+            <div style="font-size:11px;color:#5B6B82;margin-bottom:6px;">{safe_addr}</div>
+            <div style="font-size:11px;"><b>Distance:</b> {format_distance(fac.get('distanceKm'))}{dur_html}</div>
             {phone_html}
             <div style="font-size:11px;margin-top:3px;"><b>Stock:</b> {inv_label}</div>
             <a href="{dir_link}" target="_blank" rel="noopener"
@@ -999,7 +1061,7 @@ def build_folium_map(
 
         folium.Marker(
             location=(f_lat, f_lng),
-            tooltip=f"{fac['name']} ({format_distance(fac['distanceKm'])})",
+            tooltip=f"{safe_name} ({format_distance(fac.get('distanceKm'))})",
             popup=folium.Popup(popup_html, max_width=290),
             icon=folium.DivIcon(html=icon_html, icon_size=(28, 28), icon_anchor=anchor),
         ).add_to(m)
@@ -1027,27 +1089,39 @@ def render_facility_card(
         fac.get("compatibleUnitsAvailable", 0),
         bg_filter,
     )
+    safe_name = html.escape(str(fac.get("name") or "Medical Facility"))
+    safe_addr = html.escape(str(fac.get("address") or "Address unavailable"))
+    phone_val = fac.get("phone")
     phone_line = (
-        f'<div>📞 <a href="tel:{html.escape(str(fac["phone"]))}">{html.escape(str(fac["phone"]))}</a></div>'
-        if fac.get("phone")
+        f'<div>📞 <a href="tel:{html.escape(str(phone_val), quote=True)}">{html.escape(str(phone_val))}</a></div>'
+        if phone_val
         else '<div style="color:#7F8EA3;">📞 Phone unavailable</div>'
     )
-    dir_href = directions_url(
-        fac["coords"]["lat"],
-        fac["coords"]["lng"],
-        origin[0] if origin else None,
-        origin[1] if origin else None,
-        fac.get("placeId"),
+    dir_href = html.escape(
+        directions_url(
+            fac["coords"]["lat"],
+            fac["coords"]["lng"],
+            origin[0] if origin else None,
+            origin[1] if origin else None,
+            fac.get("placeId"),
+        ),
+        quote=True,
+    )
+    updated_line = (
+        f'<div style="color:#7F8EA3;font-size:0.71rem;margin-top:2px;">Stock updated: {html.escape(_format_updated_at(fac.get("lastInventoryUpdatedAt")))}</div>'
+        if fac.get("lastInventoryUpdatedAt")
+        else ""
     )
     card_cls = "bl-card verified" if fac.get("hasCompatibleVerifiedStock") else "bl-card"
     st.markdown(
         f"""
         <div class="{card_cls}">
             <div>{kind_badge}{dist_badge}{inv_badge}</div>
-            <div class="bl-card-title">{html.escape(fac['name'])}</div>
+            <div class="bl-card-title">{safe_name}</div>
             <div class="bl-card-meta">
-                <div>📍 {html.escape(fac['address'])}</div>
+                <div>📍 {safe_addr}</div>
                 {phone_line}
+                {updated_line}
             </div>
             <a class="bl-dir-btn" href="{dir_href}" target="_blank" rel="noopener">Directions ↗</a>
         </div>
@@ -1066,15 +1140,16 @@ def submit_emergency_request(payload: dict[str, Any]) -> tuple[bool, str]:
                 timeout=10,
             )
             if r.ok:
-                data = r.json()
-                req = data["request"]
-                req["source"] = "server"
-                st.session_state.emergency_requests.insert(0, req)
-                return (
-                    True,
-                    f"Dispatched globally! Notified {data.get('matchedDonorCount', 0)} eligible donor(s) "
-                    f"and {len(data.get('matchedBloodBanks', []))} registered bank(s).",
-                )
+                data = _safe_json(r)
+                if isinstance(data, dict) and isinstance(data.get("request"), dict):
+                    req = data["request"]
+                    req["source"] = "server"
+                    st.session_state.emergency_requests.insert(0, req)
+                    return (
+                        True,
+                        f"Dispatched globally! Notified {data.get('matchedDonorCount', 0)} eligible donor(s) "
+                        f"and {len(data.get('matchedBloodBanks', []))} registered bank(s).",
+                    )
         except Exception:
             pass
 
@@ -1128,11 +1203,11 @@ def main() -> None:
     # Navigation bar featuring the prominent circular red DONOR button
     nav_cols = st.columns([1.2, 1.2, 1.4, 1.3, 1.1], vertical_alignment="center")
     with nav_cols[0]:
-        if st.button("🗺️ Dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
+        if st.button("🗺️ Dashboard", key="nav_dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
             st.session_state.active_page = "Dashboard"
             st.rerun()
     with nav_cols[1]:
-        if st.button("🏥 Blood Banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
+        if st.button("🏥 Blood Banks", key="nav_banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
             st.session_state.active_page = "Blood Banks"
             st.rerun()
     with nav_cols[2]:
@@ -1153,11 +1228,11 @@ def main() -> None:
     with nav_cols[3]:
         active_req_count = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
         label = f"🚨 Emergency ({active_req_count})" if active_req_count else "🚨 Emergency"
-        if st.button(label, use_container_width=True, type="primary" if st.session_state.active_page == "Emergency" else "secondary"):
+        if st.button(label, key="nav_emergency", use_container_width=True, type="primary" if st.session_state.active_page == "Emergency" else "secondary"):
             st.session_state.active_page = "Emergency"
             st.rerun()
     with nav_cols[4]:
-        if st.button("⚙️ Status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
+        if st.button("⚙️ Status", key="nav_status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
             st.session_state.active_page = "Status"
             st.rerun()
 
@@ -1248,6 +1323,11 @@ def render_dashboard_page() -> None:
 
     # KPI Row
     k1, k2, k3, k4 = st.columns(4)
+    verified_display = str(verified_count) if verified_count else "—"
+    verified_sub = "Live DB connected" if verified_count else "No live feed yet"
+    donor_count = 1 if st.session_state.donor_profile.get("isRegistered") else 0
+    donor_sub = "Active profile" if donor_count else "Join in Donor tab"
+
     k1.markdown(
         f'<div class="bl-kpi"><div class="bl-kpi-val red">{len(blood_banks)}</div>'
         f'<div class="bl-kpi-label">Nearby Blood Banks</div>'
@@ -1261,16 +1341,15 @@ def render_dashboard_page() -> None:
         unsafe_allow_html=True,
     )
     k3.markdown(
-        f'<div class="bl-kpi"><div class="bl-kpi-val green">{verified_count if verified_count else "—"}</div>'
+        f'<div class="bl-kpi"><div class="bl-kpi-val green">{verified_display}</div>'
         f'<div class="bl-kpi-label">Verified Stock Feeds</div>'
-        f'<div class="bl-kpi-sub">{"Live DB connected" if verified_count else "No live feed yet"}</div></div>',
+        f'<div class="bl-kpi-sub">{verified_sub}</div></div>',
         unsafe_allow_html=True,
     )
-    donor_count = 1 if st.session_state.donor_profile["isRegistered"] else 0
     k4.markdown(
         f'<div class="bl-kpi"><div class="bl-kpi-val">{donor_count}</div>'
         f'<div class="bl-kpi-label">Registered Donor</div>'
-        f'<div class="bl-kpi-sub">{"Active profile" if donor_count else "Join in Donor tab"}</div></div>',
+        f'<div class="bl-kpi-sub">{donor_sub}</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1407,11 +1486,16 @@ def render_blood_banks_page() -> None:
 
 def render_donor_page() -> None:
     dp = st.session_state.donor_profile
+    hero_heading = (
+        f"Welcome back, {html.escape(str(dp['fullName']))}"
+        if dp.get("isRegistered") and dp.get("fullName")
+        else "Become a BloodLink AI Donor"
+    )
     st.markdown(
         f"""
         <div class="bl-donor-hero">
             <span class="bl-badge blood">❤️ DONOR COMMAND CENTER</span>
-            <h2>{"Welcome back, " + html.escape(dp["fullName"]) if dp["isRegistered"] and dp["fullName"] else "Become a BloodLink AI Donor"}</h2>
+            <h2>{hero_heading}</h2>
             <p>Register your blood group, consent to emergency alerts, verify whole-blood eligibility, and view real nearby donation centers.</p>
         </div>
         """,
@@ -1422,7 +1506,9 @@ def render_donor_page() -> None:
     with left:
         with st.form("donor_profile_form"):
             st.markdown("#### Donor Profile & Consent")
-            bg = st.selectbox("Your Blood Group", BLOOD_GROUPS, index=BLOOD_GROUPS.index(dp["bloodGroup"]))
+            current_bg = dp.get("bloodGroup", "O+")
+            bg_index = BLOOD_GROUPS.index(current_bg) if current_bg in BLOOD_GROUPS else 0
+            bg = st.selectbox("Your Blood Group", BLOOD_GROUPS, index=bg_index)
             c1, c2 = st.columns(2)
             full_name = c1.text_input("Full Name *", value=dp["fullName"])
             phone = c2.text_input("Phone Number *", value=dp["phone"])
@@ -1535,16 +1621,24 @@ def render_emergency_page() -> None:
     for idx, req in enumerate(reqs):
         with st.container(border=True):
             c1, c2 = st.columns([3, 1])
+            p_name = html.escape(str(req.get("patientName") or "Unknown patient"))
+            b_group = html.escape(str(req.get("bloodGroup") or "—"))
+            units_n = _safe_int(req.get("unitsNeeded"), 1)
+            urg = html.escape(str(req.get("urgency") or "Urgent"))
+            stat = html.escape(str(req.get("status") or "Active"))
+            hosp = html.escape(str(req.get("hospitalName") or "Unspecified"))
+            loc_t = html.escape(str(req.get("locationText") or ""))
+            c_phone = html.escape(str(req.get("contactPhone") or "Unavailable"))
             c1.markdown(
-                f"**{req['patientName']}** · "
-                f"<span class='bl-badge blood'>{html.escape(req['bloodGroup'])} · {req['unitsNeeded']} unit(s)</span>"
-                f"<span class='bl-badge unavailable'>{html.escape(req['urgency'])}</span>"
-                f"<span class='bl-badge verified' style='margin-left:4px;'>{html.escape(req['status'])}</span>",
+                f"**{p_name}** · "
+                f"<span class='bl-badge blood'>{b_group} · {units_n} unit(s)</span>"
+                f"<span class='bl-badge unavailable'>{urg}</span>"
+                f"<span class='bl-badge verified' style='margin-left:4px;'>{stat}</span>",
                 unsafe_allow_html=True,
             )
-            c1.caption(f"📍 {req['hospitalName']} — {req.get('locationText', '')} · 📞 {req['contactPhone']}")
+            c1.caption(f"📍 {hosp} — {loc_t} · 📞 {c_phone}")
             if req.get("notes"):
-                c1.write(req["notes"])
+                c1.write(str(req["notes"]))
 
             if req.get("status") == "Active":
                 if c2.button("✓ Fulfilled", key=f"ful_{idx}", use_container_width=True):
