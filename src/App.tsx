@@ -34,6 +34,7 @@ import { useGeolocation } from './hooks/useGeolocation';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { TopNav } from './components/layout/TopNav';
 import { BottomNav } from './components/layout/BottomNav';
+import { BloodThemeBackdrop } from './components/layout/BloodThemeBackdrop';
 import { BloodLinkMap } from './components/map/BloodLinkMap';
 import { FloatingSearchBar } from './components/map/FloatingSearchBar';
 import { FilterBar } from './components/map/FilterBar';
@@ -601,6 +602,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <BloodThemeBackdrop />
       <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}

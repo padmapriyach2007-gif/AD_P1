@@ -1,22 +1,27 @@
 :root {
-  /* Core brand palette */
+  /* Blood Donation Healthcare Palette */
   --color-white: #ffffff;
-  --color-primary: #d92332;
-  --color-primary-hover: #be1c2a;
-  --color-primary-deep: #a51422;
-  --color-primary-bright: #f03545;
-  --color-primary-soft: #fdecef;
-  --color-primary-border: rgba(217, 35, 50, 0.22);
+  --color-bg-soft: #fff7f8;
+  --color-bg-rose-start: #fff0f2;
+  --color-bg-rose-mid: #ffe0e5;
+  --color-primary: #dc143c;
+  --color-primary-hover: #b81031;
+  --color-primary-deep: #8b0000;
+  --color-primary-bright: #ff4d6d;
+  --color-primary-soft: #ffedf1;
+  --color-primary-border: rgba(220, 20, 60, 0.2);
 
-  --color-navy: #17243a;
-  --color-navy-soft: #2e3f5b;
-  --color-slate: #5b6b82;
-  --color-muted: #7f8ea3;
+  --color-navy: #172337;
+  --color-navy-soft: #2b3b55;
+  --color-slate: #566379;
+  --color-muted: #78849a;
 
-  --color-surface: #f4f6f9;
-  --color-surface-hover: #ebeff4;
-  --color-border: #e5eaf1;
-  --color-border-strong: #d5dce6;
+  --color-surface: rgba(255, 245, 247, 0.88);
+  --color-surface-hover: rgba(255, 229, 234, 0.9);
+  --color-glass: rgba(255, 255, 255, 0.84);
+  --color-glass-strong: rgba(255, 255, 255, 0.92);
+  --color-border: rgba(220, 20, 60, 0.12);
+  --color-border-strong: rgba(139, 0, 0, 0.18);
 
   /* Semantic accents */
   --color-hospital: #1d6fe2;
@@ -38,13 +43,13 @@
   --radius-xl: 26px;
   --radius-pill: 999px;
 
-  /* Shadows */
-  --shadow-xs: 0 1px 2px rgba(23, 36, 58, 0.05);
-  --shadow-sm: 0 4px 12px rgba(23, 36, 58, 0.06), 0 1px 3px rgba(23, 36, 58, 0.04);
-  --shadow-md: 0 10px 28px rgba(23, 36, 58, 0.1), 0 2px 6px rgba(23, 36, 58, 0.05);
-  --shadow-lg: 0 20px 50px rgba(23, 36, 58, 0.14), 0 4px 12px rgba(23, 36, 58, 0.06);
-  --shadow-red: 0 10px 24px rgba(217, 35, 50, 0.34), 0 3px 10px rgba(217, 35, 50, 0.22);
-  --shadow-donor: 0 14px 32px rgba(217, 35, 50, 0.44), 0 5px 14px rgba(217, 35, 50, 0.28);
+  /* Subtle Crimson-Tinted Shadows */
+  --shadow-xs: 0 2px 6px rgba(139, 0, 0, 0.04), 0 1px 2px rgba(23, 35, 55, 0.04);
+  --shadow-sm: 0 6px 16px rgba(139, 0, 0, 0.065), 0 2px 4px rgba(23, 35, 55, 0.04);
+  --shadow-md: 0 12px 30px rgba(139, 0, 0, 0.095), 0 3px 8px rgba(23, 35, 55, 0.05);
+  --shadow-lg: 0 22px 52px rgba(139, 0, 0, 0.13), 0 5px 14px rgba(23, 35, 55, 0.06);
+  --shadow-red: 0 10px 26px rgba(220, 20, 60, 0.34), 0 3px 10px rgba(139, 0, 0, 0.2);
+  --shadow-donor: 0 16px 34px rgba(220, 20, 60, 0.44), 0 6px 14px rgba(139, 0, 0, 0.26);
 
   /* Layout measurements */
   --topnav-height: 62px;

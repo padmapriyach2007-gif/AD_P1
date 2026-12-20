@@ -95,29 +95,104 @@ def inject_styles() -> None:
 
         html, body, [class*="css"] {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            color: #17243A;
+            color: #172337;
         }
+
+        /* Elegant Blood Donation Gradient Backdrop */
         .stApp {
-            background: #FFFFFF;
+            background:
+                radial-gradient(ellipse 68% 52% at 8% 8%, rgba(220, 20, 60, 0.08) 0%, transparent 60%),
+                radial-gradient(ellipse 56% 46% at 92% 14%, rgba(255, 77, 109, 0.11) 0%, transparent 58%),
+                radial-gradient(ellipse 62% 52% at 84% 88%, rgba(139, 0, 0, 0.065) 0%, transparent 60%),
+                radial-gradient(ellipse 54% 44% at 14% 86%, rgba(255, 192, 203, 0.2) 0%, transparent 62%),
+                linear-gradient(145deg, #FFF0F2 0%, #FFE0E5 42%, #FFF7F8 72%, #FFFFFF 100%) !important;
+            background-attachment: fixed !important;
+        }
+
+        /* Ambient non-interactive floating cells & flowing waves */
+        .bl-bg-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            pointer-events: none;
+            overflow: hidden;
+        }
+        .bl-bg-aurora {
+            position: absolute;
+            inset: -12%;
+            background:
+                radial-gradient(circle at 24% 28%, rgba(255, 77, 109, 0.11), transparent 36%),
+                radial-gradient(circle at 78% 66%, rgba(220, 20, 60, 0.09), transparent 38%),
+                radial-gradient(circle at 52% 12%, rgba(139, 0, 0, 0.05), transparent 32%);
+            filter: blur(30px);
+            animation: bl-aurora-shift 20s ease-in-out infinite alternate;
+        }
+        .bl-bg-wave-top {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 210px;
+        }
+        .bl-bg-wave-bot {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 165px;
+        }
+        .bl-bg-float {
+            position: absolute;
+            will-change: transform;
+        }
+        .bl-f1 { width: 42px; top: 14%; left: 3%; animation: bl-float-a 12s ease-in-out infinite; }
+        .bl-f2 { width: 64px; top: 22%; right: 4%; animation: bl-float-b 15s ease-in-out infinite; }
+        .bl-f3 { width: 54px; bottom: 18%; left: 6%; animation: bl-float-b 17s ease-in-out infinite reverse; }
+        .bl-f4 { width: 34px; bottom: 22%; right: 8%; animation: bl-float-a 13s ease-in-out infinite reverse; }
+        .bl-f5 { width: 46px; top: 56%; left: 48%; opacity: 0.65; animation: bl-float-a 19s ease-in-out infinite; }
+
+        @keyframes bl-aurora-shift {
+            0% { transform: translate3d(-2%, -1%, 0) scale(1); }
+            100% { transform: translate3d(2%, 2%, 0) scale(1.06); }
+        }
+        @keyframes bl-float-a {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-13px) rotate(4deg); }
+        }
+        @keyframes bl-float-b {
+            0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+            50% { transform: translate3d(9px, -11px, 0) scale(1.04); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .bl-bg-aurora, .bl-bg-float { animation: none !important; }
+        }
+
+        [data-testid="stHeader"] {
+            background: rgba(255, 240, 242, 0.55) !important;
+            backdrop-filter: blur(10px);
         }
         .block-container {
+            position: relative;
+            z-index: 2;
             padding-top: 1.25rem;
             padding-bottom: 5.5rem;
             max-width: 1320px;
         }
 
-        /* Brand Top Header */
+        /* Translucent Glass Top Header */
         .bl-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
             flex-wrap: wrap;
-            padding: 0.75rem 1.15rem;
-            background: #FFFFFF;
-            border: 1px solid #E5EAF1;
-            border-radius: 18px;
-            box-shadow: 0 4px 16px rgba(23, 36, 58, 0.05);
+            padding: 0.8rem 1.2rem;
+            background: rgba(255, 255, 255, 0.84);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(220, 20, 60, 0.16);
+            border-radius: 20px;
+            box-shadow: 0 10px 28px rgba(139, 0, 0, 0.08), 0 2px 6px rgba(23, 35, 55, 0.04);
             margin-bottom: 1rem;
         }
         .bl-brand {
@@ -126,90 +201,101 @@ def inject_styles() -> None:
             gap: 11px;
         }
         .bl-logo {
-            width: 38px;
-            height: 38px;
-            border-radius: 12px;
-            background: linear-gradient(145deg, #F03545 0%, #B81423 100%);
+            width: 40px;
+            height: 40px;
+            border-radius: 13px;
+            background: linear-gradient(145deg, #FF4D6D 0%, #DC143C 52%, #8B0000 100%);
             display: flex;
             align-items: center;
             justify-content: center;
             color: #FFFFFF;
-            font-size: 1.15rem;
-            box-shadow: 0 6px 14px rgba(217, 35, 50, 0.28);
+            font-size: 1.2rem;
+            box-shadow: 0 8px 18px rgba(220, 20, 60, 0.34);
         }
         .bl-title {
             font-family: 'Plus Jakarta Sans', sans-serif;
-            font-size: 1.18rem;
+            font-size: 1.2rem;
             font-weight: 800;
-            color: #17243A;
+            color: #172337;
             line-height: 1.1;
             margin: 0;
         }
-        .bl-title span { color: #D92332; }
+        .bl-title span { color: #DC143C; }
         .bl-sub {
             font-size: 0.74rem;
-            color: #7F8EA3;
+            color: #566379;
             margin: 2px 0 0;
         }
         .bl-source-pill {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 5px 11px;
+            padding: 5px 12px;
             border-radius: 999px;
             font-size: 0.74rem;
             font-weight: 600;
-            background: #E6F7F1;
+            background: rgba(230, 247, 241, 0.92);
             color: #0D9468;
-            border: 1px solid rgba(13, 148, 104, 0.2);
+            border: 1px solid rgba(13, 148, 104, 0.24);
         }
         .bl-source-pill.osm {
-            background: #F4F6F9;
-            color: #2E3F5B;
-            border-color: #D5DCE6;
+            background: rgba(255, 240, 242, 0.92);
+            color: #8B0000;
+            border-color: rgba(220, 20, 60, 0.22);
         }
 
-        /* KPI Stat Cards */
+        /* Glass KPI Stat Cards */
         .bl-kpi {
-            background: #F4F6F9;
-            border: 1px solid #E5EAF1;
-            border-radius: 16px;
-            padding: 0.9rem 1rem;
+            background: rgba(255, 255, 255, 0.82);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(220, 20, 60, 0.14);
+            border-radius: 18px;
+            padding: 0.95rem 1.05rem;
+            box-shadow: 0 8px 22px rgba(139, 0, 0, 0.065), 0 2px 5px rgba(23, 35, 55, 0.03);
             height: 100%;
         }
         .bl-kpi-val {
             font-family: 'Plus Jakarta Sans', sans-serif;
-            font-size: 1.45rem;
+            font-size: 1.48rem;
             font-weight: 800;
-            color: #17243A;
+            color: #172337;
             line-height: 1.15;
         }
-        .bl-kpi-val.red { color: #D92332; }
+        .bl-kpi-val.red { color: #DC143C; }
         .bl-kpi-val.green { color: #0D9468; }
         .bl-kpi-label {
             font-size: 0.76rem;
             font-weight: 600;
-            color: #5B6B82;
+            color: #566379;
             margin-top: 2px;
         }
         .bl-kpi-sub {
             font-size: 0.68rem;
-            color: #7F8EA3;
+            color: #78849A;
             margin-top: 2px;
         }
 
-        /* Facility Cards */
+        /* Glass Facility Cards */
         .bl-card {
-            background: #FFFFFF;
-            border: 1px solid #E5EAF1;
-            border-radius: 16px;
-            padding: 0.95rem 1rem;
-            margin-bottom: 0.7rem;
-            box-shadow: 0 2px 8px rgba(23, 36, 58, 0.04);
+            background: rgba(255, 255, 255, 0.86);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(220, 20, 60, 0.14);
+            border-radius: 18px;
+            padding: 1rem 1.05rem;
+            margin-bottom: 0.72rem;
+            box-shadow: 0 8px 22px rgba(139, 0, 0, 0.06), 0 2px 4px rgba(23, 35, 55, 0.03);
+            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        }
+        .bl-card:hover {
+            transform: translateY(-1px);
+            border-color: rgba(220, 20, 60, 0.3);
+            box-shadow: 0 12px 28px rgba(139, 0, 0, 0.1);
         }
         .bl-card.verified {
             border-color: rgba(13, 148, 104, 0.45);
-            background: #F9FEFB;
+            background: rgba(246, 254, 250, 0.92);
         }
         .bl-badge {
             display: inline-block;
@@ -220,45 +306,46 @@ def inject_styles() -> None:
             margin-right: 5px;
             margin-bottom: 4px;
         }
-        .bl-badge.blood { background: #FDECEF; color: #D92332; }
+        .bl-badge.blood { background: #FFEDF1; color: #DC143C; }
         .bl-badge.hospital { background: #E8F1FD; color: #1D6FE2; }
-        .bl-badge.dist { background: #F4F6F9; color: #17243A; }
+        .bl-badge.dist { background: #FFF2F4; color: #172337; }
         .bl-badge.verified { background: #E6F7F1; color: #0D9468; }
         .bl-badge.unavailable { background: #FEF5E7; color: #C87B0A; }
-        .bl-badge.unreg { background: #F4F6F9; color: #5B6B82; }
+        .bl-badge.unreg { background: #F6F1F3; color: #566379; }
         .bl-card-title {
             font-family: 'Plus Jakarta Sans', sans-serif;
             font-size: 0.96rem;
             font-weight: 700;
-            color: #17243A;
+            color: #172337;
             margin: 2px 0 4px;
         }
         .bl-card-meta {
             font-size: 0.79rem;
-            color: #5B6B82;
+            color: #566379;
             line-height: 1.4;
         }
         .bl-dir-btn {
             display: inline-block;
             margin-top: 8px;
-            padding: 5px 12px;
+            padding: 5px 13px;
             border-radius: 999px;
-            background: #D92332;
+            background: linear-gradient(135deg, #FF4D6D 0%, #DC143C 55%, #8B0000 100%);
             color: #FFFFFF !important;
             text-decoration: none !important;
             font-size: 0.75rem;
             font-weight: 600;
+            box-shadow: 0 5px 14px rgba(220, 20, 60, 0.28);
         }
-        .bl-dir-btn:hover { background: #B81423; }
+        .bl-dir-btn:hover { opacity: 0.92; }
 
         /* Signature Donor Hero */
         .bl-donor-hero {
-            background: linear-gradient(135deg, #17243A 0%, #243757 60%, #7D1924 100%);
+            background: linear-gradient(135deg, #172337 0%, #5C1020 55%, #DC143C 100%);
             color: #FFFFFF;
             border-radius: 22px;
-            padding: 1.4rem 1.6rem;
+            padding: 1.5rem 1.7rem;
             margin-bottom: 1rem;
-            box-shadow: 0 12px 30px rgba(23, 36, 58, 0.16);
+            box-shadow: 0 18px 38px rgba(139, 0, 0, 0.22);
         }
         .bl-donor-hero h2 {
             color: #FFFFFF;
@@ -266,23 +353,24 @@ def inject_styles() -> None:
             font-family: 'Plus Jakarta Sans', sans-serif;
         }
         .bl-donor-hero p {
-            color: rgba(255, 255, 255, 0.82);
+            color: rgba(255, 255, 255, 0.86);
             margin: 0;
             font-size: 0.88rem;
         }
 
         /* Notice Banner */
         .bl-notice {
-            background: #FEF5E7;
-            border: 1px solid rgba(200, 123, 10, 0.25);
+            background: rgba(255, 245, 231, 0.92);
+            border: 1px solid rgba(200, 123, 10, 0.28);
             color: #7D4E08;
-            border-radius: 12px;
-            padding: 0.68rem 0.9rem;
+            border-radius: 14px;
+            padding: 0.72rem 0.95rem;
             font-size: 0.8rem;
             margin: 0.5rem 0 0.85rem;
+            box-shadow: 0 4px 14px rgba(139, 0, 0, 0.05);
         }
 
-        /* Circular Elevated DONOR Button accent inside top/bottom nav */
+        /* Circular Elevated DONOR Button */
         .bl-donor-fab-preview {
             display: flex;
             flex-direction: column;
@@ -291,12 +379,12 @@ def inject_styles() -> None:
             margin: 0.25rem 0 0.9rem;
         }
         .bl-donor-circle {
-            width: 78px;
-            height: 78px;
+            width: 80px;
+            height: 80px;
             border-radius: 50%;
             border: 4px solid #FFFFFF;
-            background: linear-gradient(145deg, #F33B4B 0%, #D92332 52%, #A51422 100%);
-            box-shadow: 0 12px 26px rgba(217, 35, 50, 0.42), 0 4px 10px rgba(217, 35, 50, 0.25);
+            background: linear-gradient(145deg, #FF4D6D 0%, #DC143C 48%, #8B0000 100%);
+            box-shadow: 0 14px 30px rgba(220, 20, 60, 0.45), 0 5px 12px rgba(139, 0, 0, 0.28);
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -310,20 +398,123 @@ def inject_styles() -> None:
         .bl-donor-caption {
             font-size: 0.72rem;
             font-weight: 800;
-            color: #D92332;
+            color: #DC143C;
             margin-top: 4px;
         }
+
+        /* Glass Surfaces for Streamlit Forms, Expanders, Containers, Inputs */
+        [data-testid="stForm"],
+        [data-testid="stExpander"],
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            background: rgba(255, 255, 255, 0.84) !important;
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(220, 20, 60, 0.14) !important;
+            border-radius: 18px !important;
+            box-shadow: 0 8px 24px rgba(139, 0, 0, 0.06) !important;
+        }
+        [data-testid="stTextInput"] input,
+        [data-testid="stNumberInput"] input,
+        [data-testid="stTextArea"] textarea,
+        [data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+            background: rgba(255, 255, 255, 0.94) !important;
+            border-color: rgba(220, 20, 60, 0.18) !important;
+            border-radius: 12px !important;
+            color: #172337 !important;
+        }
+        [data-testid="stMetric"] {
+            background: rgba(255, 255, 255, 0.84);
+            border: 1px solid rgba(220, 20, 60, 0.14);
+            border-radius: 16px;
+            padding: 0.8rem 1rem;
+            box-shadow: 0 6px 18px rgba(139, 0, 0, 0.06);
+        }
+        iframe[title*="streamlit_folium"] {
+            border-radius: 18px !important;
+            border: 1px solid rgba(220, 20, 60, 0.18) !important;
+            box-shadow: 0 12px 30px rgba(139, 0, 0, 0.09) !important;
+        }
         div.stButton > button[kind="primary"] {
-            background: #D92332;
-            border-color: #D92332;
-            border-radius: 999px;
-            font-weight: 700;
+            background: linear-gradient(135deg, #FF4D6D 0%, #DC143C 52%, #8B0000 100%) !important;
+            border-color: #DC143C !important;
+            color: #FFFFFF !important;
+            border-radius: 999px !important;
+            font-weight: 700 !important;
+            box-shadow: 0 6px 16px rgba(220, 20, 60, 0.28) !important;
         }
         div.stButton > button[kind="primary"]:hover {
-            background: #BE1C2A;
-            border-color: #BE1C2A;
+            opacity: 0.94;
+            box-shadow: 0 10px 22px rgba(220, 20, 60, 0.36) !important;
+        }
+        div.stButton > button[kind="secondary"] {
+            background: rgba(255, 255, 255, 0.86) !important;
+            border: 1px solid rgba(220, 20, 60, 0.18) !important;
+            color: #172337 !important;
+            border-radius: 999px !important;
+            font-weight: 600 !important;
+            box-shadow: 0 3px 10px rgba(139, 0, 0, 0.05) !important;
+        }
+        div.stButton > button[kind="secondary"]:hover {
+            border-color: #DC143C !important;
+            color: #DC143C !important;
+            background: rgba(255, 240, 242, 0.95) !important;
         }
         </style>
+
+        <!-- Ambient Blood-Drop, RBC & Flowing Liquid Wave Layer -->
+        <div class="bl-bg-layer" aria-hidden="true">
+            <div class="bl-bg-aurora"></div>
+            <svg class="bl-bg-wave-top" viewBox="0 0 1440 280" preserveAspectRatio="none" fill="none">
+                <path d="M0,115 C240,190 470,18 780,88 C1080,158 1260,34 1440,76 L1440,0 L0,0 Z"
+                      fill="url(#bl-st-w1)"/>
+                <path d="M0,56 C320,132 580,6 890,66 C1170,122 1320,26 1440,48 L1440,0 L0,0 Z"
+                      fill="url(#bl-st-w2)"/>
+                <defs>
+                    <linearGradient id="bl-st-w1" x1="0" y1="0" x2="1440" y2="180" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#DC143C" stop-opacity="0.06"/>
+                        <stop offset="52%" stop-color="#FF4D6D" stop-opacity="0.085"/>
+                        <stop offset="100%" stop-color="#8B0000" stop-opacity="0.045"/>
+                    </linearGradient>
+                    <linearGradient id="bl-st-w2" x1="1440" y1="0" x2="0" y2="130" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#DC143C" stop-opacity="0.05"/>
+                        <stop offset="100%" stop-color="#FFE0E5" stop-opacity="0.22"/>
+                    </linearGradient>
+                </defs>
+            </svg>
+            <svg class="bl-bg-wave-bot" viewBox="0 0 1440 220" preserveAspectRatio="none" fill="none">
+                <path d="M0,140 C260,64 520,196 820,124 C1100,56 1280,158 1440,112 L1440,220 L0,220 Z"
+                      fill="url(#bl-st-w3)"/>
+                <defs>
+                    <linearGradient id="bl-st-w3" x1="0" y1="220" x2="1440" y2="70" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#8B0000" stop-opacity="0.055"/>
+                        <stop offset="55%" stop-color="#FF4D6D" stop-opacity="0.08"/>
+                        <stop offset="100%" stop-color="#DC143C" stop-opacity="0.04"/>
+                    </linearGradient>
+                </defs>
+            </svg>
+            <svg class="bl-bg-float bl-f1" viewBox="0 0 48 60" fill="none">
+                <path d="M24 3 C24 3 5 24 5 37 C5 47.5 13.5 56 24 56 C34.5 56 43 47.5 43 37 C43 24 24 3 24 3 Z"
+                      fill="#DC143C" fill-opacity="0.075" stroke="#DC143C" stroke-opacity="0.15" stroke-width="1.5"/>
+                <ellipse cx="17" cy="31" rx="3" ry="6" transform="rotate(24 17 31)" fill="#FFFFFF" fill-opacity="0.45"/>
+            </svg>
+            <svg class="bl-bg-float bl-f2" viewBox="0 0 64 64" fill="none">
+                <circle cx="32" cy="32" r="25" fill="#FF4D6D" fill-opacity="0.08" stroke="#DC143C" stroke-opacity="0.14" stroke-width="1.5"/>
+                <circle cx="32" cy="32" r="13" fill="#8B0000" fill-opacity="0.06"/>
+                <circle cx="32" cy="32" r="7" fill="#FFFFFF" fill-opacity="0.3"/>
+            </svg>
+            <svg class="bl-bg-float bl-f3" viewBox="0 0 64 64" fill="none">
+                <ellipse cx="32" cy="32" rx="25" ry="19" transform="rotate(-18 32 32)" fill="#DC143C" fill-opacity="0.065" stroke="#FF4D6D" stroke-opacity="0.16" stroke-width="1.5"/>
+                <ellipse cx="32" cy="32" rx="12" ry="8" transform="rotate(-18 32 32)" fill="#8B0000" fill-opacity="0.05"/>
+            </svg>
+            <svg class="bl-bg-float bl-f4" viewBox="0 0 48 60" fill="none">
+                <path d="M24 3 C24 3 6 24 6 37 C6 47 14 55 24 55 C34 55 42 47 42 37 C42 24 24 3 24 3 Z"
+                      fill="#FF4D6D" fill-opacity="0.085" stroke="#8B0000" stroke-opacity="0.12" stroke-width="1.4"/>
+            </svg>
+            <svg class="bl-bg-float bl-f5" viewBox="0 0 64 64" fill="none">
+                <circle cx="32" cy="32" r="21" fill="#8B0000" fill-opacity="0.05" stroke="#DC143C" stroke-opacity="0.12" stroke-width="1.4"/>
+                <circle cx="32" cy="32" r="10" fill="#FF4D6D" fill-opacity="0.06"/>
+            </svg>
+        </div>
         """,
         unsafe_allow_html=True,
     )
