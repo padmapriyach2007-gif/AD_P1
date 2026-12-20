@@ -12,6 +12,7 @@ import { placesRouter } from './routes/places.js';
 import { createBloodBanksRouter } from './routes/bloodBanks.js';
 import { donorsRouter } from './routes/donors.js';
 import { createEmergencyRequestsRouter } from './routes/emergencyRequests.js';
+import { createTrackingRouter } from './routes/tracking.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -32,6 +33,11 @@ io.on('connection', (socket) => {
   socket.on('join:bank', (bankId: string) => {
     if (typeof bankId === 'string' && bankId.length < 80) {
       void socket.join(`bank:${bankId}`);
+    }
+  });
+  socket.on('join:tracking', (deliveryId: string) => {
+    if (typeof deliveryId === 'string' && deliveryId.length < 80) {
+      void socket.join(`tracking:${deliveryId}`);
     }
   });
 });
@@ -62,6 +68,7 @@ app.use('/api/places', googleProxyLimiter, placesRouter);
 app.use('/api/blood-banks', createBloodBanksRouter(io));
 app.use('/api/donors', donorsRouter);
 app.use('/api/emergency-requests', createEmergencyRequestsRouter(io));
+app.use('/api/tracking', createTrackingRouter(io));
 
 app.use(errorHandler);
 

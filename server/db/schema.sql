@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS donors (
   last_donation_date DATE,
   available_for_emergency BOOLEAN NOT NULL DEFAULT TRUE,
   consent_notifications BOOLEAN NOT NULL DEFAULT FALSE,
+  location_sharing_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -114,3 +115,24 @@ CREATE TABLE IF NOT EXISTS emergency_notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_request ON emergency_notifications (request_id);
+
+CREATE TABLE IF NOT EXISTS emergency_deliveries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES emergency_requests(id) ON DELETE CASCADE,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  courier_name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Accepted' CHECK (status IN ('Accepted','Picked Up','In Transit','Arrived')),
+  origin_lat DOUBLE PRECISION NOT NULL CHECK (origin_lat BETWEEN -90 AND 90),
+  origin_lng DOUBLE PRECISION NOT NULL CHECK (origin_lng BETWEEN -180 AND 180),
+  dest_lat DOUBLE PRECISION NOT NULL CHECK (dest_lat BETWEEN -90 AND 90),
+  dest_lng DOUBLE PRECISION NOT NULL CHECK (dest_lng BETWEEN -180 AND 180),
+  current_lat DOUBLE PRECISION CHECK (current_lat IS NULL OR (current_lat BETWEEN -90 AND 90)),
+  current_lng DOUBLE PRECISION CHECK (current_lng IS NULL OR (current_lng BETWEEN -180 AND 180)),
+  remaining_distance_km DOUBLE PRECISION,
+  eta_seconds INTEGER,
+  tracking_token_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_deliveries_request ON emergency_deliveries (request_id, status);

@@ -26,7 +26,7 @@ from streamlit_folium import st_folium
 # ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="BloodLink AI â€” Smart Blood Bank & Emergency Donor Network",
-    page_icon="ðŸ©¸",
+    page_icon="🩸",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -580,9 +580,13 @@ def inject_styles() -> None:
     )
 
 
+
 # ---------------------------------------------------------------------------
 # Geospatial & Compatibility Helpers
 # ---------------------------------------------------------------------------
+OSRM_BASE = "https://router.project-osrm.org"
+
+
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     r = 6371.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -592,9 +596,15 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return r * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h))
 
 
+def coarsen_donor_coords(lat: float, lng: float) -> tuple[float, float]:
+    """Coarsen exact donor GPS into an approximate ~1.6 km grid zone for public privacy."""
+    grid = 0.015
+    return round(lat / grid) * grid, round(lng / grid) * grid
+
+
 def format_distance(km: float | None) -> str:
     if km is None or not math.isfinite(km):
-        return "â€”"
+        return "—"
     if km < 1:
         return f"{max(50, round(km * 1000))} m"
     if km < 10:
@@ -628,7 +638,7 @@ def directions_url(
 
 
 # ---------------------------------------------------------------------------
-# Worldwide Real Data Services (Backend API -> Google Places New -> OSM)
+# Worldwide Real Data Services (Backend API -> Google Places New -> OSM + OSRM)
 # ---------------------------------------------------------------------------
 def _safe_json(response: requests.Response) -> Any:
     """Safely parse JSON from an HTTP response without crashing on empty/HTML bodies."""
@@ -684,7 +694,6 @@ def geocode_query(query: str) -> dict[str, Any] | None:
     if len(q) < 2:
         return None
 
-    # 1. BloodLink Express Backend
     if API_BASE_URL:
         try:
             r = requests.get(f"{API_BASE_URL}/api/places/search", params={"q": q}, timeout=8)
@@ -708,7 +717,6 @@ def geocode_query(query: str) -> dict[str, Any] | None:
         except Exception:
             pass
 
-    # 2. Direct Google Geocoding API
     if GOOGLE_SERVER_KEY:
         try:
             r = requests.get(
@@ -723,14 +731,8 @@ def geocode_query(query: str) -> dict[str, Any] | None:
                     first = results[0]
                     loc = (first.get("geometry") or {}).get("location") or {}
                     comps = first.get("address_components") or []
-                    city = next(
-                        (c.get("long_name") for c in comps if "locality" in c.get("types", [])),
-                        None,
-                    )
-                    country = next(
-                        (c.get("long_name") for c in comps if "country" in c.get("types", [])),
-                        None,
-                    )
+                    city = next((c.get("long_name") for c in comps if "locality" in c.get("types", [])), None)
+                    country = next((c.get("long_name") for c in comps if "country" in c.get("types", [])), None)
                     return {
                         "lat": _safe_float(loc.get("lat")),
                         "lng": _safe_float(loc.get("lng")),
@@ -744,7 +746,6 @@ def geocode_query(query: str) -> dict[str, Any] | None:
         except Exception:
             pass
 
-    # 3. OpenStreetMap Nominatim (real worldwide geocoding, no key required)
     try:
         r = requests.get(
             f"{NOMINATIM_BASE}/search",
@@ -776,7 +777,6 @@ def geocode_query(query: str) -> dict[str, Any] | None:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def reverse_geocode_coords(lat: float, lng: float) -> str:
-    """Resolve lat/lng to human-readable City, Country."""
     if GOOGLE_SERVER_KEY:
         try:
             r = requests.get(
@@ -789,14 +789,8 @@ def reverse_geocode_coords(lat: float, lng: float) -> str:
                 results = payload.get("results") if isinstance(payload, dict) else None
                 if isinstance(results, list) and results:
                     comps = results[0].get("address_components") or []
-                    city = next(
-                        (c.get("long_name") for c in comps if "locality" in c.get("types", [])),
-                        None,
-                    )
-                    country = next(
-                        (c.get("long_name") for c in comps if "country" in c.get("types", [])),
-                        None,
-                    )
+                    city = next((c.get("long_name") for c in comps if "locality" in c.get("types", [])), None)
+                    country = next((c.get("long_name") for c in comps if "country" in c.get("types", [])), None)
                     label = ", ".join(filter(None, [city, country]))
                     if label:
                         return label
@@ -897,7 +891,6 @@ def _google_places_nearby(lat: float, lng: float, radius_m: int) -> list[dict[st
 
 
 def _enrich_google_routes(lat: float, lng: float, facilities: list[dict[str, Any]]) -> bool:
-    """Enrich top 25 facilities with real Google Routes API driving distance & ETA."""
     if not GOOGLE_SERVER_KEY or not facilities:
         return False
     targets = facilities[:25]
@@ -952,8 +945,164 @@ def _enrich_google_routes(lat: float, lng: float, facilities: list[dict[str, Any
         return False
 
 
+def enrich_with_osrm_table(
+    origin_lat: float,
+    origin_lng: float,
+    facilities: list[dict[str, Any]],
+) -> bool:
+    """Enrich top 20 facilities with real OSRM road-network driving distance & travel time."""
+    if not facilities:
+        return False
+    targets = facilities[:20]
+    coords_str = ";".join(
+        [f"{origin_lng:.5f},{origin_lat:.5f}"]
+        + [f"{f['coords']['lng']:.5f},{f['coords']['lat']:.5f}" for f in targets]
+    )
+    try:
+        r = requests.get(
+            f"{OSRM_BASE}/table/v1/driving/{coords_str}",
+            params={"sources": "0", "annotations": "distance,duration"},
+            timeout=10,
+        )
+        if not r.ok:
+            return False
+        data = _safe_json(r)
+        if not isinstance(data, dict) or data.get("code") != "Ok":
+            return False
+        dists = (data.get("distances") or [[]])[0]
+        durs = (data.get("durations") or [[]])[0]
+        updated_any = False
+        for i, fac in enumerate(targets):
+            idx = i + 1
+            if idx < len(dists) and idx < len(durs):
+                dist_m = dists[idx]
+                dur_s = durs[idx]
+                if isinstance(dist_m, (int, float)) and isinstance(dur_s, (int, float)):
+                    fac["distanceKm"] = dist_m / 1000.0
+                    fac["distanceSource"] = "osrm_road"
+                    fac["durationSeconds"] = dur_s
+                    fac["durationText"] = format_duration(dur_s)
+                    updated_any = True
+        return updated_any
+    except Exception:
+        return False
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def fetch_osrm_routes(
+    start_lat: float,
+    start_lng: float,
+    end_lat: float,
+    end_lng: float,
+) -> dict[str, Any] | None:
+    """Calculate real road-network routes, clearly separating shortest distance vs fastest time."""
+    coords = f"{start_lng:.5f},{start_lat:.5f};{end_lng:.5f},{end_lat:.5f}"
+    try:
+        r = requests.get(
+            f"{OSRM_BASE}/route/v1/driving/{coords}",
+            params={
+                "overview": "full",
+                "geometries": "geojson",
+                "alternatives": "true",
+                "steps": "true",
+            },
+            timeout=12,
+        )
+        if not r.ok:
+            return None
+        data = _safe_json(r)
+        if not isinstance(data, dict) or data.get("code") != "Ok":
+            return None
+        raw_routes = data.get("routes") or []
+        if not raw_routes:
+            return None
+
+        parsed_routes: list[dict[str, Any]] = []
+        for idx, route in enumerate(raw_routes):
+            geom = (route.get("geometry") or {}).get("coordinates") or []
+            latlngs = [
+                [float(pt[1]), float(pt[0])]
+                for pt in geom
+                if isinstance(pt, list) and len(pt) >= 2
+            ]
+            steps: list[str] = []
+            for leg in route.get("legs") or []:
+                for step in leg.get("steps") or []:
+                    maneuver = step.get("maneuver") or {}
+                    mtype = str(maneuver.get("type") or "").replace("_", " ").strip()
+                    mod = str(maneuver.get("modifier") or "").strip()
+                    name = str(step.get("name") or "").strip()
+                    sdist = _safe_float(step.get("distance"), 0.0)
+                    if mtype == "arrive":
+                        steps.append("Arrive at destination")
+                    else:
+                        action = f"{mtype.title()} {mod}".strip()
+                        road = f" onto {name}" if name else ""
+                        steps.append(f"{action}{road} ({int(sdist)} m)")
+            parsed_routes.append(
+                {
+                    "index": idx,
+                    "distanceKm": _safe_float(route.get("distance")) / 1000.0,
+                    "durationSeconds": _safe_float(route.get("duration")),
+                    "durationText": format_duration(_safe_float(route.get("duration"))) or "—",
+                    "coordinates": latlngs,
+                    "steps": steps[:18],
+                }
+            )
+
+        fastest = min(parsed_routes, key=lambda x: x["durationSeconds"])
+        shortest = min(parsed_routes, key=lambda x: x["distanceKm"])
+        return {
+            "routes": parsed_routes,
+            "fastestIndex": fastest["index"],
+            "shortestIndex": shortest["index"],
+            "source": "OSRM road network",
+        }
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=45, show_spinner=False)
+def fetch_nearby_donors_public(
+    lat: float,
+    lng: float,
+    radius_km: int,
+    blood_group: str | None,
+) -> list[dict[str, Any]]:
+    """Fetch opt-in, privacy-masked (~1.2 km) registered donors from backend when connected."""
+    if not API_BASE_URL:
+        return []
+    try:
+        params: dict[str, Any] = {"lat": lat, "lng": lng, "radiusKm": radius_km}
+        if blood_group:
+            params["bloodGroup"] = blood_group
+        r = requests.get(f"{API_BASE_URL}/api/donors/nearby", params=params, timeout=6)
+        if r.ok:
+            data = _safe_json(r)
+            if isinstance(data, dict) and isinstance(data.get("donors"), list):
+                return data["donors"]
+    except Exception:
+        pass
+    return []
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def fetch_live_deliveries() -> list[dict[str, Any]]:
+    """Fetch authorized live emergency blood transport tracking sessions from backend."""
+    if not API_BASE_URL:
+        return []
+    try:
+        r = requests.get(f"{API_BASE_URL}/api/tracking", timeout=5)
+        if r.ok:
+            data = _safe_json(r)
+            if isinstance(data, dict) and isinstance(data.get("deliveries"), list):
+                return data["deliveries"]
+    except Exception:
+        pass
+    return []
+
+
 def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str, Any]]:
-    """Real worldwide OpenStreetMap Nominatim bounded search fallback."""
     lat_d = radius_km / 111.32
     lng_d = radius_km / (111.32 * max(0.2, math.cos(math.radians(lat))))
     viewbox = f"{lng - lng_d:.5f},{lat + lat_d:.5f},{lng + lng_d:.5f},{lat - lat_d:.5f}"
@@ -1034,8 +1183,7 @@ def discover_facilities(
     auto_expand: bool,
     blood_group: str | None,
 ) -> dict[str, Any]:
-    """Fetch real nearby blood banks and hospitals using best available live source."""
-    # 1. BloodLink Express + PostgreSQL Backend (includes verified inventory!)
+    """Fetch real nearby blood banks and hospitals, preferring road-network routing."""
     if API_BASE_URL:
         try:
             params: dict[str, Any] = {
@@ -1055,14 +1203,8 @@ def discover_facilities(
         except Exception:
             pass
 
-    # 2. Direct Google Places API (New) + Routes API
     if GOOGLE_SERVER_KEY:
-        radii = [radius_km]
-        if auto_expand:
-            for step in (10, 25):
-                if step > radius_km:
-                    radii.append(step)
-
+        radii = [radius_km] + ([s for s in (10, 25) if s > radius_km] if auto_expand else [])
         by_id: dict[str, dict[str, Any]] = {}
         effective_r = radius_km
         for r_km in radii:
@@ -1073,6 +1215,7 @@ def discover_facilities(
                 (_google_places_text("blood bank", lat, lng, radius_m), "blood bank"),
                 (_google_places_text("blood donation center", lat, lng, radius_m), "blood donation center"),
                 (_google_places_text("blood transfusion center", lat, lng, radius_m), "blood transfusion center"),
+                (_google_places_text("emergency medical facility", lat, lng, radius_m), "hospital"),
                 (_google_places_nearby(lat, lng, radius_m), ""),
             ]
             for places, hint in batches:
@@ -1114,17 +1257,20 @@ def discover_facilities(
                         "hasCompatibleVerifiedStock": False,
                         "compatibleUnitsAvailable": 0,
                     }
-            blood_banks_found = sum(1 for v in by_id.values() if v["kind"] != "hospital")
-            if blood_banks_found >= 3 or not auto_expand:
+            if sum(1 for v in by_id.values() if v["kind"] != "hospital") >= 3 or not auto_expand:
                 break
 
         facilities = sorted(by_id.values(), key=lambda x: x["distanceKm"])
         used_routes = _enrich_google_routes(lat, lng, facilities)
+        routing_label = "Google Routes API"
+        if not used_routes:
+            used_routes = enrich_with_osrm_table(lat, lng, facilities)
+            routing_label = "OSRM road network" if used_routes else "straight-line"
         facilities.sort(
             key=lambda f: (
                 0 if f["hasCompatibleVerifiedStock"] else 1,
-                f["durationSeconds"] if f["durationSeconds"] is not None else float("inf"),
                 f["distanceKm"],
+                f["durationSeconds"] if f["durationSeconds"] is not None else float("inf"),
             )
         )
         return {
@@ -1133,16 +1279,10 @@ def discover_facilities(
             "requestedRadiusKm": radius_km,
             "expanded": effective_r > radius_km,
             "usedRoutesApi": used_routes,
-            "source": "Google Places API (New)" + (" + Routes API" if used_routes else ""),
+            "source": f"Google Places (New) + {routing_label}",
         }
 
-    # 3. Live OpenStreetMap Nominatim fallback (real facilities, zero fake stock)
-    radii = [radius_km]
-    if auto_expand:
-        for step in (10, 25):
-            if step > radius_km:
-                radii.append(step)
-
+    radii = [radius_km] + ([s for s in (10, 25) if s > radius_km] if auto_expand else [])
     effective_r = radius_km
     facilities = []
     for r_km in radii:
@@ -1151,13 +1291,21 @@ def discover_facilities(
         if sum(1 for f in facilities if f["kind"] != "hospital") >= 3 or not auto_expand:
             break
 
+    used_osrm = enrich_with_osrm_table(lat, lng, facilities)
+    facilities.sort(
+        key=lambda f: (
+            0 if f["hasCompatibleVerifiedStock"] else 1,
+            f["distanceKm"],
+            f["durationSeconds"] if f["durationSeconds"] is not None else float("inf"),
+        )
+    )
     return {
         "facilities": facilities,
         "effectiveRadiusKm": effective_r,
         "requestedRadiusKm": radius_km,
         "expanded": effective_r > radius_km,
-        "usedRoutesApi": False,
-        "source": "OpenStreetMap Nominatim (live fallback)",
+        "usedRoutesApi": used_osrm,
+        "source": "OpenStreetMap Nominatim" + (" + OSRM road routing" if used_osrm else ""),
     }
 
 
@@ -1169,16 +1317,19 @@ def init_state() -> None:
         "active_page": "Dashboard",
         "center": None,
         "location_label": None,
-        "location_source": None,
         "facilities": [],
         "effective_radius_km": 5,
         "expanded_from_km": None,
         "used_routes_api": False,
         "data_source": "Not loaded",
         "emergency_requests": [],
-        "donations": [],
+        "active_route": None,
+        "route_origin_label": None,
+        "route_dest_label": None,
+        "route_mode": "shortest",
         "donor_profile": {
             "isRegistered": False,
+            "donorId": None,
             "fullName": "",
             "bloodGroup": "O+",
             "phone": "",
@@ -1189,13 +1340,13 @@ def init_state() -> None:
             "lastDonationDate": "",
             "availableForEmergency": True,
             "consentNotifications": False,
+            "locationSharingEnabled": False,
         },
     }
     for key, val in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = val
 
-    # Support optional ?lat=...&lng=... URL params (e.g. from mobile GPS links)
     if st.session_state.center is None:
         qp = st.query_params
         if "lat" in qp and "lng" in qp:
@@ -1214,15 +1365,21 @@ def init_state() -> None:
 def render_inventory_badge(state: str, units: int = 0, bg_filter: str | None = None) -> str:
     if state == "verified":
         extra = f" ({units}u)" if bg_filter and units > 0 else ""
-        return f'<span class="bl-badge verified">âœ“ Verified stock{extra}</span>'
+        return f'<span class="bl-badge verified">&#10003; Verified stock{extra}</span>'
     if state == "unavailable":
-        return '<span class="bl-badge unavailable">âš  Inventory unavailable</span>'
+        return '<span class="bl-badge unavailable">&#9888; Inventory unavailable</span>'
     return '<span class="bl-badge unreg">Not yet registered</span>'
 
 
 def build_folium_map(
     center: tuple[float, float] | None,
     facilities: list[dict[str, Any]],
+    donors: list[dict[str, Any]] | None = None,
+    emergency_requests: list[dict[str, Any]] | None = None,
+    route_bundle: dict[str, Any] | None = None,
+    route_mode: str = "shortest",
+    deliveries: list[dict[str, Any]] | None = None,
+    nearest_ids: set[str] | None = None,
 ) -> folium.Map:
     map_center = center if center else (20.0, 0.0)
     zoom = 13 if center else 2
@@ -1230,27 +1387,131 @@ def build_folium_map(
     m = folium.Map(
         location=map_center,
         zoom_start=zoom,
-        tiles="CartoDB positron",
+        tiles="OpenStreetMap",
         control_scale=True,
     )
 
+    # Shortest / Fastest + Alternative OSRM Routes
+    if route_bundle and route_bundle.get("routes"):
+        primary_idx = (
+            route_bundle.get("fastestIndex", 0)
+            if route_mode == "fastest"
+            else route_bundle.get("shortestIndex", 0)
+        )
+        for rt in route_bundle["routes"]:
+            coords = rt.get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            is_primary = rt["index"] == primary_idx
+            folium.PolyLine(
+                locations=coords,
+                color="#DC2626" if is_primary else "#2563EB",
+                weight=6 if is_primary else 3.5,
+                opacity=0.92 if is_primary else 0.55,
+                dash_array=None if is_primary else "8 6",
+                tooltip=(
+                    f"{'Selected' if is_primary else 'Alternative'} route: "
+                    f"{format_distance(rt['distanceKm'])} · {rt['durationText']}"
+                ),
+            ).add_to(m)
+
+    # Current / Searched User Location (Blue dot)
     if center:
         folium.Marker(
             location=center,
-            tooltip="Selected location",
+            tooltip="Current / Selected location",
             icon=folium.DivIcon(
                 html="""
                 <div style="width:20px;height:20px;border-radius:50%;background:#1D6FE2;
-                border:3px solid #FFFFFF;box-shadow:0 0 0 6px rgba(29,111,226,0.22);"></div>
+                border:3px solid #FFFFFF;box-shadow:0 0 0 7px rgba(29,111,226,0.24);"></div>
                 """,
                 icon_size=(20, 20),
                 icon_anchor=(10, 10),
             ),
         ).add_to(m)
 
+    # Opt-in Registered Donors (Green marker + approximate privacy zone)
+    for donor in donors or []:
+        ac = donor.get("approximateCoords") or {}
+        d_lat, d_lng = ac.get("lat"), ac.get("lng")
+        if d_lat is None or d_lng is None:
+            continue
+        radius_m = int(donor.get("approxRadiusMeters") or 1200)
+        folium.Circle(
+            location=(d_lat, d_lng),
+            radius=radius_m,
+            color="#16A34A",
+            weight=1.2,
+            fill=True,
+            fill_color="#22C55E",
+            fill_opacity=0.14,
+            tooltip="Approximate donor zone (~1.2 km privacy radius)",
+        ).add_to(m)
+        d_bg = html.escape(str(donor.get("bloodGroup") or "—"))
+        d_dist = format_distance(donor.get("distanceKm"))
+        d_elig = "Eligible now" if donor.get("eligibleNow") else "Cooldown / verify"
+        folium.Marker(
+            location=(d_lat, d_lng),
+            tooltip=f"Opt-in Donor ({d_bg}) ~{d_dist}",
+            popup=folium.Popup(
+                f"""<div style="font-family:Inter,sans-serif;min-width:200px;color:#17243A;">
+                    <div style="font-weight:800;color:#15803D;">Registered Donor ({d_bg})</div>
+                    <div style="font-size:11px;margin-top:4px;"><b>Approx. distance:</b> {d_dist}</div>
+                    <div style="font-size:11px;"><b>Status:</b> {d_elig}</div>
+                    <div style="font-size:10px;color:#6B7280;margin-top:4px;">
+                        Approximate zone only (~1.2 km). Precise location requires authorized emergency consent.
+                    </div>
+                </div>""",
+                max_width=250,
+            ),
+            icon=folium.DivIcon(
+                html="""<div style="width:24px;height:24px;border-radius:50%;background:#16A34A;
+                border:2.5px solid #FFFFFF;box-shadow:0 4px 10px rgba(22,163,74,0.4);
+                color:#FFFFFF;font-size:11px;font-weight:800;display:flex;align-items:center;
+                justify-content:center;">D</div>""",
+                icon_size=(24, 24),
+                icon_anchor=(12, 12),
+            ),
+        ).add_to(m)
+
+    # Emergency (Red) & Urgent (Orange) Blood Request Markers
+    for req in emergency_requests or []:
+        if req.get("status") != "Active":
+            continue
+        r_lat, r_lng = req.get("lat"), req.get("lng")
+        if r_lat is None or r_lng is None:
+            continue
+        is_critical = req.get("urgency") == "Critical"
+        color = "#DC2626" if is_critical else "#EA580C"
+        tag = "EMERGENCY" if is_critical else "URGENT"
+        folium.Marker(
+            location=(float(r_lat), float(r_lng)),
+            tooltip=f"{tag}: {req.get('bloodGroup')} at {req.get('hospitalName')}",
+            popup=folium.Popup(
+                f"""<div style="font-family:Inter,sans-serif;min-width:210px;color:#17243A;">
+                    <div style="font-weight:800;color:{color};">{tag} REQUEST · {html.escape(str(req.get('bloodGroup')))}</div>
+                    <div style="font-size:12px;font-weight:700;margin-top:2px;">{html.escape(str(req.get('hospitalName')))}</div>
+                    <div style="font-size:11px;"><b>Units:</b> {_safe_int(req.get('unitsNeeded'), 1)}</div>
+                    <div style="font-size:11px;"><b>Contact:</b> {html.escape(str(req.get('contactPhone')))}</div>
+                </div>""",
+                max_width=260,
+            ),
+            icon=folium.DivIcon(
+                html=f"""<div style="width:26px;height:26px;border-radius:50%;background:{color};
+                border:2.5px solid #FFFFFF;box-shadow:0 0 0 6px rgba(220,38,38,0.22);
+                color:#FFFFFF;font-size:13px;font-weight:800;display:flex;align-items:center;
+                justify-content:center;">!</div>""",
+                icon_size=(26, 26),
+                icon_anchor=(13, 13),
+            ),
+        ).add_to(m)
+
+    # Hospitals (Blue) & Blood Banks (Crimson)
+    nearest_set = nearest_ids or set()
     for fac in facilities:
         is_hospital = fac["kind"] == "hospital"
         has_verified = fac.get("hasCompatibleVerifiedStock", False)
+        is_top_bank = fac.get("id") in nearest_set
         f_lat, f_lng = fac["coords"]["lat"], fac["coords"]["lng"]
 
         if is_hospital:
@@ -1262,15 +1523,21 @@ def build_folium_map(
             """
             anchor = (14, 14)
         else:
-            ring = "box-shadow:0 0 0 4px rgba(13,148,104,0.55),0 6px 12px rgba(217,35,50,0.4);" if has_verified else "box-shadow:0 5px 10px rgba(217,35,50,0.36);"
+            ring = (
+                "box-shadow:0 0 0 4px rgba(22,163,74,0.6),0 6px 12px rgba(139,0,0,0.42);"
+                if has_verified
+                else "box-shadow:0 0 0 3px rgba(220,38,38,0.35),0 6px 12px rgba(139,0,0,0.4);"
+                if is_top_bank
+                else "box-shadow:0 5px 10px rgba(139,0,0,0.36);"
+            )
             icon_html = f"""
-            <div style="width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);
-            background:linear-gradient(145deg,#F03545,#A81421);border:2px solid #FFFFFF;{ring}
+            <div style="width:27px;height:27px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);
+            background:linear-gradient(145deg,#DC143C,#8B0000);border:2px solid #FFFFFF;{ring}
             display:flex;align-items:center;justify-content:center;">
                 <span style="transform:rotate(45deg);color:#FFFFFF;font-weight:800;font-size:12px;">+</span>
             </div>
             """
-            anchor = (13, 26)
+            anchor = (13, 27)
 
         dir_link = html.escape(
             directions_url(
@@ -1291,31 +1558,54 @@ def build_folium_map(
         )
         safe_name = html.escape(str(fac.get("name") or "Medical Facility"))
         safe_addr = html.escape(str(fac.get("address") or "Address unavailable"))
-        phone_html = (
-            f"<div><b>Phone:</b> {html.escape(str(fac.get('phone')))}</div>" if fac.get("phone") else ""
-        )
-        dur_html = f" Â· {html.escape(str(fac.get('durationText')))}" if fac.get("durationText") else ""
+        phone_html = f"<div><b>Phone:</b> {html.escape(str(fac.get('phone')))}</div>" if fac.get("phone") else ""
+        dur_html = f" · {html.escape(str(fac.get('durationText')))}" if fac.get("durationText") else ""
+        dist_tag = " road" if fac.get("distanceSource") in ("osrm_road", "routes_api") else " straight-line"
         popup_html = f"""
-        <div style="font-family:Inter,sans-serif;min-width:220px;max-width:270px;color:#17243A;">
+        <div style="font-family:Inter,sans-serif;min-width:225px;max-width:275px;color:#17243A;">
             <div style="font-weight:800;font-size:13px;margin-bottom:4px;">{safe_name}</div>
             <div style="font-size:11px;color:#5B6B82;margin-bottom:6px;">{safe_addr}</div>
-            <div style="font-size:11px;"><b>Distance:</b> {format_distance(fac.get('distanceKm'))}{dur_html}</div>
+            <div style="font-size:11px;"><b>Distance:</b> {format_distance(fac.get('distanceKm'))}{dist_tag}{dur_html}</div>
             {phone_html}
             <div style="font-size:11px;margin-top:3px;"><b>Stock:</b> {inv_label}</div>
             <a href="{dir_link}" target="_blank" rel="noopener"
                style="display:inline-block;margin-top:8px;padding:4px 10px;border-radius:999px;
-               background:#D92332;color:#FFFFFF;text-decoration:none;font-size:11px;font-weight:700;">
-               Directions â†—
+               background:#DC2626;color:#FFFFFF;text-decoration:none;font-size:11px;font-weight:700;">
+               Directions ↗
             </a>
         </div>
         """
 
         folium.Marker(
             location=(f_lat, f_lng),
-            tooltip=f"{safe_name} ({format_distance(fac.get('distanceKm'))})",
-            popup=folium.Popup(popup_html, max_width=290),
+            tooltip=f"{safe_name} ({format_distance(fac.get('distanceKm'))}{dist_tag})",
+            popup=folium.Popup(popup_html, max_width=295),
             icon=folium.DivIcon(html=icon_html, icon_size=(28, 28), icon_anchor=anchor),
         ).add_to(m)
+
+    # Authorized Live Emergency Deliveries (real GPS only — never simulated)
+    for dlv in deliveries or []:
+        c_lat, c_lng = dlv.get("currentLat"), dlv.get("currentLng")
+        d_lat, d_lng = dlv.get("destLat"), dlv.get("destLng")
+        if c_lat is not None and c_lng is not None:
+            folium.Marker(
+                location=(float(c_lat), float(c_lng)),
+                tooltip=f"Courier: {dlv.get('courierName')} ({dlv.get('status')})",
+                icon=folium.DivIcon(
+                    html="""<div style="width:24px;height:24px;border-radius:6px;background:#111827;
+                    border:2px solid #FACC15;color:#FACC15;font-size:11px;font-weight:800;
+                    display:flex;align-items:center;justify-content:center;">&#10148;</div>""",
+                    icon_size=(24, 24),
+                    icon_anchor=(12, 12),
+                ),
+            ).add_to(m)
+            if d_lat is not None and d_lng is not None:
+                folium.PolyLine(
+                    locations=[[float(c_lat), float(c_lng)], [float(d_lat), float(d_lng)]],
+                    color="#111827",
+                    weight=3,
+                    dash_array="5 5",
+                ).add_to(m)
 
     return m
 
@@ -1324,17 +1614,19 @@ def render_facility_card(
     fac: dict[str, Any],
     origin: tuple[float, float] | None,
     bg_filter: str | None = None,
+    rank_label: str | None = None,
 ) -> None:
     kind_badge = (
-        '<span class="bl-badge blood">ðŸ©¸ Blood Bank</span>'
+        '<span class="bl-badge blood">🩸 Blood Bank</span>'
         if fac["kind"] == "blood_bank"
-        else '<span class="bl-badge blood">ðŸ©¸ Donation Center</span>'
+        else '<span class="bl-badge blood">🩸 Donation Center</span>'
         if fac["kind"] == "donation_center"
-        else '<span class="bl-badge hospital">ðŸ¥ Hospital</span>'
+        else '<span class="bl-badge hospital">🏥 Hospital</span>'
     )
-    dur = f" Â· {html.escape(fac['durationText'])} drive" if fac.get("durationText") else ""
-    drive_tag = " drive" if fac.get("distanceSource") == "routes_api" else " away"
-    dist_badge = f'<span class="bl-badge dist">{format_distance(fac["distanceKm"])}{drive_tag}{dur}</span>'
+    rank_badge = f'<span class="bl-badge dist">#{rank_label}</span>' if rank_label else ""
+    dur = f" · {html.escape(str(fac['durationText']))}" if fac.get("durationText") else ""
+    src_tag = " road" if fac.get("distanceSource") in ("osrm_road", "routes_api") else " straight-line"
+    dist_badge = f'<span class="bl-badge dist">{format_distance(fac.get("distanceKm"))}{src_tag}{dur}</span>'
     inv_badge = render_inventory_badge(
         fac["inventoryState"],
         fac.get("compatibleUnitsAvailable", 0),
@@ -1344,9 +1636,9 @@ def render_facility_card(
     safe_addr = html.escape(str(fac.get("address") or "Address unavailable"))
     phone_val = fac.get("phone")
     phone_line = (
-        f'<div>ðŸ“ž <a href="tel:{html.escape(str(phone_val), quote=True)}">{html.escape(str(phone_val))}</a></div>'
+        f'<div>📞 <a href="tel:{html.escape(str(phone_val), quote=True)}">{html.escape(str(phone_val))}</a></div>'
         if phone_val
-        else '<div style="color:#7F8EA3;">ðŸ“ž Phone unavailable</div>'
+        else '<div style="color:#6B7280;">📞 Phone unavailable</div>'
     )
     dir_href = html.escape(
         directions_url(
@@ -1359,7 +1651,7 @@ def render_facility_card(
         quote=True,
     )
     updated_line = (
-        f'<div style="color:#7F8EA3;font-size:0.71rem;margin-top:2px;">Stock updated: {html.escape(_format_updated_at(fac.get("lastInventoryUpdatedAt")))}</div>'
+        f'<div style="color:#6B7280;font-size:0.71rem;margin-top:2px;">Stock updated: {html.escape(_format_updated_at(fac.get("lastInventoryUpdatedAt")))}</div>'
         if fac.get("lastInventoryUpdatedAt")
         else ""
     )
@@ -1367,14 +1659,14 @@ def render_facility_card(
     st.markdown(
         f"""
         <div class="{card_cls}">
-            <div>{kind_badge}{dist_badge}{inv_badge}</div>
+            <div>{rank_badge}{kind_badge}{dist_badge}{inv_badge}</div>
             <div class="bl-card-title">{safe_name}</div>
             <div class="bl-card-meta">
-                <div>ðŸ“ {safe_addr}</div>
+                <div>📍 {safe_addr}</div>
                 {phone_line}
                 {updated_line}
             </div>
-            <a class="bl-dir-btn" href="{dir_href}" target="_blank" rel="noopener">Directions â†—</a>
+            <a class="bl-dir-btn" href="{dir_href}" target="_blank" rel="noopener">Directions ↗</a>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1382,7 +1674,6 @@ def render_facility_card(
 
 
 def submit_emergency_request(payload: dict[str, Any]) -> tuple[bool, str]:
-    """Send emergency request to Express/PostgreSQL backend when available, else store in session."""
     if API_BASE_URL and payload.get("lat") is not None and payload.get("lng") is not None:
         try:
             r = requests.post(
@@ -1431,7 +1722,7 @@ def main() -> None:
         if backend_health and backend_health.get("googleMapsServerKeyConfigured")
         else "Google Places API (New)"
         if GOOGLE_SERVER_KEY
-        else "OpenStreetMap Live (no key)"
+        else "OpenStreetMap + OSRM Live"
     )
     pill_cls = "bl-source-pill" if ("Google" in active_source_label) else "bl-source-pill osm"
 
@@ -1439,26 +1730,25 @@ def main() -> None:
         f"""
         <div class="bl-header">
             <div class="bl-brand">
-                <div class="bl-logo">ðŸ©¸</div>
+                <div class="bl-logo">🩸</div>
                 <div>
                     <p class="bl-title">BloodLink <span>AI</span></p>
                     <p class="bl-sub">Smart Blood Bank &amp; Emergency Donor Network</p>
                 </div>
             </div>
-            <div class="{pill_cls}">â— {html.escape(active_source_label)}</div>
+            <div class="{pill_cls}">● {html.escape(active_source_label)}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    # Navigation bar featuring the prominent circular red DONOR button
     nav_cols = st.columns([1.2, 1.2, 1.4, 1.3, 1.1], vertical_alignment="center")
     with nav_cols[0]:
-        if st.button("ðŸ—ºï¸ Dashboard", key="nav_dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
+        if st.button("🗺️ Dashboard", key="nav_dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
             st.session_state.active_page = "Dashboard"
             st.rerun()
     with nav_cols[1]:
-        if st.button("ðŸ¥ Blood Banks", key="nav_banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
+        if st.button("🏥 Blood Banks", key="nav_banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
             st.session_state.active_page = "Blood Banks"
             st.rerun()
     with nav_cols[2]:
@@ -1466,7 +1756,7 @@ def main() -> None:
             """
             <div class="bl-donor-fab-preview">
                 <div class="bl-donor-circle">
-                    <span style="font-size:1.35rem;line-height:1;">â¤ï¸</span>
+                    <span style="font-size:1.35rem;line-height:1;">❤️</span>
                     <span>DONOR</span>
                 </div>
             </div>
@@ -1478,12 +1768,12 @@ def main() -> None:
             st.rerun()
     with nav_cols[3]:
         active_req_count = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
-        label = f"ðŸš¨ Emergency ({active_req_count})" if active_req_count else "ðŸš¨ Emergency"
+        label = f"🚨 Emergency ({active_req_count})" if active_req_count else "🚨 Emergency"
         if st.button(label, key="nav_emergency", use_container_width=True, type="primary" if st.session_state.active_page == "Emergency" else "secondary"):
             st.session_state.active_page = "Emergency"
             st.rerun()
     with nav_cols[4]:
-        if st.button("âš™ï¸ Status", key="nav_status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
+        if st.button("⚙️ Status", key="nav_status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
             st.session_state.active_page = "Status"
             st.rerun()
 
@@ -1501,28 +1791,32 @@ def main() -> None:
 
 
 def render_dashboard_page() -> None:
-    st.markdown("#### Worldwide Location Search & Emergency Dispatch")
+    st.markdown("#### Interactive Live Map & Emergency Blood Tracking")
 
-    s_col1, s_col2, s_col3, s_col4 = st.columns([3.4, 1.15, 1.15, 1.35])
+    # Controls Section
+    s_col1, s_col2, s_col3, s_col4 = st.columns([3.2, 1.15, 1.1, 1.25])
     with s_col1:
         query = st.text_input(
             "Search",
+            key="dash_search_q",
             placeholder="Search any city, country, hospital, or address worldwide...",
             label_visibility="collapsed",
         )
     with s_col2:
         radius_km = st.selectbox(
             "Radius",
-            options=[5, 10, 25, 50, 100],
-            index=0,
+            key="dash_radius",
+            options=[1, 5, 10, 25, 50],
+            index=1,
             format_func=lambda r: f"Radius: {r} km",
             label_visibility="collapsed",
         )
     with s_col3:
-        search_clicked = st.button("ðŸ” Search", use_container_width=True, type="primary")
+        search_clicked = st.button("🔍 Search", key="dash_search_btn", use_container_width=True, type="primary")
     with s_col4:
         blood_filter = st.selectbox(
             "Blood group",
+            key="dash_blood_group",
             options=["All groups", *BLOOD_GROUPS],
             index=0,
             label_visibility="collapsed",
@@ -1530,13 +1824,21 @@ def render_dashboard_page() -> None:
 
     selected_bg = None if blood_filter == "All groups" else blood_filter
 
-    with st.expander("Or enter exact GPS coordinates manually", expanded=False):
+    with st.expander("📍 Enter GPS coordinates manually (when browser GPS permission is denied)", expanded=False):
         c1, c2, c3 = st.columns([1.2, 1.2, 1])
         lat_in = c1.number_input("Latitude", min_value=-90.0, max_value=90.0, value=0.0, format="%.5f")
         lng_in = c2.number_input("Longitude", min_value=-180.0, max_value=180.0, value=0.0, format="%.5f")
-        if c3.button("Use Coordinates", use_container_width=True):
+        if c3.button("Use GPS Coords", key="use_manual_gps", use_container_width=True):
             st.session_state.center = (lat_in, lng_in)
             st.session_state.location_label = reverse_geocode_coords(lat_in, lng_in)
+            with st.spinner("Loading nearby facilities & OSRM road distances..."):
+                res = discover_facilities(lat_in, lng_in, radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
+            st.session_state.facilities = res["facilities"]
+            st.session_state.effective_radius_km = res["effectiveRadiusKm"]
+            st.session_state.expanded_from_km = res["requestedRadiusKm"] if res.get("expanded") else None
+            st.session_state.used_routes_api = res.get("usedRoutesApi", False)
+            st.session_state.data_source = res.get("source", "Live API")
+            st.session_state.active_route = None
             st.rerun()
 
     if search_clicked and query.strip():
@@ -1547,18 +1849,17 @@ def render_dashboard_page() -> None:
         else:
             st.session_state.center = (geo["lat"], geo["lng"])
             st.session_state.location_label = geo["label"]
-            with st.spinner(f"Discovering blood banks & hospitals near {geo['label']}..."):
-                result = discover_facilities(
-                    geo["lat"], geo["lng"], radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg
-                )
+            with st.spinner(f"Discovering nearby facilities & road distances near {geo['label']}..."):
+                result = discover_facilities(geo["lat"], geo["lng"], radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
             st.session_state.facilities = result["facilities"]
             st.session_state.effective_radius_km = result["effectiveRadiusKm"]
             st.session_state.expanded_from_km = result["requestedRadiusKm"] if result.get("expanded") else None
             st.session_state.used_routes_api = result.get("usedRoutesApi", False)
             st.session_state.data_source = result.get("source", "Live API")
+            st.session_state.active_route = None
     elif st.session_state.center is not None and search_clicked:
         lat, lng = st.session_state.center
-        with st.spinner("Refreshing nearby facilities..."):
+        with st.spinner("Refreshing nearby facilities & road distances..."):
             result = discover_facilities(lat, lng, radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
         st.session_state.facilities = result["facilities"]
         st.session_state.effective_radius_km = result["effectiveRadiusKm"]
@@ -1566,79 +1867,95 @@ def render_dashboard_page() -> None:
         st.session_state.used_routes_api = result.get("usedRoutesApi", False)
         st.session_state.data_source = result.get("source", "Live API")
 
+    # Advanced layer filters
+    layer_opts = ["Blood Banks", "Hospitals", "Available Donors", "Emergency Requests", "Verified Stock Only"]
+    selected_layers = st.multiselect(
+        "Map Layers & Filters",
+        options=layer_opts,
+        default=["Blood Banks", "Hospitals", "Available Donors", "Emergency Requests"],
+        label_visibility="collapsed",
+    )
+
     facilities: list[dict[str, Any]] = st.session_state.facilities
     blood_banks = [f for f in facilities if f["kind"] != "hospital"]
     hospitals = [f for f in facilities if f["kind"] == "hospital"]
     verified_count = sum(1 for f in facilities if f["inventoryState"] == "verified")
-    active_reqs = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
+    active_reqs = [r for r in st.session_state.emergency_requests if r.get("status") == "Active"]
 
-    # KPI Row
-    k1, k2, k3, k4 = st.columns(4)
-    verified_display = str(verified_count) if verified_count else "â€”"
-    verified_sub = "Live DB connected" if verified_count else "No live feed yet"
-    donor_count = 1 if st.session_state.donor_profile.get("isRegistered") else 0
-    donor_sub = "Active profile" if donor_count else "Join in Donor tab"
+    # Opt-in donors (privacy-masked ~1.2 km)
+    donors_public: list[dict[str, Any]] = []
+    if st.session_state.center and "Available Donors" in selected_layers:
+        donors_public = fetch_nearby_donors_public(
+            st.session_state.center[0],
+            st.session_state.center[1],
+            max(radius_km, st.session_state.effective_radius_km),
+            selected_bg,
+        )
+        dp = st.session_state.donor_profile
+        if dp.get("isRegistered") and dp.get("locationSharingEnabled") and dp.get("availableForEmergency"):
+            if not selected_bg or dp.get("bloodGroup") in COMPATIBLE_DONORS.get(selected_bg, []):
+                m_lat, m_lng = coarsen_donor_coords(st.session_state.center[0], st.session_state.center[1])
+                if not donors_public:
+                    donors_public.append(
+                        {
+                            "id": "session-donor",
+                            "bloodGroup": dp.get("bloodGroup"),
+                            "approximateCoords": {"lat": m_lat, "lng": m_lng},
+                            "approxRadiusMeters": 1200,
+                            "distanceKm": 0.0,
+                            "eligibleNow": True,
+                        }
+                    )
 
-    k1.markdown(
-        f'<div class="bl-kpi"><div class="bl-kpi-val red">{len(blood_banks)}</div>'
-        f'<div class="bl-kpi-label">Nearby Blood Banks</div>'
-        f'<div class="bl-kpi-sub">+{len(hospitals)} hospitals mapped</div></div>',
-        unsafe_allow_html=True,
-    )
-    k2.markdown(
-        f'<div class="bl-kpi"><div class="bl-kpi-val">{active_reqs}</div>'
-        f'<div class="bl-kpi-label">Active Requests</div>'
-        f'<div class="bl-kpi-sub">Emergency dispatch</div></div>',
-        unsafe_allow_html=True,
-    )
-    k3.markdown(
-        f'<div class="bl-kpi"><div class="bl-kpi-val green">{verified_display}</div>'
-        f'<div class="bl-kpi-label">Verified Stock Feeds</div>'
-        f'<div class="bl-kpi-sub">{verified_sub}</div></div>',
-        unsafe_allow_html=True,
-    )
-    k4.markdown(
-        f'<div class="bl-kpi"><div class="bl-kpi-val">{donor_count}</div>'
-        f'<div class="bl-kpi-label">Registered Donor</div>'
-        f'<div class="bl-kpi-sub">{donor_sub}</div></div>',
-        unsafe_allow_html=True,
-    )
+    deliveries = fetch_live_deliveries()
+
+    # Apply facility filters
+    filtered: list[dict[str, Any]] = []
+    for fac in facilities:
+        if "Verified Stock Only" in selected_layers and fac.get("inventoryState") != "verified":
+            continue
+        if fac["kind"] == "hospital" and "Hospitals" not in selected_layers:
+            continue
+        if fac["kind"] != "hospital" and "Blood Banks" not in selected_layers:
+            continue
+        filtered.append(fac)
+
+    # Top-3 Nearest Blood Banks by road-network distance
+    nearest_banks = blood_banks[:3]
+    nearest_ids = {b["id"] for b in nearest_banks}
 
     if selected_bg and verified_count == 0:
         st.markdown(
-            f'<div class="bl-notice">âš ï¸ No nearby registered blood banks have published verified '
-            f'<strong>{html.escape(selected_bg)}</strong>-compatible stock yet. Real nearby blood banks '
-            f'are shown below so you can call them directly.</div>',
+            f'<div class="bl-notice">⚠️ No nearby registered blood banks have published verified '
+            f'<strong>{html.escape(selected_bg)}</strong>-compatible stock yet. Nearest real blood banks '
+            f'are shown below by road distance so you can call ahead directly.</div>',
             unsafe_allow_html=True,
         )
 
     if st.session_state.center is None:
         st.info(
-            "Enter any city, country, hospital, or address in the search bar above (or expand GPS coordinates) "
-            "to load real nearby blood banks and hospitals. No city is hardcoded."
+            "Enter any city, country, hospital, or address above (or enter GPS coordinates manually) "
+            "to discover nearby hospitals, blood banks, opt-in donors, and shortest road routes. No location is hardcoded."
         )
 
-    category = st.radio(
-        "Show on map",
-        options=["All Facilities", "Blood Banks", "Hospitals", "Verified Stock Only"],
-        horizontal=True,
-        label_visibility="collapsed",
-    )
-    filtered = [
-        f
-        for f in facilities
-        if (
-            category == "All Facilities"
-            or (category == "Blood Banks" and f["kind"] != "hospital")
-            or (category == "Hospitals" and f["kind"] == "hospital")
-            or (category == "Verified Stock Only" and f["inventoryState"] == "verified")
-        )
-    ]
-
-    map_col, panel_col = st.columns([1.65, 1])
+    # Central ~68% / 32% Split: Large Interactive Map + Nearby Facilities Panel
+    map_col, panel_col = st.columns([2.15, 1])
     with map_col:
-        fmap = build_folium_map(st.session_state.center, filtered)
-        st_folium(fmap, height=520, use_container_width=True, returned_objects=[])
+        fmap = build_folium_map(
+            st.session_state.center,
+            filtered,
+            donors=donors_public if "Available Donors" in selected_layers else [],
+            emergency_requests=active_reqs if "Emergency Requests" in selected_layers else [],
+            route_bundle=st.session_state.active_route,
+            route_mode=st.session_state.route_mode,
+            deliveries=deliveries,
+            nearest_ids=nearest_ids,
+        )
+        st_folium(fmap, height=560, use_container_width=True, returned_objects=[])
+        st.caption(
+            "🔴 Emergency · 🟠 Urgent · 🩸 Crimson Blood Bank (green ring = verified stock) · "
+            "🏥 Blue Hospital · 🟢 Opt-in Donor (~1.2 km privacy zone) · 📍 Current Location"
+        )
         if st.session_state.location_label:
             exp_note = (
                 f" (auto-expanded from {st.session_state.expanded_from_km} km)"
@@ -1646,20 +1963,135 @@ def render_dashboard_page() -> None:
                 else ""
             )
             st.caption(
-                f"ðŸ“ **{st.session_state.location_label}** Â· Radius: **{st.session_state.effective_radius_km} km**"
-                f"{exp_note} Â· Source: {st.session_state.data_source}"
+                f"📍 **{st.session_state.location_label}** · Radius: **{st.session_state.effective_radius_km} km**"
+                f"{exp_note} · Source: {st.session_state.data_source}"
             )
+
+        # Shortest vs Fastest Route Calculator Panel
+        if st.session_state.center and blood_banks:
+            with st.container(border=True):
+                st.markdown("##### Shortest Route & Emergency Navigation (OSRM Road Network)")
+                rc1, rc2, rc3 = st.columns([2.1, 1.1, 1])
+                dest_options = [f"{i+1}. {f['name']} ({format_distance(f.get('distanceKm'))})" for i, f in enumerate(facilities[:15])]
+                picked_idx = rc1.selectbox(
+                    "Destination",
+                    options=list(range(len(dest_options))),
+                    format_func=lambda idx: dest_options[idx],
+                    label_visibility="collapsed",
+                )
+                mode = rc2.radio(
+                    "Route priority",
+                    options=["shortest", "fastest"],
+                    format_func=lambda m: "Shortest km" if m == "shortest" else "Fastest ETA",
+                    horizontal=True,
+                    label_visibility="collapsed",
+                )
+                st.session_state.route_mode = mode
+                if rc3.button("Calculate Route", key="calc_osrm_route", type="primary", use_container_width=True):
+                    target = facilities[picked_idx]
+                    with st.spinner("Calculating real road-network routes..."):
+                        bundle = fetch_osrm_routes(
+                            st.session_state.center[0],
+                            st.session_state.center[1],
+                            target["coords"]["lat"],
+                            target["coords"]["lng"],
+                        )
+                    if bundle:
+                        st.session_state.active_route = bundle
+                        st.session_state.route_origin_label = st.session_state.location_label or "Current location"
+                        st.session_state.route_dest_label = target["name"]
+                        st.rerun()
+                    else:
+                        st.warning("OSRM routing server could not calculate a driving route between these points.")
+
+                bundle = st.session_state.active_route
+                if bundle and bundle.get("routes"):
+                    shortest_rt = bundle["routes"][bundle["shortestIndex"]]
+                    fastest_rt = bundle["routes"][bundle["fastestIndex"]]
+                    chosen_rt = fastest_rt if st.session_state.route_mode == "fastest" else shortest_rt
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Shortest Distance", format_distance(shortest_rt["distanceKm"]), shortest_rt["durationText"])
+                    m2.metric("Fastest Travel Time", fastest_rt["durationText"], format_distance(fastest_rt["distanceKm"]))
+                    m3.metric("Alternatives Found", str(len(bundle["routes"])), "Red = active, Blue = alt")
+                    st.caption(f"From **{st.session_state.route_origin_label}** → **{st.session_state.route_dest_label}**")
+                    if chosen_rt.get("steps"):
+                        with st.expander("Turn-by-turn navigation instructions", expanded=False):
+                            for step_idx, step_txt in enumerate(chosen_rt["steps"], start=1):
+                                st.write(f"{step_idx}. {step_txt}")
 
     with panel_col:
         st.markdown("#### Nearby Facilities")
-        with st.expander("ðŸš¨ Request Blood Now", expanded=False):
+        with st.expander("🚨 Request Blood Now", expanded=False):
             _render_quick_request_form(facilities)
 
-        if not filtered:
-            st.caption("No facilities match the current filter yet.")
-        else:
-            for fac in filtered[:18]:
+        if nearest_banks:
+            st.markdown("##### Nearest Blood Banks")
+            for idx, bank in enumerate(nearest_banks, start=1):
+                render_facility_card(bank, st.session_state.center, selected_bg, rank_label=str(idx))
+
+        other_items = [f for f in filtered if f["id"] not in nearest_ids]
+        if other_items:
+            st.markdown("##### Hospitals & Other Centers")
+            for fac in other_items[:12]:
                 render_facility_card(fac, st.session_state.center, selected_bg)
+        elif not nearest_banks:
+            st.caption("No facilities match the current filter yet.")
+
+        if donors_public:
+            st.markdown(f"##### Opt-In Nearby Donors ({len(donors_public)})")
+            for d in donors_public[:5]:
+                st.caption(
+                    f"🟢 **{d.get('bloodGroup')}** · ~{format_distance(d.get('distanceKm'))} "
+                    f"({'Eligible' if d.get('eligibleNow') else 'Verify'}) · Approx. zone only"
+                )
+
+    # Live Emergency Transport Tracking Section (Honest status — NO simulated coordinates)
+    with st.container(border=True):
+        st.markdown("##### Authorized Live Blood Transport Tracking")
+        if not deliveries:
+            st.caption(
+                "Live tracking unavailable — no authorized courier GPS telemetry stream is currently active. "
+                "Connect API_BASE_URL + PostgreSQL and start an authorized delivery via POST /api/tracking/start."
+            )
+        else:
+            for dlv in deliveries[:5]:
+                rem = format_distance(dlv.get("remainingDistanceKm"))
+                eta = format_duration(dlv.get("etaSeconds")) or "ETA unavailable"
+                st.write(
+                    f"**{dlv.get('courierName')}** · Status: **{dlv.get('status')}** · "
+                    f"Remaining: {rem} · {eta}"
+                )
+
+    # Bottom Section: KPI Summary Bar
+    st.markdown("#### Network Summary")
+    k1, k2, k3, k4, k5 = st.columns(5)
+    verified_display = str(verified_count) if verified_count else "—"
+    k1.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val red">{len(blood_banks)}</div>'
+        f'<div class="bl-kpi-label">Nearby Blood Banks</div></div>',
+        unsafe_allow_html=True,
+    )
+    k2.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val">{len(hospitals)}</div>'
+        f'<div class="bl-kpi-label">Nearby Hospitals</div></div>',
+        unsafe_allow_html=True,
+    )
+    donor_total = len(donors_public) if donors_public else (1 if st.session_state.donor_profile.get("isRegistered") else 0)
+    k3.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val green">{donor_total}</div>'
+        f'<div class="bl-kpi-label">Registered Donors</div></div>',
+        unsafe_allow_html=True,
+    )
+    k4.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val red">{len(active_reqs)}</div>'
+        f'<div class="bl-kpi-label">Active Requests</div></div>',
+        unsafe_allow_html=True,
+    )
+    k5.markdown(
+        f'<div class="bl-kpi"><div class="bl-kpi-val green">{verified_display}</div>'
+        f'<div class="bl-kpi-label">Verified Stock</div></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _render_quick_request_form(facilities: list[dict[str, Any]]) -> None:
@@ -1745,9 +2177,9 @@ def render_donor_page() -> None:
     st.markdown(
         f"""
         <div class="bl-donor-hero">
-            <span class="bl-badge blood">â¤ï¸ DONOR COMMAND CENTER</span>
+            <span class="bl-badge blood">❤️ DONOR COMMAND CENTER</span>
             <h2>{hero_heading}</h2>
-            <p>Register your blood group, consent to emergency alerts, verify whole-blood eligibility, and view real nearby donation centers.</p>
+            <p>Register your blood group, control approximate location sharing, verify eligibility, and respond to matching requests.</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -1756,7 +2188,7 @@ def render_donor_page() -> None:
     left, right = st.columns([1.2, 0.8])
     with left:
         with st.form("donor_profile_form"):
-            st.markdown("#### Donor Profile & Consent")
+            st.markdown("#### Donor Profile & Privacy Consent")
             current_bg = dp.get("bloodGroup", "O+")
             bg_index = BLOOD_GROUPS.index(current_bg) if current_bg in BLOOD_GROUPS else 0
             bg = st.selectbox("Your Blood Group", BLOOD_GROUPS, index=bg_index)
@@ -1772,6 +2204,10 @@ def render_donor_page() -> None:
             last_str = st.text_input("Last Donation Date (YYYY-MM-DD, optional)", value=dp["lastDonationDate"])
             avail = st.checkbox("Available for emergency matching", value=bool(dp["availableForEmergency"]))
             consent = st.checkbox("I consent to receive emergency blood notifications", value=bool(dp["consentNotifications"]))
+            loc_share = st.checkbox(
+                "Share approximate (~1.2 km) location on the public map (never reveals exact address)",
+                value=bool(dp.get("locationSharingEnabled", False)),
+            )
 
             if st.form_submit_button("Save Donor Profile", type="primary"):
                 if not full_name.strip() or not phone.strip():
@@ -1779,6 +2215,7 @@ def render_donor_page() -> None:
                 else:
                     updated = {
                         "isRegistered": True,
+                        "donorId": dp.get("donorId"),
                         "fullName": full_name.strip(),
                         "bloodGroup": bg,
                         "phone": phone.strip(),
@@ -1789,12 +2226,12 @@ def render_donor_page() -> None:
                         "lastDonationDate": last_str.strip(),
                         "availableForEmergency": avail,
                         "consentNotifications": consent,
+                        "locationSharingEnabled": loc_share,
                     }
-                    st.session_state.donor_profile = updated
                     if API_BASE_URL:
                         try:
                             center = st.session_state.center
-                            requests.post(
+                            r = requests.post(
                                 f"{API_BASE_URL}/api/donors/register",
                                 json={
                                     "fullName": updated["fullName"],
@@ -1809,12 +2246,18 @@ def render_donor_page() -> None:
                                     "lastDonationDate": updated["lastDonationDate"] or None,
                                     "availableForEmergency": avail,
                                     "consentNotifications": consent,
+                                    "locationSharingEnabled": loc_share,
                                 },
                                 timeout=8,
                             )
+                            if r.ok:
+                                data = _safe_json(r)
+                                if isinstance(data, dict) and isinstance(data.get("donor"), dict):
+                                    updated["donorId"] = data["donor"].get("id")
                         except Exception:
                             pass
-                    st.success(f"Donor profile saved ({bg}).")
+                    st.session_state.donor_profile = updated
+                    st.success(f"Donor profile saved ({bg}). Approximate location sharing: {'ON' if loc_share else 'OFF'}.")
 
     with right:
         st.markdown("#### Quick Eligibility Check")
@@ -1837,7 +2280,7 @@ def render_donor_page() -> None:
         elif days_left > 0:
             st.warning(f"Recovery cooldown active: ~{days_left} day(s) remaining.")
         else:
-            st.warning("Complete profile age (18â€“65), weight (â‰¥50 kg), and health checks.")
+            st.warning("Complete profile age (18–65), weight (≥50 kg), and health checks.")
 
         compat_reqs = [
             r
@@ -1848,7 +2291,7 @@ def render_donor_page() -> None:
         if not compat_reqs:
             st.caption(f"No active requests matching {dp['bloodGroup']} right now.")
         for req in compat_reqs:
-            st.warning(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** â€” {req['hospitalName']} Â· {req['contactPhone']}")
+            st.warning(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req['contactPhone']}")
 
     centers = [f for f in st.session_state.facilities if f["kind"] != "hospital"][:4]
     if centers:
@@ -1861,7 +2304,7 @@ def render_donor_page() -> None:
 
 def render_emergency_page() -> None:
     st.markdown("### Emergency Blood Requests")
-    with st.expander("âž• Create New Emergency Request", expanded=not st.session_state.emergency_requests):
+    with st.expander("➕ Create New Emergency Request", expanded=not st.session_state.emergency_requests):
         _render_quick_request_form(st.session_state.facilities)
 
     reqs = st.session_state.emergency_requests
@@ -1873,7 +2316,7 @@ def render_emergency_page() -> None:
         with st.container(border=True):
             c1, c2 = st.columns([3, 1])
             p_name = html.escape(str(req.get("patientName") or "Unknown patient"))
-            b_group = html.escape(str(req.get("bloodGroup") or "â€”"))
+            b_group = html.escape(str(req.get("bloodGroup") or "—"))
             units_n = _safe_int(req.get("unitsNeeded"), 1)
             urg = html.escape(str(req.get("urgency") or "Urgent"))
             stat = html.escape(str(req.get("status") or "Active"))
@@ -1881,18 +2324,18 @@ def render_emergency_page() -> None:
             loc_t = html.escape(str(req.get("locationText") or ""))
             c_phone = html.escape(str(req.get("contactPhone") or "Unavailable"))
             c1.markdown(
-                f"**{p_name}** Â· "
-                f"<span class='bl-badge blood'>{b_group} Â· {units_n} unit(s)</span>"
+                f"**{p_name}** · "
+                f"<span class='bl-badge blood'>{b_group} · {units_n} unit(s)</span>"
                 f"<span class='bl-badge unavailable'>{urg}</span>"
                 f"<span class='bl-badge verified' style='margin-left:4px;'>{stat}</span>",
                 unsafe_allow_html=True,
             )
-            c1.caption(f"ðŸ“ {hosp} â€” {loc_t} Â· ðŸ“ž {c_phone}")
+            c1.caption(f"📍 {hosp} — {loc_t} · 📞 {c_phone}")
             if req.get("notes"):
                 c1.write(str(req["notes"]))
 
             if req.get("status") == "Active":
-                if c2.button("âœ“ Fulfilled", key=f"ful_{idx}", use_container_width=True):
+                if c2.button("✓ Fulfilled", key=f"ful_{idx}", use_container_width=True):
                     st.session_state.emergency_requests[idx]["status"] = "Fulfilled"
                     st.rerun()
                 if c2.button("Cancel", key=f"can_{idx}", use_container_width=True):
@@ -1904,14 +2347,15 @@ def render_status_page(backend_health: dict[str, Any] | None) -> None:
     st.markdown("### Deployment, APIs & Security Status")
     st.markdown(
         """
-        This Streamlit app works immediately worldwide with real OpenStreetMap data, and
-        automatically upgrades to **Google Places API (New)**, **Routes API**, and **PostgreSQL
-        verified stock** when you add keys in Streamlit Cloud **Settings â†’ Secrets**.
+        This Streamlit app works immediately worldwide with real OpenStreetMap + OSRM road-network
+        routing, and automatically upgrades to **Google Places API (New)**, **Routes API**,
+        **PostgreSQL verified stock**, and **WebSocket live delivery tracking** when you add keys
+        in Streamlit Cloud **Settings → Secrets**.
         """
     )
 
     c1, c2, c3 = st.columns(3)
-    c1.metric("Google Maps Server Key", "Configured" if GOOGLE_SERVER_KEY else "Not set (OSM active)")
+    c1.metric("Google Maps Server Key", "Configured" if GOOGLE_SERVER_KEY else "Not set (OSM+OSRM)")
     c2.metric("Express Backend API", "Connected" if backend_health else "Not configured")
     db_ok = bool(backend_health and (backend_health.get("database") or {}).get("connected"))
     c3.metric("PostgreSQL Verified DB", "Connected" if db_ok else "Offline")
@@ -1924,8 +2368,9 @@ API_BASE_URL = "https://your-bloodlink-backend.example.com"
         language="toml",
     )
     st.success(
-        "Security note: API keys are read from server-side secrets/env vars only and never exposed "
-        "in client JavaScript. Google Places responses are cached briefly in memory only."
+        "Privacy & security: Donor coordinates shown on public maps are coarsened (~1.2 km grid) "
+        "and only displayed for donors who explicitly opt in. Live delivery tracking requires "
+        "a secret x-tracking-token and never simulates fake GPS movement."
     )
 
 

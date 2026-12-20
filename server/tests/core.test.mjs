@@ -8,6 +8,7 @@ import {
 } from '../dist/services/compatibility.js';
 import { sortFacilitiesSmart } from '../dist/services/matching.js';
 import { generateApiKey, hashApiKey, verifyApiKey } from '../dist/middleware/security.js';
+import { coarsenDonorCoords, isValidDeliveryTransition } from '../dist/services/privacy.js';
 
 test('ABO/Rh compatibility matrix handles all 8 blood groups accurately', () => {
   assert.equal(BLOOD_GROUPS.length, 8);
@@ -92,4 +93,20 @@ test('Blood bank API key hashing and verification succeed and reject tampered ke
   assert.equal(verifyApiKey(key, stored), true);
   assert.equal(verifyApiKey(`${key}x`, stored), false);
   assert.equal(verifyApiKey('wrong', stored), false);
+});
+
+test('Donor privacy masking coarsens exact coordinates and delivery status transitions are monotonic', () => {
+  const exact = { lat: 51.507351, lng: -0.127758 };
+  const masked = coarsenDonorCoords(exact);
+  assert.notEqual(masked.lat, exact.lat);
+  assert.notEqual(masked.lng, exact.lng);
+  assert.equal(masked.approxRadiusMeters, 1200);
+  const deltaKm = haversineDistanceKm(exact, { lat: masked.lat, lng: masked.lng });
+  assert.ok(deltaKm < 1.5, `Coarsened delta should stay local (~<1.5 km), got ${deltaKm}`);
+
+  assert.equal(isValidDeliveryTransition('Accepted', 'Picked Up'), true);
+  assert.equal(isValidDeliveryTransition('Picked Up', 'In Transit'), true);
+  assert.equal(isValidDeliveryTransition('In Transit', 'Arrived'), true);
+  assert.equal(isValidDeliveryTransition('Arrived', 'In Transit'), false);
+  assert.equal(isValidDeliveryTransition('In Transit', 'Accepted'), false);
 });
