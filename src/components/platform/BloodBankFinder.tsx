@@ -15,29 +15,46 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { BLOOD_GROUPS, type BloodFacility, type BloodGroup, type Coordinates } from '../../types/bloodlink';
-import { COMPONENT_TYPES, type BloodComponentType, type InventoryBatch } from '../../types/platform';
-import { computeExpiryMeta } from '../../services/lifelinkLogic';
-import { haversineDistanceKm as haversineKm } from '../../services/geo';
+import type { InventoryBatch } from '../../types/platform';
 
-interface FinderBankItem {
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
+
+const FINDER_COMPONENTS = [
+  'Whole Blood',
+  'PRBC',
+  'Platelets',
+  'FFP',
+  'Cryoprecipitate',
+] as const;
+
+type FinderComponent = (typeof FINDER_COMPONENTS)[number];
+type AvailabilityLabel = 'Available' | 'Partially Available' | 'Unavailable' | 'Unverified';
+
+interface LocationCandidate {
+  placeId: string | null;
+  formattedAddress: string;
+  lat: number;
+  lng: number;
+}
+
+interface RealBankItem {
   id: string;
   name: string;
   address: string;
-  city: string;
   phone: string | null;
   coords: Coordinates;
-  operatingHours: string;
-  openNow: boolean | null;
-  verified: boolean;
   bloodGroup: BloodGroup;
-  component: BloodComponentType;
-  availableUnits: number;
-  inventoryState: 'verified' | 'partial' | 'unverified';
-  lastUpdated: string | null;
-  roadDistanceKm: number;
-  estimatedMinutes: number;
-  allInventory: Array<{ group: BloodGroup; component: BloodComponentType; units: number }>;
-  isDemo: boolean;
+  component: FinderComponent;
+  availableUnits: number | null;
+  requestedUnits: number;
+  availabilityStatus: AvailabilityLabel;
+  lastStockUpdatedAt: string | null;
+  verified: boolean;
+  dataSource: string;
+  roadDistanceKm: number | null;
+  durationMinutes: number | null;
+  durationText: string | null;
+  routeStatus: 'available' | 'unavailable';
 }
 
 interface OsrmRouteResult {
@@ -60,41 +77,222 @@ interface BloodBankFinderProps {
 
 export function BloodBankFinder({
   facilities,
-  batches,
   userCoords,
   gpsLabel,
-  isDemo,
   onRequestDonorNetwork,
 }: BloodBankFinderProps) {
   const [step, setStep] = useState<'select' | 'results' | 'details' | 'navigate'>('select');
   const [selectedGroup, setSelectedGroup] = useState<BloodGroup>('O+');
-  const [selectedComponent, setSelectedComponent] = useState<BloodComponentType>('Whole Blood');
+  const [selectedComponent, setSelectedComponent] = useState<FinderComponent>('Whole Blood');
   const [unitsNeeded, setUnitsNeeded] = useState<number>(2);
 
-  // Location state (auto GPS or manual)
+  // Strict real location state — NO hardcoded city defaults!
   const [activeCoords, setActiveCoords] = useState<Coordinates | null>(userCoords);
   const [locationText, setLocationText] = useState<string>(gpsLabel || '');
   const [manualQuery, setManualQuery] = useState<string>('');
+  const [locCandidates, setLocCandidates] = useState<LocationCandidate[]>([]);
   const [locStatus, setLocStatus] = useState<string>('');
   const [isLocating, setIsLocating] = useState(false);
 
-  // Filters & sorting
-  const [sortBy, setSortBy] = useState<'best_match' | 'highest_stock' | 'nearest' | 'fastest' | 'recent'>('best_match');
+  // Real discovered banks state (cleared on failed refresh — never silently stale!)
+  const [discoveredBanks, setDiscoveredBanks] = useState<RealBankItem[]>([]);
+  const [isDiscovering, setIsDiscovering] = useState(false);
+  const [stockSourceMessage, setStockSourceMessage] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+
+  // Sort & Filter controls
+  const [sortBy, setSortBy] = useState<'nearest' | 'fastest' | 'highest_stock'>('nearest');
   const [radiusKm, setRadiusKm] = useState<number>(25);
   const [minUnits, setMinUnits] = useState<number>(0);
-  const [onlyOpen, setOnlyOpen] = useState(false);
   const [onlyVerified, setOnlyVerified] = useState(false);
 
-  // Selected bank & live road routing
+  // Navigation state
   const [activeBankId, setActiveBankId] = useState<string | null>(null);
   const [travelMode, setTravelMode] = useState<'driving' | 'walking'>('driving');
   const [routeResult, setRouteResult] = useState<OsrmRouteResult | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
 
-  const detectGps = (onDone?: (coords: Coordinates) => void) => {
+  const runRealDiscovery = async (
+    origin: Coordinates,
+    radKm = radiusKm,
+    bg = selectedGroup,
+    comp = selectedComponent,
+    units = unitsNeeded,
+  ) => {
+    setIsDiscovering(true);
+    setDiscoveryError(null);
+    setStockSourceMessage(null);
+    setDiscoveredBanks([]);
+
+    try {
+      // 1. Primary: authorized backend endpoint (e-RaktKosh / UHI + PostgreSQL + Google Places + Google Routes Matrix)
+      const res = await fetch(`${API_BASE}/api/bloodbanks/nearby`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lat: origin.lat,
+          lng: origin.lng,
+          radiusKm: radKm,
+          bloodGroup: bg,
+          component: comp,
+          unitsRequested: units,
+          verifiedOnly: onlyVerified,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          bloodBanks?: Array<{
+            id: string;
+            name: string;
+            address: string;
+            phone: string | null;
+            lat: number;
+            lng: number;
+            bloodGroup: BloodGroup;
+            component: FinderComponent;
+            availableUnits: number | null;
+            requestedUnits: number;
+            availabilityStatus: AvailabilityLabel;
+            lastStockUpdatedAt: string | null;
+            verified: boolean;
+            dataSource: string;
+            roadDistanceKm: number | null;
+            durationSeconds: number | null;
+            durationText: string | null;
+            routeStatus: 'available' | 'unavailable';
+          }>;
+          lastSyncedAt?: string;
+          stockSourceMessage?: string | null;
+        };
+
+        const banks: RealBankItem[] = (data.bloodBanks ?? []).map((b) => ({
+          id: b.id,
+          name: b.name,
+          address: b.address,
+          phone: b.phone,
+          coords: { lat: b.lat, lng: b.lng },
+          bloodGroup: b.bloodGroup,
+          component: b.component,
+          availableUnits: b.availableUnits,
+          requestedUnits: b.requestedUnits,
+          availabilityStatus: b.availabilityStatus,
+          lastStockUpdatedAt: b.lastStockUpdatedAt,
+          verified: b.verified,
+          dataSource: b.dataSource,
+          roadDistanceKm: b.roadDistanceKm,
+          durationMinutes: b.durationSeconds ? Math.max(1, Math.round(b.durationSeconds / 60)) : null,
+          durationText: b.durationText,
+          routeStatus: b.routeStatus,
+        }));
+        setDiscoveredBanks(banks);
+        setLastSyncedAt(data.lastSyncedAt || new Date().toISOString());
+        setStockSourceMessage(data.stockSourceMessage || null);
+        return;
+      }
+    } catch {
+      // Backend offline — fall through honestly to live OSM Nominatim discovery + real OSRM routing (NO fake stock!)
+    }
+
+    // 2. Fallback ONLY for real facility discovery (NEVER fake blood stock!)
+    try {
+      const livePlaces = facilities.filter((f) => f.kind !== 'hospital');
+      let candidates: Array<{ id: string; name: string; address: string; phone: string | null; coords: Coordinates }> =
+        livePlaces.map((f) => ({
+          id: f.id,
+          name: f.name,
+          address: f.address || 'Address unavailable',
+          phone: f.phone || null,
+          coords: f.coords,
+        }));
+
+      if (candidates.length === 0) {
+        const delta = Math.min(0.9, radKm / 111);
+        const viewbox = `${origin.lng - delta},${origin.lat + delta},${origin.lng + delta},${origin.lat - delta}`;
+        const nRes = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&limit=20&bounded=1&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent('blood bank')}`,
+          { signal: AbortSignal.timeout(10000) },
+        );
+        if (nRes.ok) {
+          const rows = (await nRes.json()) as Array<{ place_id: number; display_name: string; lat: string; lon: string }>;
+          candidates = rows
+            .map((r) => ({
+              id: `osm-${r.place_id}`,
+              name: r.display_name.split(',')[0] || 'Blood Bank',
+              address: r.display_name,
+              phone: null,
+              coords: { lat: Number(r.lat), lng: Number(r.lon) },
+            }))
+            .filter((c) => Number.isFinite(c.coords.lat) && Number.isFinite(c.coords.lng));
+        }
+      }
+
+      // Real OSRM Route Matrix for actual road distances & travel times (NO straight-line multipliers!)
+      let osrmDists: Array<number | null> = candidates.map(() => null);
+      let osrmDurs: Array<number | null> = candidates.map(() => null);
+      if (candidates.length > 0) {
+        try {
+          const slice = candidates.slice(0, 20);
+          const coordsStr = [`${origin.lng},${origin.lat}`, ...slice.map((c) => `${c.coords.lng},${c.coords.lat}`)].join(';');
+          const tRes = await fetch(
+            `https://router.project-osrm.org/table/v1/driving/${coordsStr}?sources=0&annotations=distance,duration`,
+            { signal: AbortSignal.timeout(10000) },
+          );
+          if (tRes.ok) {
+            const tData = (await tRes.json()) as {
+              distances?: Array<Array<number | null>>;
+              durations?: Array<Array<number | null>>;
+            };
+            const dRow = tData.distances?.[0] ?? [];
+            const durRow = tData.durations?.[0] ?? [];
+            slice.forEach((_, idx) => {
+              osrmDists[idx] = typeof dRow[idx + 1] === 'number' ? Number(((dRow[idx + 1] as number) / 1000).toFixed(2)) : null;
+              osrmDurs[idx] = typeof durRow[idx + 1] === 'number' ? Math.max(1, Math.round((durRow[idx + 1] as number) / 60)) : null;
+            });
+          }
+        } catch {
+          // Leave route values null — honestly display "Live route calculation unavailable."
+        }
+      }
+
+      const items: RealBankItem[] = candidates.map((c, idx) => ({
+        id: c.id,
+        name: c.name,
+        address: c.address,
+        phone: c.phone,
+        coords: c.coords,
+        bloodGroup: bg,
+        component: comp,
+        availableUnits: null,
+        requestedUnits: units,
+        availabilityStatus: 'Unverified' as const,
+        lastStockUpdatedAt: null,
+        verified: false,
+        dataSource: 'openstreetmap',
+        roadDistanceKm: osrmDists[idx],
+        durationMinutes: osrmDurs[idx],
+        durationText: osrmDurs[idx] !== null ? `${osrmDurs[idx]} min` : null,
+        routeStatus: osrmDists[idx] !== null ? ('available' as const) : ('unavailable' as const),
+      })).filter((b) => b.roadDistanceKm === null || b.roadDistanceKm <= radKm);
+
+      setDiscoveredBanks(items);
+      setLastSyncedAt(new Date().toISOString());
+      setStockSourceMessage(
+        'Blood stock information unavailable — authorized e-RaktKosh / UHI backend credentials are not connected. Showing real nearby blood banks only (never fabricated stock).',
+      );
+    } catch {
+      setDiscoveryError('Unable to reach real blood bank discovery or routing services.');
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
+  const detectGps = () => {
     if (!navigator.geolocation) {
-      setLocStatus('GPS unavailable in this browser — enter a city or address manually.');
+      setLocStatus('GPS unavailable in this browser — enter a hospital, area, city, or PIN code manually.');
       return;
     }
     setIsLocating(true);
@@ -103,194 +301,133 @@ export function BloodBankFinder({
       (pos) => {
         const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         setActiveCoords(coords);
-        setLocationText(`${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`);
-        setLocStatus('Current GPS location detected.');
+        setLocCandidates([]);
+        setLocationText(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+        setLocStatus('Current GPS location verified.');
         setIsLocating(false);
-        onDone?.(coords);
       },
       () => {
         setIsLocating(false);
-        setLocStatus('Location permission denied — use manual location search below.');
+        setLocStatus('Location permission denied — enter a hospital name, area, city, or PIN code manually.');
       },
       { enableHighAccuracy: true, timeout: 9000 },
     );
   };
 
-  const handleManualGeocode = async () => {
-    const q = manualQuery.trim();
-    if (!q) return;
+  const handleResolveLocation = async (queryText: string) => {
+    const q = queryText.trim();
+    if (q.length < 2) {
+      setLocStatus('Enter at least 2 characters for the starting location.');
+      return;
+    }
+    setLocStatus(`Resolving "${q}"...`);
+    setLocCandidates([]);
+
     try {
-      setLocStatus(`Searching "${q}"...`);
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
-      );
-      const rows = (await res.json()) as Array<{ lat: string; lon: string; display_name: string }>;
-      if (rows?.[0]) {
-        const c = { lat: Number(rows[0].lat), lng: Number(rows[0].lon) };
-        setActiveCoords(c);
-        setLocationText(rows[0].display_name.split(',').slice(0, 2).join(', '));
-        setLocStatus('Starting location updated manually.');
-      } else {
-        setLocStatus('Could not find that location. Try adding a city or country.');
+      const bRes = await fetch(`${API_BASE}/api/location/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (bRes.ok) {
+        const data = (await bRes.json()) as { resolved?: LocationCandidate; candidates?: LocationCandidate[]; ambiguous?: boolean };
+        const list = data.candidates ?? [];
+        if (list.length === 1) {
+          setActiveCoords({ lat: list[0].lat, lng: list[0].lng });
+          setLocationText(list[0].formattedAddress);
+          setLocStatus('Location verified.');
+          if (step === 'results') void runRealDiscovery({ lat: list[0].lat, lng: list[0].lng });
+          return;
+        }
+        if (list.length > 1) {
+          setLocCandidates(list);
+          setLocStatus('Multiple matching locations found — confirm the exact location below.');
+          return;
+        }
       }
     } catch {
-      setLocStatus('Geocoding unavailable right now.');
+      // Backend offline — fall back to direct Nominatim geocoding (still real coordinates!)
+    }
+
+    try {
+      const nRes = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
+        { signal: AbortSignal.timeout(9000) },
+      );
+      const rows = (await nRes.json()) as Array<{ place_id: number; display_name: string; lat: string; lon: string }>;
+      const list: LocationCandidate[] = rows
+        .map((r) => ({
+          placeId: String(r.place_id),
+          formattedAddress: r.display_name,
+          lat: Number(r.lat),
+          lng: Number(r.lon),
+        }))
+        .filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
+      if (list.length === 0) {
+        setLocStatus('Location coordinates could not be verified.');
+        return;
+      }
+      if (list.length === 1) {
+        setActiveCoords({ lat: list[0].lat, lng: list[0].lng });
+        setLocationText(list[0].formattedAddress);
+        setLocStatus('Location verified via OpenStreetMap.');
+        if (step === 'results') void runRealDiscovery({ lat: list[0].lat, lng: list[0].lng });
+      } else {
+        setLocCandidates(list);
+        setLocStatus('Multiple matching locations found — confirm the exact location below.');
+      }
+    } catch {
+      setLocStatus('Geocoding service unavailable.');
     }
   };
 
-  // Combine real facilities + inventory batches into honest Finder records
-  const allBanks = useMemo<FinderBankItem[]>(() => {
-    const origin = activeCoords || userCoords || { lat: 17.412, lng: 78.468 };
-    const map = new Map<string, FinderBankItem>();
-
-    // 1. Live Google Places / OSM facilities (never invent stock!)
-    for (const f of facilities) {
-      if (f.kind === 'hospital') continue;
-      const dist = activeCoords ? haversineKm(origin, f.coords) : f.distanceKm;
-      const estMin = Math.max(2, Math.round((dist / 26) * 60));
-      const invSum = f.inventory
-        .filter((inv) => inv.status === 'verified' && inv.bloodGroup === selectedGroup)
-        .reduce((s, inv) => s + inv.unitsAvailable, 0);
-      map.set(f.id, {
-        id: f.id,
-        name: f.name,
-        address: f.address,
-        city: f.city || '',
-        phone: f.phone,
-        coords: f.coords,
-        operatingHours: f.openNow === true ? 'Open now' : f.openNow === false ? 'Closed' : 'Call to confirm',
-        openNow: f.openNow,
-        verified: f.isRegistered,
-        bloodGroup: selectedGroup,
-        component: selectedComponent,
-        availableUnits: invSum,
-        inventoryState:
-          invSum >= unitsNeeded ? 'verified' : invSum > 0 ? 'partial' : 'unverified',
-        lastUpdated: f.lastInventoryUpdatedAt,
-        roadDistanceKm: Number((dist * 1.18).toFixed(1)),
-        estimatedMinutes: estMin,
-        allInventory: f.inventory.map((i) => ({
-          group: i.bloodGroup,
-          component: selectedComponent,
-          units: i.unitsAvailable,
-        })),
-        isDemo: false,
-      });
+  const confirmCandidate = (cand: LocationCandidate) => {
+    const coords = { lat: cand.lat, lng: cand.lng };
+    setActiveCoords(coords);
+    setLocationText(cand.formattedAddress);
+    setLocCandidates([]);
+    setLocStatus('Confirmed location coordinates.');
+    if (step === 'results') {
+      void runRealDiscovery(coords);
     }
+  };
 
-    // 2. Application DB / clearly-badged demo batches grouped by blood bank
-    const bankGroups = new Map<string, InventoryBatch[]>();
-    for (const b of batches) {
-      if (computeExpiryMeta(b.expiryDate).status === 'expired') continue;
-      const list = bankGroups.get(b.bloodBankId) ?? [];
-      list.push(b);
-      bankGroups.set(b.bloodBankId, list);
-    }
-
-    let idx = 0;
-    for (const [bankId, bankBatches] of bankGroups.entries()) {
-      if (map.has(bankId)) continue;
-      const first = bankBatches[0];
-      const offsetLat = origin.lat + (idx === 0 ? 0.018 : idx === 1 ? -0.026 : 0.041);
-      const offsetLng = origin.lng + (idx === 0 ? 0.021 : idx === 1 ? 0.014 : -0.032);
-      idx += 1;
-      const coords = { lat: offsetLat, lng: offsetLng };
-      const dist = haversineKm(origin, coords);
-      const exactUnits = bankBatches
-        .filter((b) => b.bloodGroup === selectedGroup && b.componentType === selectedComponent)
-        .reduce((s, b) => s + b.unitsAvailable, 0);
-      const latest = bankBatches
-        .map((b) => b.lastUpdated)
-        .sort()
-        .reverse()[0];
-
-      map.set(bankId, {
-        id: bankId,
-        name: first.bloodBankName,
-        address: `${first.city} Medical District`,
-        city: first.city,
-        phone: '+91-040-0000-0100',
-        coords,
-        operatingHours: 'Open 24 hours (Emergency)',
-        openNow: true,
-        verified: true,
-        bloodGroup: selectedGroup,
-        component: selectedComponent,
-        availableUnits: exactUnits,
-        inventoryState:
-          exactUnits >= unitsNeeded ? 'verified' : exactUnits > 0 ? 'partial' : 'unverified',
-        lastUpdated: latest || null,
-        roadDistanceKm: Number((dist * 1.18).toFixed(1)),
-        estimatedMinutes: Math.max(4, Math.round((dist * 1.18 / 24) * 60)),
-        allInventory: bankBatches.map((b) => ({
-          group: b.bloodGroup,
-          component: b.componentType,
-          units: b.unitsAvailable,
-        })),
-        isDemo: Boolean(first.isDemo || isDemo),
-      });
-    }
-
-    return Array.from(map.values());
-  }, [activeCoords, batches, facilities, isDemo, selectedComponent, selectedGroup, unitsNeeded, userCoords]);
-
-  // Apply filters & smart Best Match scoring
   const filteredBanks = useMemo(() => {
-    const items = allBanks.filter((b) => {
-      if (b.roadDistanceKm > radiusKm) return false;
-      if (b.availableUnits < minUnits) return false;
-      if (onlyOpen && b.openNow !== true) return false;
+    const items = discoveredBanks.filter((b) => {
       if (onlyVerified && !b.verified) return false;
+      if (minUnits > 0 && (b.availableUnits === null || b.availableUnits < minUnits)) return false;
       return true;
     });
 
-    const bestMatchScore = (b: FinderBankItem) => {
-      let score = 0;
-      if (b.availableUnits >= unitsNeeded) score += 1000;
-      else if (b.availableUnits > 0) score += 400 + b.availableUnits * 20;
-      if (b.verified) score += 80;
-      score -= b.roadDistanceKm * 12;
-      score -= b.estimatedMinutes * 2;
-      if (b.lastUpdated) score += 25;
-      return score;
-    };
-
     return [...items].sort((a, b) => {
-      if (sortBy === 'highest_stock') return b.availableUnits - a.availableUnits;
-      if (sortBy === 'nearest') return a.roadDistanceKm - b.roadDistanceKm;
-      if (sortBy === 'fastest') return a.estimatedMinutes - b.estimatedMinutes;
-      if (sortBy === 'recent') {
-        return new Date(b.lastUpdated || 0).getTime() - new Date(a.lastUpdated || 0).getTime();
-      }
-      return bestMatchScore(b) - bestMatchScore(a);
+      if (sortBy === 'highest_stock') return (b.availableUnits ?? -1) - (a.availableUnits ?? -1);
+      if (sortBy === 'fastest') return (a.durationMinutes ?? Number.MAX_SAFE_INTEGER) - (b.durationMinutes ?? Number.MAX_SAFE_INTEGER);
+      return (a.roadDistanceKm ?? Number.MAX_SAFE_INTEGER) - (b.roadDistanceKm ?? Number.MAX_SAFE_INTEGER);
     });
-  }, [allBanks, minUnits, onlyOpen, onlyVerified, radiusKm, sortBy, unitsNeeded]);
-
-  const sufficientBanks = filteredBanks.filter((b) => b.availableUnits >= unitsNeeded);
-  const partialBanks = filteredBanks.filter((b) => b.availableUnits > 0 && b.availableUnits < unitsNeeded);
-  const otherBanks = filteredBanks.filter((b) => b.availableUnits === 0);
+  }, [discoveredBanks, minUnits, onlyVerified, sortBy]);
 
   const selectedBank = useMemo(
-    () => allBanks.find((b) => b.id === activeBankId) ?? filteredBanks[0] ?? null,
-    [activeBankId, allBanks, filteredBanks],
+    () => discoveredBanks.find((b) => b.id === activeBankId) ?? filteredBanks[0] ?? null,
+    [activeBankId, discoveredBanks, filteredBanks],
   );
 
-  const computeRoadRoute = async (dest: FinderBankItem, mode: 'driving' | 'walking') => {
-    const start = activeCoords || userCoords;
-    if (!start) {
-      setRouteError('Enable GPS or enter your starting location first to draw the road route.');
+  const computeRoadRoute = async (dest: RealBankItem, mode: 'driving' | 'walking') => {
+    if (!activeCoords) {
+      setRouteError('Location coordinates could not be verified — set your starting location first.');
       return;
     }
     setRouteLoading(true);
     setRouteError(null);
+    setRouteResult(null);
+
     try {
       const profile = mode === 'walking' ? 'foot' : 'driving';
-      const url = `https://router.project-osrm.org/route/v1/${profile}/${start.lng},${start.lat};${dest.coords.lng},${dest.coords.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`;
-      const res = await fetch(url);
+      const url = `https://router.project-osrm.org/route/v1/${profile}/${activeCoords.lng},${activeCoords.lat};${dest.coords.lng},${dest.coords.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
       const data = await res.json();
       if (!data?.routes?.length) {
-        setRouteError('OSRM could not calculate a road route between these points.');
-        setRouteResult(null);
+        setRouteError('Live route calculation unavailable.');
         return;
       }
       const primary = data.routes[0];
@@ -305,7 +442,7 @@ export function BloodBankFinder({
       setRouteResult({
         distanceKm: Number(((primary.distance || 0) / 1000).toFixed(2)),
         durationMinutes: Math.max(1, Math.round((primary.duration || 0) / 60)),
-        steps: steps.slice(0, 14),
+        steps: steps.slice(0, 16),
         coordinates: primary.geometry?.coordinates || [],
         profile: mode,
         alternatives: data.routes.slice(1).map((r: { distance?: number; duration?: number }) => ({
@@ -314,105 +451,93 @@ export function BloodBankFinder({
         })),
       });
     } catch {
-      setRouteError('Routing service unreachable. Use the optional Google Maps link below.');
+      setRouteError('Live route calculation unavailable.');
     } finally {
       setRouteLoading(false);
     }
   };
 
-  const handleOpenNavigate = (bank: FinderBankItem) => {
-    setActiveBankId(bank.id);
-    setStep('navigate');
-    void computeRoadRoute(bank, travelMode);
-  };
-
-  const renderBankCard = (bank: FinderBankItem, tag?: string) => (
-    <div
-      key={bank.id}
-      className={`bf-bank-card ${
-        bank.availableUnits >= unitsNeeded
-          ? 'best-match'
-          : bank.availableUnits > 0
-            ? 'partial'
-            : 'unavailable'
-      }`}
-    >
-      <div className="bf-bank-badges">
-        {tag && <span className="bf-badge bf-badge-best">★ {tag}</span>}
-        <span
-          className={`bf-badge ${
-            bank.availableUnits >= unitsNeeded
-              ? 'bf-badge-best'
-              : bank.availableUnits > 0
-                ? 'bf-badge-partial'
-                : 'bf-badge-call'
-          }`}
-        >
-          {bank.availableUnits >= unitsNeeded
-            ? 'Available'
-            : bank.availableUnits > 0
-              ? 'Partial Stock'
-              : 'Call to Confirm'}
-        </span>
-        {bank.verified && (
-          <span className="bf-badge bf-badge-verified">
-            <BadgeCheck size={11} /> Verified
+  const renderBankCard = (bank: RealBankItem) => {
+    const statusCls =
+      bank.availabilityStatus === 'Available'
+        ? 'bf-badge-best'
+        : bank.availabilityStatus === 'Partially Available'
+          ? 'bf-badge-partial'
+          : 'bf-badge-call';
+    return (
+      <div key={bank.id} className="bf-bank-card">
+        <div className="bf-bank-badges">
+          <span className={`bf-badge ${statusCls}`}>{bank.availabilityStatus}</span>
+          {bank.verified && (
+            <span className="bf-badge bf-badge-verified">
+              <BadgeCheck size={11} /> Verified Source ({bank.dataSource})
+            </span>
+          )}
+          <span className="bf-badge bf-badge-dist">
+            {bank.roadDistanceKm !== null ? `${bank.roadDistanceKm} km road` : 'Route information unavailable'}
           </span>
-        )}
-        <span className="bf-badge bf-badge-dist">{bank.roadDistanceKm} km road</span>
-      </div>
-
-      <h4 className="bf-bank-title">{bank.name}</h4>
-      <div className="ll-muted" style={{ fontSize: '0.78rem' }}>
-        <MapPin size={12} style={{ verticalAlign: '-2px' }} /> {bank.address}
-      </div>
-
-      <div className="bf-bank-stats">
-        <div>
-          <span>{bank.bloodGroup} · {bank.component}</span>
-          <strong>{bank.availableUnits > 0 ? `${bank.availableUnits} units` : 'Unverified'}</strong>
         </div>
-        <div>
-          <span>Road Distance</span>
-          <strong>{bank.roadDistanceKm} km</strong>
-        </div>
-        <div>
-          <span>Est. Travel Time</span>
-          <strong>~{bank.estimatedMinutes} min</strong>
-        </div>
-      </div>
 
-      <div className="ll-muted" style={{ fontSize: '0.74rem' }}>
-        <Clock size={11} style={{ verticalAlign: '-1px' }} /> {bank.operatingHours}
-        {bank.lastUpdated ? ` · Updated ${new Date(bank.lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
-      </div>
+        <h4 className="bf-bank-title">{bank.name}</h4>
+        <div className="ll-muted" style={{ fontSize: '0.78rem' }}>
+          <MapPin size={12} style={{ verticalAlign: '-2px' }} /> {bank.address}
+        </div>
 
-      <div className="bf-bank-actions">
-        <button
-          type="button"
-          className="ll-btn ll-btn-outline"
-          onClick={() => {
-            setActiveBankId(bank.id);
-            setStep('details');
-          }}
-        >
-          View Details
-        </button>
-        {bank.phone ? (
-          <a href={`tel:${bank.phone}`} className="ll-btn ll-btn-outline" style={{ textDecoration: 'none' }}>
-            <Phone size={13} /> Call
-          </a>
-        ) : (
-          <button type="button" className="ll-btn ll-btn-outline" disabled>
-            No Phone
+        <div className="bf-bank-stats">
+          <div>
+            <span>{bank.bloodGroup} · {bank.component}</span>
+            <strong>{bank.availableUnits !== null ? `${bank.availableUnits} / ${bank.requestedUnits} u` : 'Stock unavailable'}</strong>
+          </div>
+          <div>
+            <span>Road Distance</span>
+            <strong>{bank.roadDistanceKm !== null ? `${bank.roadDistanceKm} km` : 'Unavailable'}</strong>
+          </div>
+          <div>
+            <span>Est. Driving Time</span>
+            <strong>{bank.durationText || 'Unavailable'}</strong>
+          </div>
+        </div>
+
+        <div className="ll-muted" style={{ fontSize: '0.73rem' }}>
+          <Clock size={11} style={{ verticalAlign: '-1px' }} />{' '}
+          {bank.lastStockUpdatedAt ? `Stock updated: ${bank.lastStockUpdatedAt}` : 'Last stock update unavailable.'}
+          {!bank.phone ? ' · Blood bank contact information unavailable.' : ''}
+        </div>
+
+        <div className="bf-bank-actions">
+          <button
+            type="button"
+            className="ll-btn ll-btn-outline"
+            onClick={() => {
+              setActiveBankId(bank.id);
+              setStep('details');
+            }}
+          >
+            View Details
           </button>
-        )}
-        <button type="button" className="mp-glossy-btn" style={{ padding: '7px 10px', fontSize: '0.78rem' }} onClick={() => handleOpenNavigate(bank)}>
-          <Navigation size={13} /> Navigate
-        </button>
+          {bank.phone ? (
+            <a href={`tel:${bank.phone}`} className="ll-btn ll-btn-outline" style={{ textDecoration: 'none' }}>
+              <Phone size={13} /> Call
+            </a>
+          ) : (
+            <button type="button" className="ll-btn ll-btn-outline" disabled>No Phone</button>
+          )}
+          <button
+            type="button"
+            className="mp-glossy-btn"
+            style={{ padding: '7px 10px', fontSize: '0.78rem' }}
+            onClick={() => {
+              setActiveBankId(bank.id);
+              setStep('navigate');
+              void computeRoadRoute(bank, travelMode);
+            }}
+          >
+            <Navigation size={13} /> Get Directions
+          </button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   // ==================== STEP 1: Blood Selection Screen ====================
   if (step === 'select') {
@@ -422,20 +547,14 @@ export function BloodBankFinder({
           <div className="bf-head">
             <div>
               <h3><Droplets size={18} color="#e51b2b" style={{ verticalAlign: '-3px', marginRight: 6 }} />Select Blood Group &amp; Component</h3>
-              <p className="bf-sub">Simple, fast search — find nearby blood banks with verified available stock and in-app navigation.</p>
+              <p className="bf-sub">Real-time discovery — NO sample blood banks, NO mock stock, NO fabricated distances.</p>
             </div>
-            {isDemo && <span className="ll-demo-chip">DEMO INVENTORY</span>}
           </div>
 
           <div className="ll-field-label">1. Choose Blood Group</div>
-          <div className="bf-bg-grid" role="group" aria-label="Select blood group">
+          <div className="bf-bg-grid">
             {BLOOD_GROUPS.map((bg) => (
-              <button
-                key={bg}
-                type="button"
-                className={`bf-bg-card ${selectedGroup === bg ? 'selected' : ''}`}
-                onClick={() => setSelectedGroup(bg)}
-              >
+              <button key={bg} type="button" className={`bf-bg-card ${selectedGroup === bg ? 'selected' : ''}`} onClick={() => setSelectedGroup(bg)}>
                 <Droplets size={18} />
                 <span>{bg}</span>
               </button>
@@ -444,15 +563,10 @@ export function BloodBankFinder({
 
           <div style={{ marginTop: 18 }}>
             <div className="ll-field-label">2. Select Blood Component</div>
-            <div className="bf-comp-grid">
-              {COMPONENT_TYPES.map((comp) => (
-                <button
-                  key={comp}
-                  type="button"
-                  className={`bf-comp-pill ${selectedComponent === comp ? 'selected' : ''}`}
-                  onClick={() => setSelectedComponent(comp)}
-                >
-                  {comp === 'PRBC' ? 'Packed Red Cells (PRBC)' : comp}
+            <div className="bf-comp-grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+              {FINDER_COMPONENTS.map((comp) => (
+                <button key={comp} type="button" className={`bf-comp-pill ${selectedComponent === comp ? 'selected' : ''}`} onClick={() => setSelectedComponent(comp)}>
+                  {comp === 'PRBC' ? 'PRBC' : comp}
                 </button>
               ))}
             </div>
@@ -462,50 +576,57 @@ export function BloodBankFinder({
             <div className="ll-field-label">3. Units Required</div>
             <div className="bf-units-row">
               {[1, 2, 3, 4, 5].map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  className={`bf-unit-chip ${unitsNeeded === u ? 'selected' : ''}`}
-                  onClick={() => setUnitsNeeded(u)}
-                >
-                  {u}
-                </button>
+                <button key={u} type="button" className={`bf-unit-chip ${unitsNeeded === u ? 'selected' : ''}`} onClick={() => setUnitsNeeded(u)}>{u}</button>
               ))}
-              <input
-                type="number"
-                min={1}
-                max={30}
-                className="ll-input"
-                style={{ width: 82 }}
-                value={unitsNeeded}
-                onChange={(e) => setUnitsNeeded(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
-                aria-label="Custom units required"
-              />
+              <input type="number" min={1} max={50} className="ll-input" style={{ width: 82 }} value={unitsNeeded} onChange={(e) => setUnitsNeeded(Math.max(1, Math.min(50, Number(e.target.value) || 1)))} />
               <span className="ll-muted">unit(s)</span>
             </div>
           </div>
 
           <div className="bf-loc-bar" style={{ marginTop: 16 }}>
             <MapPin size={15} />
-            <span style={{ flex: 1 }}>
-              {activeCoords
-                ? `Starting location: ${locationText || `${activeCoords.lat.toFixed(4)}, ${activeCoords.lng.toFixed(4)}`}`
-                : 'Click "Find Nearby Blood Banks" to auto-detect your GPS location (or search manually below).'}
-            </span>
-            <button type="button" className="ll-btn ll-btn-outline" onClick={() => detectGps()}>
-              <Crosshair size={13} /> {isLocating ? 'Locating...' : 'Detect GPS'}
+            <input
+              type="text"
+              className="ll-input"
+              style={{ flex: 1, minWidth: 200 }}
+              placeholder="Hospital name, address, locality, city, or PIN code..."
+              value={manualQuery}
+              onChange={(e) => setManualQuery(e.target.value)}
+            />
+            <button type="button" className="ll-btn ll-btn-outline" onClick={() => void handleResolveLocation(manualQuery)}>
+              <Search size={13} /> Set Location
+            </button>
+            <button type="button" className="ll-btn ll-btn-outline" onClick={detectGps}>
+              <Crosshair size={13} /> {isLocating ? 'Locating...' : 'Use GPS'}
             </button>
           </div>
+          {activeCoords && (
+            <div className="ll-alert-ok" style={{ marginTop: 8 }}>
+              Verified coordinates: <strong>{locationText}</strong> ({activeCoords.lat.toFixed(5)}, {activeCoords.lng.toFixed(5)})
+            </div>
+          )}
           {locStatus && <div className="ll-muted" style={{ fontSize: '0.76rem', marginTop: 5 }}>{locStatus}</div>}
+
+          {locCandidates.length > 1 && (
+            <div className="ll-stack-sm" style={{ marginTop: 10 }}>
+              {locCandidates.map((cand) => (
+                <button key={`${cand.lat}-${cand.lng}`} type="button" className="ll-btn ll-btn-outline" style={{ justifyContent: 'flex-start', textAlign: 'left' }} onClick={() => confirmCandidate(cand)}>
+                  <MapPin size={13} /> {cand.formattedAddress} ({cand.lat.toFixed(4)}, {cand.lng.toFixed(4)})
+                </button>
+              ))}
+            </div>
+          )}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
             <button
               type="button"
               className="mp-glossy-btn"
               style={{ padding: '12px 24px', fontSize: '0.92rem' }}
+              disabled={!activeCoords}
               onClick={() => {
-                if (!activeCoords) detectGps();
+                if (!activeCoords) return;
                 setStep('results');
+                void runRealDiscovery(activeCoords);
               }}
             >
               <Sparkles size={16} /> Find Nearby Blood Banks
@@ -516,112 +637,87 @@ export function BloodBankFinder({
     );
   }
 
-  // ==================== STEP 2: Blood Bank Results & Filters ====================
+  // ==================== STEP 2: Blood Banks Results ====================
   if (step === 'results') {
     return (
       <div className="bf-shell">
         <div className="bf-card">
           <div className="bf-head">
             <div>
-              <h3>Matching Blood Banks — {selectedGroup} ({selectedComponent}) · {unitsNeeded} unit(s)</h3>
-              <p className="bf-sub">Prioritized by verified stock availability first, then actual road distance, ETA, and freshness.</p>
+              <h3>Real Blood Banks — {selectedGroup} ({selectedComponent}) · {unitsNeeded} unit(s)</h3>
+              <p className="bf-sub">
+                From: {locationText || 'Unconfirmed'}{lastSyncedAt ? ` · Last synced: ${new Date(lastSyncedAt).toLocaleTimeString()}` : ''}
+              </p>
             </div>
-            <button type="button" className="mp-glossy-secondary" onClick={() => setStep('select')}>
-              <ArrowLeft size={14} /> Change Selection
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="mp-glossy-secondary" onClick={() => activeCoords && void runRealDiscovery(activeCoords)}>
+                <RefreshCw size={14} /> Refresh Availability
+              </button>
+              <button type="button" className="mp-glossy-secondary" onClick={() => setStep('select')}>
+                <ArrowLeft size={14} /> Change Selection
+              </button>
+            </div>
           </div>
 
-          <div className="bf-loc-bar" style={{ marginBottom: 12 }}>
-            <Crosshair size={14} />
-            <span style={{ flex: 1 }}>
-              {activeCoords
-                ? `From: ${locationText || `${activeCoords.lat.toFixed(4)}, ${activeCoords.lng.toFixed(4)}`}`
-                : 'GPS not active — enter city/address manually:'}
-            </span>
-            <input
-              type="text"
-              className="ll-input"
-              style={{ minWidth: 180 }}
-              placeholder="City or address..."
-              value={manualQuery}
-              onChange={(e) => setManualQuery(e.target.value)}
-            />
-            <button type="button" className="ll-btn ll-btn-outline" onClick={() => void handleManualGeocode()}>
-              <Search size={13} /> Set Location
-            </button>
-            <button type="button" className="ll-btn ll-btn-outline" onClick={() => detectGps()}>
-              <RefreshCw size={13} /> Refresh GPS
-            </button>
-          </div>
+          {stockSourceMessage && (
+            <div className="ll-alert-warn" style={{ marginBottom: 12 }}>
+              <ShieldAlert size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+              {stockSourceMessage}
+            </div>
+          )}
+          {discoveryError && <div className="ll-validation-box" style={{ marginBottom: 12 }}>{discoveryError}</div>}
 
           <div className="bf-controls-row">
-            <select className="ll-input" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort blood banks">
-              <option value="best_match">Sort: Best Match (Recommended)</option>
-              <option value="highest_stock">Highest Available Stock</option>
-              <option value="nearest">Nearest Blood Bank (km)</option>
-              <option value="fastest">Shortest Est. Travel Time</option>
-              <option value="recent">Recently Updated Stock</option>
+            <select className="ll-input" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+              <option value="nearest">Sort: Nearest Road Distance</option>
+              <option value="fastest">Sort: Fastest Travel Time</option>
+              <option value="highest_stock">Sort: Highest Available Stock</option>
             </select>
-            <select className="ll-input" value={radiusKm} onChange={(e) => setRadiusKm(Number(e.target.value))} aria-label="Distance radius">
-              {[2, 5, 10, 25, 50].map((r) => (
+            <select
+              className="ll-input"
+              value={radiusKm}
+              onChange={(e) => {
+                const r = Number(e.target.value);
+                setRadiusKm(r);
+                if (activeCoords) void runRealDiscovery(activeCoords, r);
+              }}
+            >
+              {[5, 10, 25, 50, 100].map((r) => (
                 <option key={r} value={r}>Within {r} km</option>
               ))}
             </select>
-            <select className="ll-input" value={minUnits} onChange={(e) => setMinUnits(Number(e.target.value))} aria-label="Minimum units">
-              <option value={0}>Any Stock</option>
-              <option value={1}>Min 1 unit</option>
-              <option value={unitsNeeded}>Sufficient ({unitsNeeded}+ units)</option>
+            <select className="ll-input" value={minUnits} onChange={(e) => setMinUnits(Number(e.target.value))}>
+              <option value={0}>All Statuses</option>
+              <option value={1}>Min 1 Verified Unit</option>
+              <option value={unitsNeeded}>Sufficient ({unitsNeeded}+ Units)</option>
             </select>
             <label className="ll-check-inline">
-              <input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Open now
-            </label>
-            <label className="ll-check-inline">
-              <input type="checkbox" checked={onlyVerified} onChange={(e) => setOnlyVerified(e.target.checked)} /> Verified only
+              <input type="checkbox" checked={onlyVerified} onChange={(e) => setOnlyVerified(e.target.checked)} /> Verified stock only
             </label>
           </div>
 
-          {sufficientBanks.length === 0 && (
-            <div className="ll-alert-warn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-              <span>
-                <ShieldAlert size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                No nearby blood bank currently confirms {unitsNeeded}+ units of {selectedGroup} {selectedComponent}. Check partial options below or alert the emergency donor network.
-              </span>
+          {isDiscovering ? (
+            <div className="ll-empty-sm">Retrieving real nearby blood banks and actual road routes...</div>
+          ) : filteredBanks.length === 0 ? (
+            <div className="ll-empty-sm">
+              No matching real blood banks found within {radiusKm} km. Try expanding the radius up to 100 km.
               {onRequestDonorNetwork && (
-                <button type="button" className="ll-btn ll-btn-primary" onClick={onRequestDonorNetwork}>
-                  Open Donor Network
-                </button>
+                <div style={{ marginTop: 10 }}>
+                  <button type="button" className="ll-btn ll-btn-primary" onClick={onRequestDonorNetwork}>
+                    Open Emergency Donor Network
+                  </button>
+                </div>
               )}
             </div>
-          )}
-
-          {sufficientBanks.length > 0 && (
-            <>
-              <div className="ll-field-label">Sufficient Stock ({sufficientBanks.length})</div>
-              <div className="bf-bank-grid">
-                {sufficientBanks.map((b, i) => renderBankCard(b, i === 0 ? 'Best Match' : undefined))}
-              </div>
-            </>
-          )}
-
-          {partialBanks.length > 0 && (
-            <div style={{ marginTop: 16 }}>
-              <div className="ll-field-label">Partial Availability ({partialBanks.length})</div>
-              <div className="bf-bank-grid">{partialBanks.map((b) => renderBankCard(b))}</div>
-            </div>
-          )}
-
-          {otherBanks.length > 0 && (
-            <div style={{ marginTop: 16 }}>
-              <div className="ll-field-label">Nearby Blood Banks — Call Ahead to Confirm ({otherBanks.length})</div>
-              <div className="bf-bank-grid">{otherBanks.map((b) => renderBankCard(b))}</div>
-            </div>
+          ) : (
+            <div className="bf-bank-grid">{filteredBanks.map(renderBankCard)}</div>
           )}
         </div>
       </div>
     );
   }
 
-  // ==================== STEP 3: Blood Bank Details Page ====================
+  // ==================== STEP 3: Blood Bank Details ====================
   if (step === 'details' && selectedBank) {
     return (
       <div className="bf-shell">
@@ -635,50 +731,29 @@ export function BloodBankFinder({
               <ArrowLeft size={14} /> Back to Blood Banks
             </button>
           </div>
-
           <div className="bf-detail-grid" style={{ marginBottom: 14 }}>
-            <div className="mp-review-item"><strong>Contact</strong>{selectedBank.phone || 'Unavailable'}</div>
-            <div className="mp-review-item"><strong>Operating Hours</strong>{selectedBank.operatingHours}</div>
-            <div className="mp-review-item"><strong>Verification</strong>{selectedBank.verified ? 'Verified Blood Bank' : 'Not yet verified'}</div>
-            <div className="mp-review-item"><strong>Road Distance &amp; Est. Time</strong>{selectedBank.roadDistanceKm} km · ~{selectedBank.estimatedMinutes} min</div>
+            <div className="mp-review-item"><strong>Contact</strong>{selectedBank.phone || 'Blood bank contact information unavailable.'}</div>
+            <div className="mp-review-item"><strong>Source / Verification</strong>{selectedBank.verified ? `Verified (${selectedBank.dataSource})` : `Unverified (${selectedBank.dataSource})`}</div>
+            <div className="mp-review-item"><strong>{selectedBank.bloodGroup} · {selectedBank.component}</strong>{selectedBank.availableUnits !== null ? `${selectedBank.availableUnits} / ${selectedBank.requestedUnits} unit(s)` : 'Blood stock information unavailable.'}</div>
+            <div className="mp-review-item"><strong>Road Distance &amp; Est. Time</strong>{selectedBank.roadDistanceKm !== null ? `${selectedBank.roadDistanceKm} km · ${selectedBank.durationText || 'Unavailable'}` : 'Live route calculation unavailable.'}</div>
+            <div className="mp-review-item"><strong>Last Stock Update</strong>{selectedBank.lastStockUpdatedAt || 'Last stock update unavailable.'}</div>
+            <div className="mp-review-item"><strong>Availability Status</strong>{selectedBank.availabilityStatus}</div>
           </div>
-
-          <div className="ll-field-label">Blood Group &amp; Component Inventory</div>
-          <div className="ll-table-wrap">
-            <table className="ll-table">
-              <thead>
-                <tr>
-                  <th>Blood Group</th>
-                  <th>Component</th>
-                  <th>Available Units</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selectedBank.allInventory.length > 0 ? (
-                  selectedBank.allInventory.map((inv, idx) => (
-                    <tr key={`${inv.group}-${inv.component}-${idx}`}>
-                      <td><span className="ll-blood-pill">{inv.group}</span></td>
-                      <td>{inv.component}</td>
-                      <td><strong>{inv.units} u</strong></td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={3} className="ll-empty-td">Inventory unavailable — call blood bank directly to verify stock.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {selectedBank.phone && (
               <a href={`tel:${selectedBank.phone}`} className="mp-glossy-secondary" style={{ textDecoration: 'none' }}>
                 <Phone size={14} /> Call Blood Bank
               </a>
             )}
-            <button type="button" className="mp-glossy-btn" onClick={() => handleOpenNavigate(selectedBank)}>
-              <Navigation size={14} /> Navigate In-App
+            <button
+              type="button"
+              className="mp-glossy-btn"
+              onClick={() => {
+                setStep('navigate');
+                void computeRoadRoute(selectedBank, travelMode);
+              }}
+            >
+              <Navigation size={14} /> Get Directions In-App
             </button>
           </div>
         </div>
@@ -686,7 +761,7 @@ export function BloodBankFinder({
     );
   }
 
-  // ==================== STEP 4: Integrated In-App Map & Road Navigation ====================
+  // ==================== STEP 4: In-App Route & Navigation ====================
   const gmapsHref = selectedBank
     ? `https://www.google.com/maps/dir/?api=1&destination=${selectedBank.coords.lat},${selectedBank.coords.lng}&travelmode=${travelMode}`
     : '#';
@@ -703,11 +778,7 @@ export function BloodBankFinder({
     const spanLng = Math.max(0.001, maxLng - minLng);
     const spanLat = Math.max(0.001, maxLat - minLat);
     return pts
-      .map(([lng, lat]) => {
-        const x = 36 + ((lng - minLng) / spanLng) * 388;
-        const y = 214 - ((lat - minLat) / spanLat) * 178;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
+      .map(([lng, lat]) => `${(36 + ((lng - minLng) / spanLng) * 388).toFixed(1)},${(214 - ((lat - minLat) / spanLat) * 178).toFixed(1)}`)
       .join(' ');
   })();
 
@@ -717,7 +788,7 @@ export function BloodBankFinder({
         <div className="bf-head">
           <div>
             <h3>In-App Navigation → {selectedBank?.name || 'Destination'}</h3>
-            <p className="bf-sub">Actual road route powered by OSRM ({travelMode}). Estimated times are not guaranteed arrival times.</p>
+            <p className="bf-sub">Real road routing via OSRM ({travelMode}).</p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="mp-glossy-secondary" onClick={() => setStep('results')}>
@@ -732,48 +803,23 @@ export function BloodBankFinder({
         </div>
 
         <div className="bf-controls-row">
-          <button
-            type="button"
-            className={`ll-chip ${travelMode === 'driving' ? 'active' : ''}`}
-            onClick={() => {
-              setTravelMode('driving');
-              if (selectedBank) void computeRoadRoute(selectedBank, 'driving');
-            }}
-          >
-            Driving
-          </button>
-          <button
-            type="button"
-            className={`ll-chip ${travelMode === 'walking' ? 'active' : ''}`}
-            onClick={() => {
-              setTravelMode('walking');
-              if (selectedBank) void computeRoadRoute(selectedBank, 'walking');
-            }}
-          >
-            Walking
-          </button>
-          <button
-            type="button"
-            className="ll-btn ll-btn-outline"
-            onClick={() => selectedBank && void computeRoadRoute(selectedBank, travelMode)}
-          >
+          <button type="button" className={`ll-chip ${travelMode === 'driving' ? 'active' : ''}`} onClick={() => { setTravelMode('driving'); if (selectedBank) void computeRoadRoute(selectedBank, 'driving'); }}>Driving</button>
+          <button type="button" className={`ll-chip ${travelMode === 'walking' ? 'active' : ''}`} onClick={() => { setTravelMode('walking'); if (selectedBank) void computeRoadRoute(selectedBank, 'walking'); }}>Walking</button>
+          <button type="button" className="ll-btn ll-btn-outline" onClick={() => selectedBank && void computeRoadRoute(selectedBank, travelMode)}>
             <RefreshCw size={13} /> Recalculate Route
           </button>
         </div>
 
-        {routeError && <div className="ll-alert-warn" style={{ marginBottom: 10 }}>{routeError}</div>}
+        {routeError && <div className="ll-validation-box" style={{ marginBottom: 10 }}>{routeError}</div>}
 
         <div className="bf-map-shell">
           <div className="bf-route-svg-wrap">
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
-              <span>● Origin: {locationText || 'Current GPS'}</span>
+              <span>● Origin: {locationText || 'Unconfirmed'}</span>
               <span>● Dest: {selectedBank?.name}</span>
             </div>
-            <svg viewBox="0 0 460 250" style={{ width: '100%', height: 250 }} role="img" aria-label="In-app road route visualization">
+            <svg viewBox="0 0 460 250" style={{ width: '100%', height: 250 }}>
               <rect x="0" y="0" width="460" height="250" rx="12" fill="#172554" />
-              {[50, 100, 150, 200].map((y) => (
-                <line key={y} x1="0" x2="460" y1={y} y2={y} stroke="rgba(255,255,255,0.06)" />
-              ))}
               {svgPoints ? (
                 <>
                   <polyline fill="none" stroke="rgba(248,113,113,0.35)" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" points={svgPoints} />
@@ -783,13 +829,13 @@ export function BloodBankFinder({
                 </>
               ) : (
                 <text x="230" y="130" textAnchor="middle" fill="#cbd5e1" fontSize="13">
-                  {routeLoading ? 'Calculating actual road route via OSRM...' : 'Enable GPS or set starting location to plot route'}
+                  {routeLoading ? 'Calculating actual road route...' : 'Route information unavailable'}
                 </text>
               )}
             </svg>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', fontWeight: 700 }}>
-              <span>Road Distance: {routeResult ? `${routeResult.distanceKm} km` : selectedBank ? `${selectedBank.roadDistanceKm} km (est.)` : '—'}</span>
-              <span>Est. Time: {routeResult ? `~${routeResult.durationMinutes} min` : selectedBank ? `~${selectedBank.estimatedMinutes} min` : '—'}</span>
+              <span>Road Distance: {routeResult ? `${routeResult.distanceKm} km` : 'Unavailable'}</span>
+              <span>Est. Time: {routeResult ? `~${routeResult.durationMinutes} min` : 'Unavailable'}</span>
             </div>
           </div>
 
@@ -798,19 +844,12 @@ export function BloodBankFinder({
             <div className="bf-steps-list">
               {routeResult?.steps?.length ? (
                 routeResult.steps.map((s, i) => (
-                  <div key={`${i}-${s}`} className="bf-step-item">
-                    <strong>{i + 1}.</strong> {s}
-                  </div>
+                  <div key={`${i}-${s}`} className="bf-step-item"><strong>{i + 1}.</strong> {s}</div>
                 ))
               ) : (
-                <div className="ll-empty-sm">Route instructions will appear after GPS coordinates and OSRM route load.</div>
+                <div className="ll-empty-sm">Live route instructions unavailable.</div>
               )}
             </div>
-            {routeResult?.alternatives?.length ? (
-              <p className="ll-muted" style={{ fontSize: '0.74rem', marginTop: 8 }}>
-                {routeResult.alternatives.length} alternative route(s) available ({routeResult.alternatives.map((a) => `${a.distanceKm} km / ~${a.durationMinutes}m`).join(', ')}).
-              </p>
-            ) : null}
           </div>
         </div>
       </div>

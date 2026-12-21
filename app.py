@@ -2207,8 +2207,8 @@ def _render_blood_bank_finder() -> None:
                     st.rerun()
 
             st.markdown("**2. Select Blood Component**")
-            comp_opts = ["Whole Blood", "Packed Red Blood Cells (PRBC)", "Platelets", "Plasma"]
-            comp_cols = st.columns(4)
+            comp_opts = ["Whole Blood", "PRBC", "Platelets", "FFP", "Cryoprecipitate"]
+            comp_cols = st.columns(5)
             for idx, cname in enumerate(comp_opts):
                 if comp_cols[idx].button(
                     cname,
@@ -2242,12 +2242,12 @@ def _render_blood_bank_finder() -> None:
 
             st.markdown("**4. Starting Location**")
             if center:
-                st.success(f"📍 Using current location: **{st.session_state.location_label or f'{center[0]:.4f}, {center[1]:.4f}'}**")
+                st.success(f"📍 Verified coordinates: **{st.session_state.location_label or f'{center[0]:.5f}, {center[1]:.5f}'}** ({center[0]:.5f}, {center[1]:.5f})")
             else:
                 l_in, l_btn = st.columns([3, 1.2])
                 loc_q = l_in.text_input(
-                    "Search starting city or address",
-                    placeholder="Enter city, area, or hospital (when browser GPS is unavailable)...",
+                    "Search starting hospital, address, area, city, or PIN code",
+                    placeholder="Enter hospital name, address, locality, city, or PIN code...",
                     label_visibility="collapsed",
                     key="bf_start_query",
                 )
@@ -2258,145 +2258,159 @@ def _render_blood_bank_finder() -> None:
                         st.session_state.location_label = geo["label"]
                         st.rerun()
                     else:
-                        st.error("Could not find that location. Try adding a city or country name.")
+                        st.error("Location coordinates could not be verified. Try adding a city or PIN code.")
 
             if st.button("🔍 Find Nearby Blood Banks", key="bf_find_banks", type="primary", use_container_width=True):
                 if st.session_state.center:
                     lat, lng = st.session_state.center
-                    with st.spinner("Searching nearby blood banks & road distances..."):
-                        res = discover_facilities(lat, lng, radius_km, auto_expand=True, blood_group=bg)
+                    with st.spinner("Searching real nearby blood banks & road distances..."):
+                        res = discover_facilities(lat, lng, radius_km, auto_expand=False, blood_group=bg)
                     st.session_state.facilities = res["facilities"]
                     st.session_state.effective_radius_km = res["effectiveRadiusKm"]
                     st.session_state.data_source = res.get("source", "Live API")
+                    st.session_state.finder_last_synced_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 st.session_state.finder_step = "results"
                 st.rerun()
         return
 
-    # Build honest blood bank list (never fabricate stock!)
+    # Build strictly honest blood bank list — NO fake stock, NO fabricated driving times!
     banks: list[dict[str, Any]] = []
     for f in facilities:
         if f.get("kind") == "hospital":
             continue
-        compat_units = int(f.get("compatibleUnitsAvailable") or 0) if f.get("hasCompatibleVerifiedStock") else 0
-        dist_km = _safe_float(f.get("distanceKm"), 0.0)
-        dur_sec = _safe_float(f.get("durationSeconds"), 0.0) if f.get("durationSeconds") else (dist_km / 26.0 * 3600.0)
+        has_verified = bool(f.get("inventoryState") == "verified")
+        avail_units: int | None = int(f.get("compatibleUnitsAvailable") or 0) if has_verified else None
+        is_routed = f.get("distanceSource") in ("osrm_road", "routes_api")
+        road_km: float | None = _safe_float(f.get("distanceKm"), 0.0) if is_routed else None
+        dur_text = str(f.get("durationText")) if (is_routed and f.get("durationText")) else None
+        dur_sec = _safe_float(f.get("durationSeconds"), 0.0) if (is_routed and f.get("durationSeconds")) else None
+
+        if not has_verified or avail_units is None:
+            avail_label = "Unverified"
+        elif avail_units <= 0:
+            avail_label = "Unavailable"
+        elif avail_units >= units:
+            avail_label = "Available"
+        else:
+            avail_label = "Partially Available"
+
         banks.append(
             {
                 **f,
-                "availUnits": compat_units,
-                "roadKm": dist_km,
-                "estMin": max(2, int(round(dur_sec / 60.0))),
-                "verifiedFlag": bool(f.get("isRegistered") or f.get("inventoryState") == "verified"),
+                "availUnits": avail_units,
+                "availLabel": avail_label,
+                "roadKm": road_km,
+                "durText": dur_text,
+                "estMin": max(1, int(round(dur_sec / 60.0))) if dur_sec is not None else None,
+                "verifiedFlag": has_verified,
             }
         )
 
     # ---------------- STEP 2: Blood Bank Results & Filters ----------------
     if step == "results":
         h1, h2 = st.columns([3, 1.2], vertical_alignment="center")
-        h1.markdown(f"### Blood Banks — {bg} · {comp} ({units} unit(s))")
+        h1.markdown(f"### Real Blood Banks — {bg} · {comp} ({units} unit(s))")
         if h2.button("← Change Selection", key="bf_back_select", use_container_width=True):
             st.session_state.finder_step = "select"
             st.rerun()
 
+        # Check authorized e-RaktKosh / UHI credentials honestly
+        if not (get_secret("ERAKTKOSH_API_URL") and get_secret("ERAKTKOSH_API_KEY")) and not (get_secret("UHI_GATEWAY_URL") and get_secret("UHI_API_KEY")):
+            st.warning(
+                "Blood stock information unavailable — authorized **e-RaktKosh / UHI** API credentials "
+                "(`ERAKTKOSH_API_URL` + `ERAKTKOSH_API_KEY` or `UHI_GATEWAY_URL` + `UHI_API_KEY`) are not configured. "
+                "Showing real registered nearby blood bank locations only (never fabricated stock)."
+            )
+
+        if st.session_state.get("finder_last_synced_at"):
+            st.caption(f"Last synced: **{st.session_state.finder_last_synced_at}** · Source: {st.session_state.data_source}")
+
         # Manual location change / refresh bar
-        lc1, lc2, lc3 = st.columns([2.6, 1.1, 1.1])
+        lc1, lc2, lc3 = st.columns([2.5, 1.2, 1.3])
         new_loc = lc1.text_input(
             "Starting location",
             value=st.session_state.location_label or "",
-            placeholder="Search city or address to change starting location...",
+            placeholder="Hospital name, address, locality, city, or PIN code...",
             label_visibility="collapsed",
             key="bf_res_loc_q",
         )
-        if lc2.button("Update Location", key="bf_upd_loc", use_container_width=True) and new_loc.strip():
+        if lc2.button("Set Location", key="bf_upd_loc", use_container_width=True) and new_loc.strip():
             geo = geocode_query(new_loc.strip())
             if geo:
                 st.session_state.center = (geo["lat"], geo["lng"])
                 st.session_state.location_label = geo["label"]
-                with st.spinner("Refreshing blood banks & road distances..."):
-                    res = discover_facilities(geo["lat"], geo["lng"], radius_km, auto_expand=True, blood_group=bg)
+                st.session_state.facilities = []
+                with st.spinner("Retrieving real nearby blood banks & road routes..."):
+                    res = discover_facilities(geo["lat"], geo["lng"], radius_km, auto_expand=False, blood_group=bg)
                 st.session_state.facilities = res["facilities"]
+                st.session_state.finder_last_synced_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 st.rerun()
-        if lc3.button("Refresh GPS", key="bf_ref_gps", use_container_width=True):
+            else:
+                st.error("Location coordinates could not be verified.")
+        if lc3.button("🔄 Refresh Availability", key="bf_ref_gps", use_container_width=True):
             if st.session_state.center:
                 lat, lng = st.session_state.center
-                with st.spinner("Refreshing nearby blood banks..."):
-                    res = discover_facilities(lat, lng, radius_km, auto_expand=True, blood_group=bg)
+                st.session_state.facilities = []
+                with st.spinner("Refreshing live availability & routes..."):
+                    res = discover_facilities(lat, lng, radius_km, auto_expand=False, blood_group=bg)
                 st.session_state.facilities = res["facilities"]
+                st.session_state.finder_last_synced_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 st.rerun()
 
         # Sort & Filter controls
-        f1, f2, f3, f4, f5 = st.columns([1.6, 1, 1, 0.9, 0.9])
+        f1, f2, f3, f4 = st.columns([1.6, 1, 1, 1])
         sort_choice = f1.selectbox(
             "Sort",
-            ["Best Match", "Highest available stock", "Nearest blood bank", "Shortest estimated travel time", "Recently updated stock"],
+            ["Nearest distance", "Fastest travel time", "Highest available stock"],
             key="bf_sort_sel",
         )
-        radius_sel = f2.selectbox("Radius", [2, 5, 10, 25, 50], index=3, format_func=lambda r: f"{r} km", key="bf_rad_sel")
+        rad_opts = [5, 10, 25, 50, 100]
+        rad_idx = rad_opts.index(radius_km) if radius_km in rad_opts else 2
+        radius_sel = f2.selectbox("Radius", rad_opts, index=rad_idx, format_func=lambda r: f"{r} km", key="bf_rad_sel")
         min_units_sel = f3.selectbox("Min stock", [0, 1, units], format_func=lambda u: "Any" if u == 0 else f"{u}+ units", key="bf_min_sel")
-        only_open = f4.checkbox("Open now", key="bf_open_chk")
-        only_verified = f5.checkbox("Verified", key="bf_ver_chk")
+        only_verified = f4.checkbox("Verified stock only", key="bf_ver_chk")
         st.session_state.finder_radius_km = int(radius_sel)
 
         filtered = [
             b
             for b in banks
-            if b["roadKm"] <= radius_sel
-            and b["availUnits"] >= min_units_sel
-            and (not only_open or b.get("openNow") is True)
+            if (b["roadKm"] is None or b["roadKm"] <= radius_sel)
+            and (min_units_sel == 0 or (b["availUnits"] is not None and b["availUnits"] >= min_units_sel))
             and (not only_verified or b["verifiedFlag"])
         ]
 
-        def _best_score(b: dict[str, Any]) -> float:
-            score = 1000.0 if b["availUnits"] >= units else (400.0 + b["availUnits"] * 20.0 if b["availUnits"] > 0 else 0.0)
-            if b["verifiedFlag"]:
-                score += 80.0
-            score -= b["roadKm"] * 12.0 + b["estMin"] * 2.0
-            return score
-
         if sort_choice == "Highest available stock":
-            filtered.sort(key=lambda b: -b["availUnits"])
-        elif sort_choice == "Nearest blood bank":
-            filtered.sort(key=lambda b: b["roadKm"])
-        elif sort_choice == "Shortest estimated travel time":
-            filtered.sort(key=lambda b: b["estMin"])
-        elif sort_choice == "Recently updated stock":
-            filtered.sort(key=lambda b: str(b.get("lastInventoryUpdatedAt") or ""), reverse=True)
+            filtered.sort(key=lambda b: -(b["availUnits"] if b["availUnits"] is not None else -1))
+        elif sort_choice == "Fastest travel time":
+            filtered.sort(key=lambda b: b["estMin"] if b["estMin"] is not None else 999999)
         else:
-            filtered.sort(key=_best_score, reverse=True)
+            filtered.sort(key=lambda b: b["roadKm"] if b["roadKm"] is not None else 999999)
 
         if not st.session_state.center:
-            st.info("Enter a starting city, area, or hospital above to retrieve real nearby blood banks and calculate road routes.")
+            st.info("Enter a starting hospital, address, locality, city, or PIN code above to retrieve real nearby blood banks.")
             return
 
-        sufficient = [b for b in filtered if b["availUnits"] >= units]
-        partial = [b for b in filtered if 0 < b["availUnits"] < units]
-        unverified = [b for b in filtered if b["availUnits"] == 0]
+        sufficient = [b for b in filtered if b["availLabel"] == "Available"]
+        partial = [b for b in filtered if b["availLabel"] == "Partially Available"]
+        other_rows = [b for b in filtered if b["availLabel"] in ("Unavailable", "Unverified")]
 
-        if not sufficient:
-            st.warning(
-                f"No nearby registered blood bank confirms {units}+ verified unit(s) of **{bg} {comp}** yet. "
-                "Showing real nearby blood banks below to call ahead, or switch to the Emergency Donor Network."
-            )
-            if st.button("Open Emergency Donor Network", key="bf_open_donor_alt"):
-                st.session_state.intake_workspace = "donor"
-                st.rerun()
-
-        def _draw_cards(group_title: str, items: list[dict[str, Any]], tag_first: bool = False) -> None:
+        def _draw_cards(group_title: str, items: list[dict[str, Any]]) -> None:
             if not items:
                 return
             st.markdown(f"#### {group_title} ({len(items)})")
-            for idx, b in enumerate(items):
-                best_tag = " · ⭐ Best Match" if (tag_first and idx == 0) else ""
-                status_txt = "Available" if b["availUnits"] >= units else ("Partial Stock" if b["availUnits"] > 0 else "Call to confirm")
-                phone_txt = b.get("phone") or "Unavailable"
-                open_txt = "Open now" if b.get("openNow") is True else ("Closed" if b.get("openNow") is False else "Hours unverified")
+            for b in items:
+                phone_txt = b.get("phone") or "Blood bank contact information unavailable."
+                dist_txt = f"{format_distance(b['roadKm'])} road" if b["roadKm"] is not None else "Live route calculation unavailable."
+                eta_txt = b["durText"] if b["durText"] else "Unavailable"
+                stock_txt = f"{b['availUnits']} / {units} u" if b["availUnits"] is not None else "Blood stock information unavailable."
+                upd_txt = _format_updated_at(b.get("lastInventoryUpdatedAt")) if b.get("lastInventoryUpdatedAt") else "Last stock update unavailable."
                 with st.container(border=True):
-                    st.markdown(f"**{b['name']}**{best_tag} · `{status_txt}`")
+                    st.markdown(f"**{b['name']}** · `{b['availLabel']}`")
                     st.caption(
                         f"📍 {b.get('address') or 'Address unavailable'} · "
-                        f"🩸 {bg} ({comp}): **{b['availUnits']} u** · "
-                        f"🛣️ **{format_distance(b['roadKm'])}** road · ~**{b['estMin']} min** est. · "
-                        f"🕒 {open_txt} · 📞 {phone_txt}"
+                        f"🩸 {bg} ({comp}): **{stock_txt}** · "
+                        f"🛣️ **{dist_txt}** · ETA: **{eta_txt}** · "
+                        f"📞 {phone_txt} · 🕒 {upd_txt}"
                     )
                     bc1, bc2, bc3 = st.columns(3)
                     if bc1.button("View Details", key=f"bf_det_{b['id']}", use_container_width=True):
@@ -2407,7 +2421,7 @@ def _render_blood_bank_finder() -> None:
                         bc2.link_button("📞 Call Blood Bank", f"tel:{b['phone']}", use_container_width=True)
                     else:
                         bc2.button("No Phone", key=f"bf_noph_{b['id']}", disabled=True, use_container_width=True)
-                    if bc3.button("🧭 Navigate", key=f"bf_nav_{b['id']}", type="primary", use_container_width=True):
+                    if bc3.button("🧭 Get Directions", key=f"bf_nav_{b['id']}", type="primary", use_container_width=True):
                         st.session_state.finder_selected_bank_id = b["id"]
                         if st.session_state.center:
                             st.session_state.finder_route_bundle = fetch_osrm_routes(
@@ -2420,9 +2434,9 @@ def _render_blood_bank_finder() -> None:
                         st.session_state.finder_step = "navigate"
                         st.rerun()
 
-        _draw_cards("Sufficient Verified Stock", sufficient, tag_first=True)
-        _draw_cards("Partial Availability", partial)
-        _draw_cards("Nearby Blood Banks — Verify Stock by Phone", unverified)
+        _draw_cards("Available (Verified Stock)", sufficient)
+        _draw_cards("Partially Available", partial)
+        _draw_cards("Unavailable / Unverified Stock", other_rows)
         return
 
     selected_bank = next((b for b in banks if b["id"] == st.session_state.get("finder_selected_bank_id")), banks[0] if banks else None)
@@ -2442,14 +2456,24 @@ def _render_blood_bank_finder() -> None:
             st.rerun()
 
         with st.container(border=True):
-            st.write(f"**Address:** {selected_bank.get('address') or 'Unavailable'}")
-            st.write(f"**Contact:** {selected_bank.get('phone') or 'Unavailable'}")
-            st.write(f"**Operating Hours:** {'Open now' if selected_bank.get('openNow') is True else ('Closed' if selected_bank.get('openNow') is False else 'Call to confirm')}")
-            st.write(f"**Verification:** {'Verified Blood Bank' if selected_bank['verifiedFlag'] else 'Not yet registered / unverified'}")
-            st.write(f"**Road Distance:** {format_distance(selected_bank['roadKm'])} · **Est. Travel Time:** ~{selected_bank['estMin']} min")
-            st.write(f"**Selected Stock ({bg} · {comp}):** {selected_bank['availUnits']} verified unit(s)" if selected_bank["availUnits"] > 0 else "**Inventory:** Unavailable — call blood bank directly to verify live stock.")
-            if selected_bank.get("lastInventoryUpdatedAt"):
-                st.caption(f"Last inventory update: {_format_updated_at(selected_bank.get('lastInventoryUpdatedAt'))}")
+            dist_detail = f"{format_distance(selected_bank['roadKm'])} road" if selected_bank["roadKm"] is not None else "Live route calculation unavailable."
+            eta_detail = selected_bank["durText"] if selected_bank.get("durText") else "Unavailable"
+            stock_detail = (
+                f"{selected_bank['availUnits']} / {units} verified unit(s)"
+                if selected_bank.get("availUnits") is not None
+                else "Blood stock information unavailable."
+            )
+            st.write(f"**Address:** {selected_bank.get('address') or 'Address unavailable'}")
+            st.write(f"**Contact:** {selected_bank.get('phone') or 'Blood bank contact information unavailable.'}")
+            st.write(f"**Status:** `{selected_bank['availLabel']}`")
+            st.write(f"**Verification:** {'Verified Stock Source' if selected_bank['verifiedFlag'] else 'Unverified'}")
+            st.write(f"**Road Distance:** {dist_detail} · **Est. Travel Time:** {eta_detail}")
+            st.write(f"**Selected Stock ({bg} · {comp}):** {stock_detail}")
+            st.caption(
+                f"Last stock update: {_format_updated_at(selected_bank.get('lastInventoryUpdatedAt'))}"
+                if selected_bank.get("lastInventoryUpdatedAt")
+                else "Last stock update unavailable."
+            )
 
             ac1, ac2 = st.columns(2)
             if selected_bank.get("phone"):

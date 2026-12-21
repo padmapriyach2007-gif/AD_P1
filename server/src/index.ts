@@ -16,6 +16,7 @@ import { createTrackingRouter } from './routes/tracking.js';
 import { routesRouter } from './routes/routes.js';
 import { authRouter } from './routes/auth.js';
 import { createPlatformRouter } from './routes/platform.js';
+import { realBloodBanksRouter } from './routes/finder.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -80,6 +81,7 @@ app.use('/api/tracking', createTrackingRouter(io));
 app.use('/api/routes', googleProxyLimiter, routesRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/platform', createPlatformRouter(io));
+app.use('/api', googleProxyLimiter, realBloodBanksRouter);
 
 app.use(errorHandler);
 

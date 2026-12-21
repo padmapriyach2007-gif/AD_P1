@@ -19,6 +19,11 @@ import {
   sortBatchesFEFO,
   suggestRedistributions,
 } from '../dist/services/lifelink.js';
+import {
+  SUPPORTED_COMPONENTS,
+  classifyAvailability,
+  isStockFresh,
+} from '../dist/services/eraktkosh.js';
 
 test('ABO/Rh compatibility matrix handles all 8 blood groups accurately', () => {
   assert.equal(BLOOD_GROUPS.length, 8);
@@ -190,4 +195,27 @@ test('JWT signing/verification, 90-day eligibility, priority scoring, FEFO, and 
     [{ id: 'req-1', bloodGroup: 'O-', hospitalName: 'city hospital', lat: 17.4001, lng: 78.4001, createdAt: '2026-03-31T23:00:00Z', status: 'Active' }],
   );
   assert.equal(dup, 'req-1');
+});
+
+test('Real stock availability strictly enforces freshness, zero vs unavailable, and 5 components', () => {
+  assert.deepEqual(SUPPORTED_COMPONENTS, [
+    'Whole Blood',
+    'PRBC',
+    'Platelets',
+    'FFP',
+    'Cryoprecipitate',
+  ]);
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  const fresh = '2026-12-21T11:30:00Z';
+  const stale = '2026-12-21T06:00:00Z';
+
+  assert.equal(isStockFresh(fresh, 120, now), true);
+  assert.equal(isStockFresh(stale, 120, now), false);
+  assert.equal(isStockFresh(null, 120, now), false);
+
+  assert.equal(classifyAvailability(5, 2, true, fresh, 120, now), 'Available');
+  assert.equal(classifyAvailability(1, 2, true, fresh, 120, now), 'Partially Available');
+  assert.equal(classifyAvailability(0, 2, true, fresh, 120, now), 'Unavailable');
+  assert.equal(classifyAvailability(null, 2, false, fresh, 120, now), 'Unverified');
+  assert.equal(classifyAvailability(10, 2, true, stale, 120, now), 'Unverified');
 });
