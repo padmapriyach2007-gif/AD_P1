@@ -1327,6 +1327,7 @@ def init_state() -> None:
         "route_origin_label": None,
         "route_dest_label": None,
         "route_mode": "shortest",
+        "map_view": "OpenStreetMap",
         "donor_profile": {
             "isRegistered": False,
             "donorId": None,
@@ -1371,6 +1372,34 @@ def render_inventory_badge(state: str, units: int = 0, bg_filter: str | None = N
     return '<span class="bl-badge unreg">Not yet registered</span>'
 
 
+MAP_VIEW_OPTIONS: dict[str, dict[str, Any]] = {
+    "OpenStreetMap": {
+        "tiles": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "attr": "&copy; OpenStreetMap contributors",
+        "labels": False,
+        "desc": "Detailed OpenStreetMap streets, hospitals & landmarks",
+    },
+    "Real World Satellite": {
+        "tiles": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        "attr": "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics",
+        "labels": True,
+        "desc": "Real-world satellite imagery with street & city label overlay",
+    },
+    "Clean Street": {
+        "tiles": "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+        "attr": "&copy; OpenStreetMap contributors &copy; CARTO",
+        "labels": False,
+        "desc": "Clean modern healthcare street view",
+    },
+    "Terrain": {
+        "tiles": "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+        "attr": "Map data &copy; OpenStreetMap contributors, SRTM | Style &copy; OpenTopoMap",
+        "labels": False,
+        "desc": "Topographic elevation & road network view",
+    },
+}
+
+
 def build_folium_map(
     center: tuple[float, float] | None,
     facilities: list[dict[str, Any]],
@@ -1380,6 +1409,7 @@ def build_folium_map(
     route_mode: str = "shortest",
     deliveries: list[dict[str, Any]] | None = None,
     nearest_ids: set[str] | None = None,
+    map_view: str = "OpenStreetMap",
 ) -> folium.Map:
     map_center = center if center else (20.0, 0.0)
     zoom = 13 if center else 2
@@ -1387,9 +1417,35 @@ def build_folium_map(
     m = folium.Map(
         location=map_center,
         zoom_start=zoom,
-        tiles="OpenStreetMap",
+        tiles=None,
         control_scale=True,
     )
+
+    # Register all switchable real-world & OpenStreetMap base layers
+    ordered_views = [map_view] + [name for name in MAP_VIEW_OPTIONS if name != map_view]
+    for idx, view_name in enumerate(ordered_views):
+        cfg = MAP_VIEW_OPTIONS.get(view_name, MAP_VIEW_OPTIONS["OpenStreetMap"])
+        folium.TileLayer(
+            tiles=cfg["tiles"],
+            attr=cfg["attr"],
+            name=view_name,
+            overlay=False,
+            control=True,
+            show=(idx == 0),
+            max_zoom=19,
+        ).add_to(m)
+
+    # Subtle city/road labels overlay when Real World Satellite is active
+    if map_view == "Real World Satellite":
+        folium.TileLayer(
+            tiles="https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png",
+            attr="&copy; OpenStreetMap contributors &copy; CARTO",
+            name="Street Labels",
+            overlay=True,
+            control=True,
+            show=True,
+            max_zoom=19,
+        ).add_to(m)
 
     # Shortest / Fastest + Alternative OSRM Routes
     if route_bundle and route_bundle.get("routes"):
@@ -1607,6 +1663,7 @@ def build_folium_map(
                     dash_array="5 5",
                 ).add_to(m)
 
+    folium.LayerControl(position="topright", collapsed=True).add_to(m)
     return m
 
 
@@ -1941,6 +1998,25 @@ def render_dashboard_page() -> None:
     # Central ~68% / 32% Split: Large Interactive Map + Nearby Facilities Panel
     map_col, panel_col = st.columns([2.15, 1])
     with map_col:
+        # Prominent one-click Real World Satellite <-> OpenStreetMap switcher
+        sw_cols = st.columns([1.25, 1.45, 1.15, 0.95])
+        view_buttons = [
+            ("OpenStreetMap", "🗺️ OpenStreetMap", "mv_osm"),
+            ("Real World Satellite", "🛰️ Real World", "mv_sat"),
+            ("Clean Street", "🧭 Clean Street", "mv_clean"),
+            ("Terrain", "⛰️ Terrain", "mv_topo"),
+        ]
+        for col_obj, (view_key, view_label, btn_key) in zip(sw_cols, view_buttons):
+            with col_obj:
+                if st.button(
+                    view_label,
+                    key=btn_key,
+                    use_container_width=True,
+                    type="primary" if st.session_state.map_view == view_key else "secondary",
+                ):
+                    st.session_state.map_view = view_key
+                    st.rerun()
+
         fmap = build_folium_map(
             st.session_state.center,
             filtered,
@@ -1950,9 +2026,18 @@ def render_dashboard_page() -> None:
             route_mode=st.session_state.route_mode,
             deliveries=deliveries,
             nearest_ids=nearest_ids,
+            map_view=st.session_state.map_view,
         )
-        st_folium(fmap, height=560, use_container_width=True, returned_objects=[])
+        st_folium(
+            fmap,
+            key=f"bloodlink_map_{st.session_state.map_view.replace(' ', '_')}",
+            height=560,
+            use_container_width=True,
+            returned_objects=[],
+        )
+        active_desc = MAP_VIEW_OPTIONS.get(st.session_state.map_view, {}).get("desc", "")
         st.caption(
+            f"Map View: **{st.session_state.map_view}** ({active_desc}) · "
             "🔴 Emergency · 🟠 Urgent · 🩸 Crimson Blood Bank (green ring = verified stock) · "
             "🏥 Blue Hospital · 🟢 Opt-in Donor (~1.2 km privacy zone) · 📍 Current Location"
         )

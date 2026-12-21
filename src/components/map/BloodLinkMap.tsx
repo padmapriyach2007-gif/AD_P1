@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
-import { AlertTriangle, KeyRound, MapPin, RefreshCw, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Globe2, KeyRound, Map, MapPin, RefreshCw, ShieldAlert } from 'lucide-react';
 import type { BloodFacility, Coordinates } from '../../types/bloodlink';
 import { haversineDistanceKm } from '../../services/geo';
 
@@ -109,6 +109,7 @@ export function BloodLinkMap({
   const [mapsReady, setMapsReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingAreaCenter, setPendingAreaCenter] = useState<Coordinates | null>(null);
+  const [mapMode, setMapMode] = useState<'roadmap' | 'hybrid' | 'satellite' | 'osm'>('roadmap');
 
   const onSelectRef = useRef(onSelectFacility);
   const onClearRef = useRef(onClearSelection);
@@ -171,6 +172,21 @@ export function BloodLinkMap({
             minZoom: 2,
           });
 
+          // Register OpenStreetMap tiles as a switchable map layer
+          const osmMapType = new google.maps.ImageMapType({
+            getTileUrl: (coord, z) => {
+              if (!coord || z < 0) return '';
+              const maxTile = 1 << z;
+              if (coord.y < 0 || coord.y >= maxTile) return '';
+              const x = ((coord.x % maxTile) + maxTile) % maxTile;
+              return `https://tile.openstreetmap.org/${z}/${x}/${coord.y}.png`;
+            },
+            tileSize: new google.maps.Size(256, 256),
+            name: 'OpenStreetMap',
+            maxZoom: 19,
+          });
+          map.mapTypes.set('osm', osmMapType);
+
           map.addListener('click', (e: google.maps.MapMouseEvent) => {
             if (isPickingRef.current && e.latLng && onPickRef.current) {
               onPickRef.current({ lat: e.latLng.lat(), lng: e.latLng.lng() });
@@ -226,6 +242,13 @@ export function BloodLinkMap({
     map.panTo(center);
     map.setZoom(zoom);
   }, [center, flyTrigger, zoom]);
+
+  // Switch between Google Roadmap, Real World Satellite/Hybrid, and OpenStreetMap
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapsReady) return;
+    map.setMapTypeId(mapMode);
+  }, [mapMode, mapsReady]);
 
   // Blue user location marker
   useEffect(() => {
@@ -354,6 +377,33 @@ export function BloodLinkMap({
   return (
     <>
       <div ref={hostRef} className="google-map-host" aria-label="Google Maps BloodLink AI" />
+
+      <div className="map-view-switcher" role="group" aria-label="Switch map view">
+        <button
+          type="button"
+          className={`mv-btn ${mapMode === 'roadmap' ? 'active' : ''}`}
+          onClick={() => setMapMode('roadmap')}
+        >
+          <Map size={13} />
+          Google
+        </button>
+        <button
+          type="button"
+          className={`mv-btn ${mapMode === 'hybrid' ? 'active' : ''}`}
+          onClick={() => setMapMode('hybrid')}
+        >
+          <Globe2 size={13} />
+          Satellite
+        </button>
+        <button
+          type="button"
+          className={`mv-btn ${mapMode === 'osm' ? 'active' : ''}`}
+          onClick={() => setMapMode('osm')}
+        >
+          <MapPin size={13} />
+          OpenStreetMap
+        </button>
+      </div>
 
       {pendingAreaCenter && (
         <button
