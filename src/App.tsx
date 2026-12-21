@@ -928,8 +928,11 @@ export default function App() {
             patients={multiPatients}
             onPatientsChange={setMultiPatients}
             facilities={facilities}
+            batches={batches}
             donors={authorizedDonors}
+            userCoords={geo.coords ?? mapCenter}
             gpsLabel={locationLabel}
+            isDemo={isDemoMode}
             onNotify={pushToast}
             onSaveAndMatch={(next, navigateToMain) => {
               setSavedRequestDraft(next);

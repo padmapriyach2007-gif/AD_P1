@@ -1,0 +1,287 @@
+/* LifeLink 360 — Blood Bank Finder, Live Inventory & In-App Navigation */
+
+.bf-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bf-card {
+  background: #ffffff;
+  border: 1px solid #f1d4d8;
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: 0 8px 26px rgba(82, 8, 18, 0.12);
+}
+
+.bf-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.bf-head h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #520812;
+}
+
+.bf-sub {
+  margin: 3px 0 0;
+  font-size: 0.84rem;
+  color: #64748b;
+}
+
+.bf-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.bf-bg-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px 10px;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  color: #172554;
+  font-weight: 800;
+  font-size: 1.15rem;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.bf-bg-card:hover {
+  transform: translateY(-2px);
+  border-color: #f87171;
+  background: #fff1f2;
+  color: #c62828;
+}
+
+.bf-bg-card.selected {
+  background: linear-gradient(155deg, #e51b2b 0%, #a80f20 62%, #520812 100%);
+  border-color: #a80f20;
+  color: #ffffff;
+  box-shadow: 0 8px 22px rgba(168, 15, 32, 0.36);
+}
+
+.bf-comp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.bf-comp-pill {
+  padding: 11px 10px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  color: #172554;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+}
+
+.bf-comp-pill:hover { border-color: #f87171; background: #fff1f2; }
+.bf-comp-pill.selected {
+  background: #520812;
+  border-color: #520812;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(82, 8, 18, 0.25);
+}
+
+.bf-units-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.bf-unit-chip {
+  min-width: 44px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #172554;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.bf-unit-chip.selected {
+  background: #c62828;
+  border-color: #c62828;
+  color: #ffffff;
+}
+
+.bf-loc-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #7f1d1d;
+  font-size: 0.82rem;
+}
+
+.bf-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.bf-bank-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.bf-bank-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-left: 5px solid #94a3b8;
+  border-radius: 16px;
+  padding: 15px 16px;
+  box-shadow: 0 3px 14px rgba(15, 23, 42, 0.05);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.bf-bank-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.1);
+}
+
+.bf-bank-card.best-match {
+  border-left-color: #059669;
+  background: linear-gradient(155deg, #f0fdf4 0%, #ffffff 48%);
+}
+
+.bf-bank-card.partial {
+  border-left-color: #d97706;
+}
+
+.bf-bank-card.unavailable {
+  border-left-color: #c62828;
+}
+
+.bf-bank-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.bf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.bf-badge-best { background: #dcfce7; color: #166534; }
+.bf-badge-partial { background: #fef3c7; color: #92400e; }
+.bf-badge-call { background: #f1f5f9; color: #475569; }
+.bf-badge-verified { background: #e0e7ff; color: #172554; }
+.bf-badge-dist { background: #fef2f2; color: #991b1b; }
+
+.bf-bank-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #172554;
+}
+
+.bf-bank-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 0.76rem;
+}
+
+.bf-bank-stats span { display: block; color: #64748b; font-size: 0.68rem; }
+.bf-bank-stats strong { color: #0f172a; font-size: 0.86rem; }
+
+.bf-bank-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.bf-map-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.bf-route-svg-wrap {
+  background: #0f172a;
+  border-radius: 16px;
+  padding: 12px;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #e2e8f0;
+}
+
+.bf-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.bf-step-item {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.78rem;
+  color: #1f2937;
+}
+
+.bf-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .bf-bank-grid, .bf-map-shell, .bf-comp-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .bf-bg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bf-bank-actions, .bf-bank-stats, .bf-detail-grid { grid-template-columns: 1fr; }
+}

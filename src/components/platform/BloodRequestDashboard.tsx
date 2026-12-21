@@ -13,7 +13,6 @@ import {
   Phone,
   Plus,
   Save,
-  ShieldCheck,
   Sparkles,
   Trash2,
   Users,
@@ -22,9 +21,11 @@ import {
   BLOOD_GROUPS,
   type BloodFacility,
   type BloodGroup,
+  type Coordinates,
   type PublicDonorMarker,
 } from '../../types/bloodlink';
-import type { SavedBloodRequestDraft } from '../../types/platform';
+import type { InventoryBatch, SavedBloodRequestDraft } from '../../types/platform';
+import { BloodBankFinder } from './BloodBankFinder';
 import {
   COUNTRY_CODES,
   EMERGENCY_LEVEL_META,
@@ -43,8 +44,11 @@ interface BloodRequestDashboardProps {
   patients: PatientRequestRecord[];
   onPatientsChange: (next: PatientRequestRecord[]) => void;
   facilities: BloodFacility[];
+  batches: InventoryBatch[];
   donors: PublicDonorMarker[];
+  userCoords: Coordinates | null;
   gpsLabel: string | null;
+  isDemo: boolean;
   onSaveAndMatch: (next: SavedBloodRequestDraft, navigateToMain: boolean) => void;
   onRegisterQuickDonor: (payload: {
     fullName: string;
@@ -178,10 +182,12 @@ export function BloodRequestDashboard({
   patients,
   onPatientsChange,
   facilities,
+  batches,
   donors,
+  userCoords,
   gpsLabel,
+  isDemo,
   onSaveAndMatch,
-  onRegisterQuickDonor,
   onNotify,
 }: BloodRequestDashboardProps) {
   const [activeWorkspace, setActiveWorkspace] = useState<'none' | 'request' | 'donor'>('none');
@@ -190,15 +196,6 @@ export function BloodRequestDashboard({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
-
-  // Quick Donor form state
-  const [donorName, setDonorName] = useState('');
-  const [donorBg, setDonorBg] = useState<BloodGroup>('O+');
-  const [donorPhone, setDonorPhone] = useState('');
-  const [donorAvail, setDonorAvail] = useState<'Available' | 'Unavailable'>('Available');
-  const [contactMethod, setContactMethod] = useState('Phone Call');
-  const [donorConsent, setDonorConsent] = useState(false);
-  const [donorMsg, setDonorMsg] = useState<string | null>(null);
 
   const selectedPatient = useMemo(
     () => patients.find((p) => p.id === activePatientId) ?? patients[0],
@@ -327,26 +324,6 @@ export function BloodRequestDashboard({
     );
   };
 
-  const handleQuickDonorSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!donorName.trim() || donorPhone.replace(/\D/g, '').length < 6) {
-      setDonorMsg('Please enter your name and a valid contact number.');
-      return;
-    }
-    if (!donorConsent) {
-      setDonorMsg('Please confirm consent before saving your preferences.');
-      return;
-    }
-    onRegisterQuickDonor({
-      fullName: donorName.trim(),
-      bloodGroup: donorBg,
-      phone: donorPhone.trim(),
-      available: donorAvail === 'Available',
-      preferredContactMethod: contactMethod,
-    });
-    setDonorMsg('Quick donor profile saved! You can switch to Request Blood or go back.');
-  };
-
   // Consolidated Summary Metrics
   const summary = useMemo(() => {
     const totalUnits = patients.reduce((s, p) => s + (Number(p.unitsNeeded) || 0), 0);
@@ -466,8 +443,8 @@ export function BloodRequestDashboard({
               </button>
               <span className="ll-ws-active-pill">
                 {activeWorkspace === 'request'
-                  ? `MULTI-PATIENT REQUEST WORKSPACE (${patients.length})`
-                  : 'QUICK DONOR WORKSPACE'}
+                  ? 'BLOOD BANK FINDER & NAVIGATION'
+                  : `QUICK DONOR WORKSPACE (${patients.length})`}
               </span>
             </div>
 
@@ -940,63 +917,14 @@ export function BloodRequestDashboard({
                 )}
               </div>
             ) : (
-              <div className="ll-card ll-req-shell">
-                <form onSubmit={handleQuickDonorSubmit} className="ll-stack-sm">
-                  <p className="ll-muted" style={{ fontSize: '0.82rem' }}>
-                    <ShieldCheck size={14} style={{ verticalAlign: '-2px' }} /> Minimal donor details only — no full address, date of birth, or government ID required.
-                  </p>
-                  <div className="ll-bg-select-grid">
-                    {BLOOD_GROUPS.map((bg) => (
-                      <button
-                        key={bg}
-                        type="button"
-                        className={`ll-bg-card ${donorBg === bg ? 'active' : ''}`}
-                        onClick={() => setDonorBg(bg)}
-                      >
-                        <Droplets size={15} />
-                        <span>{bg}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="ll-form-grid">
-                    <label className="ll-field">
-                      <span>Donor Name *</span>
-                      <input className="ll-input" value={donorName} onChange={(e) => setDonorName(e.target.value)} placeholder="First name or initials" />
-                    </label>
-                    <label className="ll-field">
-                      <span>Contact Number *</span>
-                      <input className="ll-input" value={donorPhone} onChange={(e) => setDonorPhone(e.target.value)} placeholder="+91 / +1 / +44 ..." />
-                    </label>
-                    <label className="ll-field">
-                      <span>Availability Status</span>
-                      <select className="ll-input" value={donorAvail} onChange={(e) => setDonorAvail(e.target.value as 'Available' | 'Unavailable')}>
-                        <option value="Available">Available</option>
-                        <option value="Unavailable">Unavailable</option>
-                      </select>
-                    </label>
-                  </div>
-                  <label className="ll-field">
-                    <span>Preferred Contact Method</span>
-                    <select className="ll-input" value={contactMethod} onChange={(e) => setContactMethod(e.target.value)}>
-                      <option value="Phone Call">Phone Call</option>
-                      <option value="SMS">SMS</option>
-                      <option value="WhatsApp">WhatsApp</option>
-                      <option value="Email">Email</option>
-                    </select>
-                  </label>
-                  <label className="ll-check-inline">
-                    <input type="checkbox" checked={donorConsent} onChange={(e) => setDonorConsent(e.target.checked)} />
-                    I consent to share my contact preference &amp; approximate location for matching emergency requests.
-                  </label>
-                  {donorMsg && <div className="ll-alert-ok">{donorMsg}</div>}
-                  <div className="mp-action-bar">
-                    <button type="submit" className="mp-glossy-btn">Register as Quick Donor</button>
-                    <button type="button" className="mp-glossy-secondary" onClick={() => setActiveWorkspace('donor')}>
-                      Switch to Request Blood
-                    </button>
-                  </div>
-                </form>
-              </div>
+              <BloodBankFinder
+                facilities={facilities}
+                batches={batches}
+                userCoords={userCoords}
+                gpsLabel={gpsLabel}
+                isDemo={isDemo}
+                onRequestDonorNetwork={() => setActiveWorkspace('donor')}
+              />
             )}
           </div>
         )}

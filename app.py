@@ -863,12 +863,14 @@ def fetch_osrm_routes(
     start_lng: float,
     end_lat: float,
     end_lng: float,
+    profile: str = "driving",
 ) -> dict[str, Any] | None:
     """Calculate real road-network routes, clearly separating shortest distance vs fastest time."""
+    osrm_profile = "foot" if profile == "walking" else "driving"
     coords = f"{start_lng:.5f},{start_lat:.5f};{end_lng:.5f},{end_lat:.5f}"
     try:
         r = requests.get(
-            f"{OSRM_BASE}/route/v1/driving/{coords}",
+            f"{OSRM_BASE}/route/v1/{osrm_profile}/{coords}",
             params={
                 "overview": "full",
                 "geometries": "geojson",
@@ -1201,6 +1203,15 @@ def init_state() -> None:
         "req_blood_group": "O+",
         "quick_donor_bg": "O+",
         "ai_match_results": None,
+        "finder_step": "select",
+        "finder_blood_group": "O+",
+        "finder_component": "Whole Blood",
+        "finder_units": 2,
+        "finder_radius_km": 25,
+        "finder_sort": "Best Match",
+        "finder_selected_bank_id": None,
+        "finder_travel_mode": "driving",
+        "finder_route_bundle": None,
         "patient_requests": [
             {
                 "id": "PT-INIT-1",
@@ -2130,16 +2141,381 @@ def render_blood_request_dashboard() -> None:
             st.session_state.intake_workspace = "none"
             st.rerun()
     with top_b2:
-        ws_label = "REQUEST BLOOD WORKSPACE" if ws == "request" else "QUICK DONOR WORKSPACE"
+        ws_label = "BLOOD BANK FINDER & NAVIGATION" if ws == "request" else "QUICK DONOR WORKSPACE"
         st.markdown(
             f'<div style="text-align:right;"><span class="bl-badge blood" style="letter-spacing:0.08em;">{ws_label}</span></div>',
             unsafe_allow_html=True,
         )
 
     if ws == "request":
-        _render_quick_request_form(facilities, standalone=True, mode="donor")
+        _render_blood_bank_finder()
     else:
         _render_multi_patient_request_workspace(facilities)
+
+
+def _render_blood_bank_finder() -> None:
+    """LifeLink 360 Blood Bank Finder, Live Inventory & In-App Navigation inside Request Blood."""
+    st.markdown(
+        """
+        <style>
+        .block-container div.stButton > button[kind="primary"] {
+            position: relative !important;
+            overflow: hidden !important;
+            border-radius: 13px !important;
+            font-weight: 800 !important;
+            color: #FFFFFF !important;
+            border: 1px solid rgba(255, 205, 210, 0.44) !important;
+            background: linear-gradient(180deg, #E51B2B 0%, #A80F20 58%, #520812 100%) !important;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), inset 0 -3px 6px rgba(0,0,0,0.28), 0 8px 22px rgba(168,15,32,0.42) !important;
+            transition: transform 220ms ease, filter 220ms ease !important;
+        }
+        .block-container div.stButton > button[kind="primary"]:hover {
+            transform: translateY(-2px) !important;
+            filter: brightness(1.08) !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    step = st.session_state.get("finder_step", "select")
+    bg = str(st.session_state.get("finder_blood_group", "O+"))
+    comp = str(st.session_state.get("finder_component", "Whole Blood"))
+    units = int(st.session_state.get("finder_units", 2))
+    radius_km = int(st.session_state.get("finder_radius_km", 25))
+    center = st.session_state.center
+    facilities: list[dict[str, Any]] = st.session_state.facilities
+
+    # ---------------- STEP 1: Blood Selection Screen ----------------
+    if step == "select":
+        with st.container(border=True):
+            st.markdown("### Select Blood Group & Component")
+            st.caption("Simple, fast search — discover nearby blood banks by stock availability, road distance, and navigate inside the app.")
+
+            st.markdown("**1. Choose Blood Group**")
+            row1 = st.columns(4)
+            row2 = st.columns(4)
+            for idx, g in enumerate(BLOOD_GROUPS):
+                col = row1[idx] if idx < 4 else row2[idx - 4]
+                if col.button(
+                    f"🩸 {g}",
+                    key=f"bf_bg_{g}",
+                    type="primary" if bg == g else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.finder_blood_group = g
+                    st.rerun()
+
+            st.markdown("**2. Select Blood Component**")
+            comp_opts = ["Whole Blood", "Packed Red Blood Cells (PRBC)", "Platelets", "Plasma"]
+            comp_cols = st.columns(4)
+            for idx, cname in enumerate(comp_opts):
+                if comp_cols[idx].button(
+                    cname,
+                    key=f"bf_comp_{idx}",
+                    type="primary" if comp == cname else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.finder_component = cname
+                    st.rerun()
+
+            st.markdown("**3. Units Required**")
+            u_cols = st.columns([0.8, 0.8, 0.8, 0.8, 0.8, 1.5])
+            for idx, q_u in enumerate([1, 2, 3, 4, 5]):
+                if u_cols[idx].button(
+                    str(q_u),
+                    key=f"bf_u_{q_u}",
+                    type="primary" if units == q_u else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.finder_units = q_u
+                    st.rerun()
+            custom_u = u_cols[5].number_input(
+                "Custom units",
+                min_value=1,
+                max_value=50,
+                value=units,
+                label_visibility="collapsed",
+                key="bf_custom_units",
+            )
+            st.session_state.finder_units = int(custom_u)
+
+            st.markdown("**4. Starting Location**")
+            if center:
+                st.success(f"📍 Using current location: **{st.session_state.location_label or f'{center[0]:.4f}, {center[1]:.4f}'}**")
+            else:
+                l_in, l_btn = st.columns([3, 1.2])
+                loc_q = l_in.text_input(
+                    "Search starting city or address",
+                    placeholder="Enter city, area, or hospital (when browser GPS is unavailable)...",
+                    label_visibility="collapsed",
+                    key="bf_start_query",
+                )
+                if l_btn.button("Set Location", key="bf_set_loc", use_container_width=True) and loc_q.strip():
+                    geo = geocode_query(loc_q.strip())
+                    if geo:
+                        st.session_state.center = (geo["lat"], geo["lng"])
+                        st.session_state.location_label = geo["label"]
+                        st.rerun()
+                    else:
+                        st.error("Could not find that location. Try adding a city or country name.")
+
+            if st.button("🔍 Find Nearby Blood Banks", key="bf_find_banks", type="primary", use_container_width=True):
+                if st.session_state.center:
+                    lat, lng = st.session_state.center
+                    with st.spinner("Searching nearby blood banks & road distances..."):
+                        res = discover_facilities(lat, lng, radius_km, auto_expand=True, blood_group=bg)
+                    st.session_state.facilities = res["facilities"]
+                    st.session_state.effective_radius_km = res["effectiveRadiusKm"]
+                    st.session_state.data_source = res.get("source", "Live API")
+                st.session_state.finder_step = "results"
+                st.rerun()
+        return
+
+    # Build honest blood bank list (never fabricate stock!)
+    banks: list[dict[str, Any]] = []
+    for f in facilities:
+        if f.get("kind") == "hospital":
+            continue
+        compat_units = int(f.get("compatibleUnitsAvailable") or 0) if f.get("hasCompatibleVerifiedStock") else 0
+        dist_km = _safe_float(f.get("distanceKm"), 0.0)
+        dur_sec = _safe_float(f.get("durationSeconds"), 0.0) if f.get("durationSeconds") else (dist_km / 26.0 * 3600.0)
+        banks.append(
+            {
+                **f,
+                "availUnits": compat_units,
+                "roadKm": dist_km,
+                "estMin": max(2, int(round(dur_sec / 60.0))),
+                "verifiedFlag": bool(f.get("isRegistered") or f.get("inventoryState") == "verified"),
+            }
+        )
+
+    # ---------------- STEP 2: Blood Bank Results & Filters ----------------
+    if step == "results":
+        h1, h2 = st.columns([3, 1.2], vertical_alignment="center")
+        h1.markdown(f"### Blood Banks — {bg} · {comp} ({units} unit(s))")
+        if h2.button("← Change Selection", key="bf_back_select", use_container_width=True):
+            st.session_state.finder_step = "select"
+            st.rerun()
+
+        # Manual location change / refresh bar
+        lc1, lc2, lc3 = st.columns([2.6, 1.1, 1.1])
+        new_loc = lc1.text_input(
+            "Starting location",
+            value=st.session_state.location_label or "",
+            placeholder="Search city or address to change starting location...",
+            label_visibility="collapsed",
+            key="bf_res_loc_q",
+        )
+        if lc2.button("Update Location", key="bf_upd_loc", use_container_width=True) and new_loc.strip():
+            geo = geocode_query(new_loc.strip())
+            if geo:
+                st.session_state.center = (geo["lat"], geo["lng"])
+                st.session_state.location_label = geo["label"]
+                with st.spinner("Refreshing blood banks & road distances..."):
+                    res = discover_facilities(geo["lat"], geo["lng"], radius_km, auto_expand=True, blood_group=bg)
+                st.session_state.facilities = res["facilities"]
+                st.rerun()
+        if lc3.button("Refresh GPS", key="bf_ref_gps", use_container_width=True):
+            if st.session_state.center:
+                lat, lng = st.session_state.center
+                with st.spinner("Refreshing nearby blood banks..."):
+                    res = discover_facilities(lat, lng, radius_km, auto_expand=True, blood_group=bg)
+                st.session_state.facilities = res["facilities"]
+                st.rerun()
+
+        # Sort & Filter controls
+        f1, f2, f3, f4, f5 = st.columns([1.6, 1, 1, 0.9, 0.9])
+        sort_choice = f1.selectbox(
+            "Sort",
+            ["Best Match", "Highest available stock", "Nearest blood bank", "Shortest estimated travel time", "Recently updated stock"],
+            key="bf_sort_sel",
+        )
+        radius_sel = f2.selectbox("Radius", [2, 5, 10, 25, 50], index=3, format_func=lambda r: f"{r} km", key="bf_rad_sel")
+        min_units_sel = f3.selectbox("Min stock", [0, 1, units], format_func=lambda u: "Any" if u == 0 else f"{u}+ units", key="bf_min_sel")
+        only_open = f4.checkbox("Open now", key="bf_open_chk")
+        only_verified = f5.checkbox("Verified", key="bf_ver_chk")
+        st.session_state.finder_radius_km = int(radius_sel)
+
+        filtered = [
+            b
+            for b in banks
+            if b["roadKm"] <= radius_sel
+            and b["availUnits"] >= min_units_sel
+            and (not only_open or b.get("openNow") is True)
+            and (not only_verified or b["verifiedFlag"])
+        ]
+
+        def _best_score(b: dict[str, Any]) -> float:
+            score = 1000.0 if b["availUnits"] >= units else (400.0 + b["availUnits"] * 20.0 if b["availUnits"] > 0 else 0.0)
+            if b["verifiedFlag"]:
+                score += 80.0
+            score -= b["roadKm"] * 12.0 + b["estMin"] * 2.0
+            return score
+
+        if sort_choice == "Highest available stock":
+            filtered.sort(key=lambda b: -b["availUnits"])
+        elif sort_choice == "Nearest blood bank":
+            filtered.sort(key=lambda b: b["roadKm"])
+        elif sort_choice == "Shortest estimated travel time":
+            filtered.sort(key=lambda b: b["estMin"])
+        elif sort_choice == "Recently updated stock":
+            filtered.sort(key=lambda b: str(b.get("lastInventoryUpdatedAt") or ""), reverse=True)
+        else:
+            filtered.sort(key=_best_score, reverse=True)
+
+        if not st.session_state.center:
+            st.info("Enter a starting city, area, or hospital above to retrieve real nearby blood banks and calculate road routes.")
+            return
+
+        sufficient = [b for b in filtered if b["availUnits"] >= units]
+        partial = [b for b in filtered if 0 < b["availUnits"] < units]
+        unverified = [b for b in filtered if b["availUnits"] == 0]
+
+        if not sufficient:
+            st.warning(
+                f"No nearby registered blood bank confirms {units}+ verified unit(s) of **{bg} {comp}** yet. "
+                "Showing real nearby blood banks below to call ahead, or switch to the Emergency Donor Network."
+            )
+            if st.button("Open Emergency Donor Network", key="bf_open_donor_alt"):
+                st.session_state.intake_workspace = "donor"
+                st.rerun()
+
+        def _draw_cards(group_title: str, items: list[dict[str, Any]], tag_first: bool = False) -> None:
+            if not items:
+                return
+            st.markdown(f"#### {group_title} ({len(items)})")
+            for idx, b in enumerate(items):
+                best_tag = " · ⭐ Best Match" if (tag_first and idx == 0) else ""
+                status_txt = "Available" if b["availUnits"] >= units else ("Partial Stock" if b["availUnits"] > 0 else "Call to confirm")
+                phone_txt = b.get("phone") or "Unavailable"
+                open_txt = "Open now" if b.get("openNow") is True else ("Closed" if b.get("openNow") is False else "Hours unverified")
+                with st.container(border=True):
+                    st.markdown(f"**{b['name']}**{best_tag} · `{status_txt}`")
+                    st.caption(
+                        f"📍 {b.get('address') or 'Address unavailable'} · "
+                        f"🩸 {bg} ({comp}): **{b['availUnits']} u** · "
+                        f"🛣️ **{format_distance(b['roadKm'])}** road · ~**{b['estMin']} min** est. · "
+                        f"🕒 {open_txt} · 📞 {phone_txt}"
+                    )
+                    bc1, bc2, bc3 = st.columns(3)
+                    if bc1.button("View Details", key=f"bf_det_{b['id']}", use_container_width=True):
+                        st.session_state.finder_selected_bank_id = b["id"]
+                        st.session_state.finder_step = "details"
+                        st.rerun()
+                    if b.get("phone"):
+                        bc2.link_button("📞 Call Blood Bank", f"tel:{b['phone']}", use_container_width=True)
+                    else:
+                        bc2.button("No Phone", key=f"bf_noph_{b['id']}", disabled=True, use_container_width=True)
+                    if bc3.button("🧭 Navigate", key=f"bf_nav_{b['id']}", type="primary", use_container_width=True):
+                        st.session_state.finder_selected_bank_id = b["id"]
+                        if st.session_state.center:
+                            st.session_state.finder_route_bundle = fetch_osrm_routes(
+                                st.session_state.center[0],
+                                st.session_state.center[1],
+                                b["coords"]["lat"],
+                                b["coords"]["lng"],
+                                profile=st.session_state.get("finder_travel_mode", "driving"),
+                            )
+                        st.session_state.finder_step = "navigate"
+                        st.rerun()
+
+        _draw_cards("Sufficient Verified Stock", sufficient, tag_first=True)
+        _draw_cards("Partial Availability", partial)
+        _draw_cards("Nearby Blood Banks — Verify Stock by Phone", unverified)
+        return
+
+    selected_bank = next((b for b in banks if b["id"] == st.session_state.get("finder_selected_bank_id")), banks[0] if banks else None)
+    if not selected_bank:
+        st.info("No blood bank selected.")
+        if st.button("← Back to Blood Banks", key="bf_empty_back"):
+            st.session_state.finder_step = "results"
+            st.rerun()
+        return
+
+    # ---------------- STEP 3: Blood Bank Details Page ----------------
+    if step == "details":
+        d1, d2 = st.columns([3, 1.2], vertical_alignment="center")
+        d1.markdown(f"### {selected_bank['name']}")
+        if d2.button("← Back to Blood Banks", key="bf_det_back", use_container_width=True):
+            st.session_state.finder_step = "results"
+            st.rerun()
+
+        with st.container(border=True):
+            st.write(f"**Address:** {selected_bank.get('address') or 'Unavailable'}")
+            st.write(f"**Contact:** {selected_bank.get('phone') or 'Unavailable'}")
+            st.write(f"**Operating Hours:** {'Open now' if selected_bank.get('openNow') is True else ('Closed' if selected_bank.get('openNow') is False else 'Call to confirm')}")
+            st.write(f"**Verification:** {'Verified Blood Bank' if selected_bank['verifiedFlag'] else 'Not yet registered / unverified'}")
+            st.write(f"**Road Distance:** {format_distance(selected_bank['roadKm'])} · **Est. Travel Time:** ~{selected_bank['estMin']} min")
+            st.write(f"**Selected Stock ({bg} · {comp}):** {selected_bank['availUnits']} verified unit(s)" if selected_bank["availUnits"] > 0 else "**Inventory:** Unavailable — call blood bank directly to verify live stock.")
+            if selected_bank.get("lastInventoryUpdatedAt"):
+                st.caption(f"Last inventory update: {_format_updated_at(selected_bank.get('lastInventoryUpdatedAt'))}")
+
+            ac1, ac2 = st.columns(2)
+            if selected_bank.get("phone"):
+                ac1.link_button("📞 Call Blood Bank", f"tel:{selected_bank['phone']}", use_container_width=True)
+            if ac2.button("🧭 Navigate In-App", key="bf_det_nav", type="primary", use_container_width=True):
+                if st.session_state.center:
+                    st.session_state.finder_route_bundle = fetch_osrm_routes(
+                        st.session_state.center[0],
+                        st.session_state.center[1],
+                        selected_bank["coords"]["lat"],
+                        selected_bank["coords"]["lng"],
+                        profile=st.session_state.get("finder_travel_mode", "driving"),
+                    )
+                st.session_state.finder_step = "navigate"
+                st.rerun()
+        return
+
+    # ---------------- STEP 4: Integrated In-App Map & Navigation ----------------
+    n1, n2 = st.columns([3, 1.2], vertical_alignment="center")
+    n1.markdown(f"### In-App Navigation → {selected_bank['name']}")
+    if n2.button("← Back to Blood Banks", key="bf_nav_back", use_container_width=True):
+        st.session_state.finder_step = "results"
+        st.rerun()
+
+    mc1, mc2, mc3 = st.columns([1.4, 1.2, 1.4])
+    mode_sel = mc1.radio("Travel Mode", ["driving", "walking"], horizontal=True, index=0 if st.session_state.get("finder_travel_mode", "driving") == "driving" else 1, key="bf_mode_radio")
+    st.session_state.finder_travel_mode = mode_sel
+    if mc2.button("Recalculate Route", key="bf_recalc", type="primary", use_container_width=True) and st.session_state.center:
+        st.session_state.finder_route_bundle = fetch_osrm_routes(
+            st.session_state.center[0],
+            st.session_state.center[1],
+            selected_bank["coords"]["lat"],
+            selected_bank["coords"]["lng"],
+            profile=mode_sel,
+        )
+        st.rerun()
+    ext_dir = directions_url(
+        selected_bank["coords"]["lat"],
+        selected_bank["coords"]["lng"],
+        st.session_state.center[0] if st.session_state.center else None,
+        st.session_state.center[1] if st.session_state.center else None,
+        selected_bank.get("placeId"),
+    )
+    mc3.link_button("Open in Google Maps ↗", ext_dir, use_container_width=True)
+
+    bundle = st.session_state.get("finder_route_bundle")
+    fmap = build_folium_map(
+        st.session_state.center,
+        banks,
+        route_bundle=bundle,
+        route_mode="shortest",
+        nearest_ids={selected_bank["id"]},
+        map_view=st.session_state.map_view,
+    )
+    st_folium(fmap, key=f"bf_nav_map_{selected_bank['id']}_{mode_sel}", height=500, use_container_width=True, returned_objects=[])
+
+    if bundle and bundle.get("routes"):
+        rt = bundle["routes"][bundle["shortestIndex"]]
+        rm1, rm2, rm3 = st.columns(3)
+        rm1.metric("Actual Road Distance", format_distance(rt["distanceKm"]))
+        rm2.metric("Estimated Travel Time", rt["durationText"], "Not guaranteed ETA")
+        rm3.metric("Alternatives Found", str(len(bundle["routes"])))
+        if rt.get("steps"):
+            with st.expander("Turn-by-Turn Directions", expanded=True):
+                for s_idx, s_txt in enumerate(rt["steps"], start=1):
+                    st.write(f"{s_idx}. {s_txt}")
 
 
 def _patient_missing_fields(p: dict[str, Any]) -> list[str]:
