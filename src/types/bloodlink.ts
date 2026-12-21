@@ -197,3 +197,56 @@ export interface RegisteredBloodBank {
   verified: boolean;
   updated_at: string;
 }
+
+export type TrafficCondition = 'NORMAL' | 'MODERATE' | 'HEAVY' | 'UNKNOWN';
+
+export interface RouteOption {
+  index: number;
+  label: string;
+  distanceKm: number;
+  durationSeconds: number;
+  durationText: string;
+  staticDurationSeconds: number | null;
+  trafficCondition: TrafficCondition;
+  encodedPolyline: string;
+  coordinates: Coordinates[];
+  steps: string[];
+}
+
+export interface ActiveRouteBundle {
+  originLabel: string;
+  destinationLabel: string;
+  origin: Coordinates;
+  destination: Coordinates;
+  routes: RouteOption[];
+  fastestIndex: number;
+  shortestIndex: number;
+  selectedIndex: number;
+}
+
+export interface PublicDonorMarker {
+  id: string;
+  bloodGroup: BloodGroup;
+  approximateCoords: Coordinates;
+  approxRadiusMeters: number;
+  distanceKm: number;
+  eligibleNow: boolean;
+}
+
+export type DeliveryStatus = 'Accepted' | 'Picked Up' | 'In Transit' | 'Arrived';
+
+export interface LiveDeliveryItem {
+  id: string;
+  requestId: string;
+  courierName: string;
+  status: DeliveryStatus;
+  originLat: number;
+  originLng: number;
+  destLat: number;
+  destLng: number;
+  currentLat: number | null;
+  currentLng: number | null;
+  remainingDistanceKm: number | null;
+  etaSeconds: number | null;
+  updatedAt: string;
+}

@@ -2951,3 +2951,36 @@ body {
     font-size: 0.69rem;
   }
 }
+
+/* Route summary card & orange/purple marker legend dots */
+.legend-dot.orange {
+  background: #ea580c;
+}
+
+.legend-dot.purple {
+  background: #7c3aed;
+}
+
+.route-float-card {
+  position: absolute;
+  left: 16px;
+  bottom: 118px;
+  z-index: 465;
+  width: min(390px, calc(100vw - 32px));
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(220, 38, 38, 0.22);
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 14px 36px rgba(23, 35, 55, 0.16);
+}
+
+@media (max-width: 767px) {
+  .route-float-card {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    bottom: 92px;
+  }
+}

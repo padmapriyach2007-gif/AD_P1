@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Crosshair, Loader2, RefreshCw } from 'lucide-react';
 import type {
+  ActiveRouteBundle,
   BackendHealth,
   BloodFacility,
   BloodGroup,
@@ -8,19 +9,24 @@ import type {
   DonationRecord,
   DonorProfile,
   EmergencyRequest,
+  LiveDeliveryItem,
   MapFilterCategory,
   NavTab,
   NotificationItem,
   PlaceSuggestion,
+  PublicDonorMarker,
   RequestResponseItem,
   RequestStatus,
   ToastMessage,
   UserProfile,
 } from './types/bloodlink';
 import {
+  computeRoutesApi,
   createEmergencyRequestApi,
   fetchBackendHealth,
   fetchEmergencyRequestsApi,
+  fetchLiveDeliveriesApi,
+  fetchNearbyDonorsApi,
   fetchNearbyFacilitiesApi,
   fetchPlaceDetailsApi,
   fetchRegisteredDonorCountApi,
@@ -132,6 +138,9 @@ export default function App() {
 
   const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null);
   const [donorNetworkCount, setDonorNetworkCount] = useState<number>(0);
+  const [authorizedDonors, setAuthorizedDonors] = useState<PublicDonorMarker[]>([]);
+  const [liveDeliveries, setLiveDeliveries] = useState<LiveDeliveryItem[]>([]);
+  const [activeRoute, setActiveRoute] = useState<ActiveRouteBundle | null>(null);
 
   const [detailsFacility, setDetailsFacility] = useState<BloodFacility | null>(null);
   const [requestModalOpen, setRequestModalOpen] = useState(false);
@@ -193,6 +202,9 @@ export default function App() {
             .catch(() => {});
           fetchRegisteredDonorCountApi()
             .then(setDonorNetworkCount)
+            .catch(() => {});
+          fetchLiveDeliveriesApi()
+            .then(setLiveDeliveries)
             .catch(() => {});
         }
       })
@@ -309,11 +321,22 @@ export default function App() {
       });
     };
 
+    const onTrackingUpdated = (dlv: LiveDeliveryItem) => {
+      setLiveDeliveries((prev) => {
+        const exists = prev.some((item) => item.id === dlv.id);
+        return exists
+          ? prev.map((item) => (item.id === dlv.id ? dlv : item))
+          : [dlv, ...prev];
+      });
+    };
+
     socket.on('emergency:created', onCreated);
     socket.on('emergency:updated', onUpdated);
     socket.on('emergency:response', onResponse);
     socket.on('inventory:updated', onInventoryUpdated);
     socket.on('donor:notification', onDonorAlert);
+    socket.on('tracking:started', onTrackingUpdated);
+    socket.on('tracking:updated', onTrackingUpdated);
 
     if (donorProfile.donorId) {
       socket.emit('join:donor', donorProfile.donorId);
@@ -325,6 +348,8 @@ export default function App() {
       socket.off('emergency:response', onResponse);
       socket.off('inventory:updated', onInventoryUpdated);
       socket.off('donor:notification', onDonorAlert);
+      socket.off('tracking:started', onTrackingUpdated);
+      socket.off('tracking:updated', onTrackingUpdated);
     };
   }, [addNotification, donorProfile.donorId, loadNearby, mapCenter, pushToast, requestedRadiusKm, selectedBloodGroup, userProfile.emergencyAlerts]);
 
@@ -344,10 +369,50 @@ export default function App() {
   useEffect(() => {
     if (!mapCenter) return;
     void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup);
+    if (backendHealth?.database.connected) {
+      fetchNearbyDonorsApi(mapCenter, requestedRadiusKm, selectedBloodGroup)
+        .then(setAuthorizedDonors)
+        .catch(() => setAuthorizedDonors([]));
+    }
     return () => {
       fetchAbortRef.current?.abort();
     };
-  }, [loadNearby, mapCenter, requestedRadiusKm, selectedBloodGroup]);
+  }, [backendHealth?.database.connected, loadNearby, mapCenter, requestedRadiusKm, selectedBloodGroup]);
+
+  const handleShowFastestRoute = useCallback(
+    async (facility: BloodFacility) => {
+      const origin = geo.coords ?? mapCenter;
+      if (!origin) {
+        pushToast('Origin needed', 'Enable GPS or search a starting location first.', 'warning');
+        return;
+      }
+      try {
+        const res = await computeRoutesApi(origin, facility.coords, true);
+        setActiveRoute({
+          originLabel: geo.coords ? 'Your location' : locationLabel || 'Selected point',
+          destinationLabel: facility.name,
+          origin: res.origin,
+          destination: res.destination,
+          routes: res.routes,
+          fastestIndex: res.fastestIndex,
+          shortestIndex: res.shortestIndex,
+          selectedIndex: res.fastestIndex,
+        });
+        pushToast(
+          'Traffic-aware route ready',
+          `${res.routes[res.fastestIndex]?.durationText} to ${facility.name}`,
+          'success',
+        );
+      } catch (err) {
+        pushToast(
+          'Google Routes API unavailable',
+          err instanceof Error ? err.message : 'Opening Google Maps Directions instead.',
+          'warning',
+        );
+      }
+    },
+    [geo.coords, locationLabel, mapCenter, pushToast],
+  );
 
   const handleUseCurrentLocation = useCallback(
     (silent = false) => {
@@ -646,6 +711,14 @@ export default function App() {
                 zoom={mapZoom}
                 userLocation={geo.coords}
                 facilities={filteredFacilities}
+                emergencyRequests={allRequests}
+                donors={authorizedDonors}
+                deliveries={liveDeliveries}
+                activeRoute={activeRoute}
+                onSelectRouteIndex={(idx) =>
+                  setActiveRoute((prev) => (prev ? { ...prev, selectedIndex: idx } : null))
+                }
+                onClearRoute={() => setActiveRoute(null)}
                 selectedFacilityId={selectedFacility?.id ?? null}
                 onSelectFacility={setSelectedFacility}
                 onClearSelection={() => setSelectedFacility(null)}
@@ -768,6 +841,7 @@ export default function App() {
                   onClose={() => setSelectedFacility(null)}
                   onViewDetails={setDetailsFacility}
                   onRequestHere={(fac) => handleOpenRequestModal(fac)}
+                  onShowFastestRoute={(fac) => void handleShowFastestRoute(fac)}
                 />
               )}
             </div>

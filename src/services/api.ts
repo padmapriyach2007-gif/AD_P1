@@ -261,3 +261,73 @@ export async function updateBloodBankInventoryApi(
     },
   );
 }
+
+export async function computeRoutesApi(
+  origin: Coordinates,
+  destination: Coordinates,
+  alternatives = true,
+) {
+  return requestJson<{
+    origin: Coordinates;
+    destination: Coordinates;
+    routes: import('../types/bloodlink').RouteOption[];
+    fastestIndex: number;
+    shortestIndex: number;
+  }>('/api/routes/compute', {
+    method: 'POST',
+    body: JSON.stringify({ origin, destination, alternatives }),
+  });
+}
+
+export async function recommendBloodBankApi(payload: {
+  hospitalCoords: Coordinates;
+  bloodGroup: BloodGroup;
+  unitsNeeded: number;
+  maxRadiusKm?: number;
+}) {
+  return requestJson<{
+    recommended: {
+      id: string;
+      name: string;
+      address: string;
+      phone: string | null;
+      coords: Coordinates;
+      compatibleUnits: number;
+      distanceKm: number;
+      durationSeconds: number | null;
+      durationText: string | null;
+      trafficCondition: import('../types/bloodlink').TrafficCondition;
+      routes: import('../types/bloodlink').RouteOption[];
+      fastestIndex: number;
+      shortestIndex: number;
+    } | null;
+    message?: string;
+  }>('/api/routes/recommend', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchNearbyDonorsApi(
+  coords: Coordinates,
+  radiusKm: number,
+  bloodGroup?: BloodGroup | null,
+) {
+  const qs = new URLSearchParams({
+    lat: String(coords.lat),
+    lng: String(coords.lng),
+    radiusKm: String(radiusKm),
+  });
+  if (bloodGroup) qs.set('bloodGroup', bloodGroup);
+  const res = await requestJson<{ donors: import('../types/bloodlink').PublicDonorMarker[] }>(
+    `/api/donors/nearby?${qs.toString()}`,
+  );
+  return res.donors ?? [];
+}
+
+export async function fetchLiveDeliveriesApi() {
+  const res = await requestJson<{ deliveries: import('../types/bloodlink').LiveDeliveryItem[] }>(
+    '/api/tracking',
+  );
+  return res.deliveries ?? [];
+}

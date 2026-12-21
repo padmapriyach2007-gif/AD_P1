@@ -18,6 +18,7 @@ interface FacilityCardProps {
   onClose: () => void;
   onViewDetails: (facility: BloodFacility) => void;
   onRequestHere: (facility: BloodFacility) => void;
+  onShowFastestRoute?: (facility: BloodFacility) => void;
 }
 
 export function FacilityCard({
@@ -26,6 +27,7 @@ export function FacilityCard({
   onClose,
   onViewDetails,
   onRequestHere,
+  onShowFastestRoute,
 }: FacilityCardProps) {
   const isBlood = facility.kind !== 'hospital';
   const kindLabel =
@@ -161,15 +163,26 @@ export function FacilityCard({
       </div>
 
       <div className="fc-actions">
-        <a
-          href={buildDirectionsUrl(facility.coords, userLocation, facility.placeId)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-primary"
-        >
-          <Navigation size={15} />
-          Directions
-        </a>
+        {onShowFastestRoute ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onShowFastestRoute(facility)}
+          >
+            <Navigation size={15} />
+            Fastest Route
+          </button>
+        ) : (
+          <a
+            href={buildDirectionsUrl(facility.coords, userLocation, facility.placeId)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-primary"
+          >
+            <Navigation size={15} />
+            Directions
+          </a>
+        )}
         <button
           type="button"
           className="btn btn-secondary"

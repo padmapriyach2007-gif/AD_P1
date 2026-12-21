@@ -9,6 +9,7 @@ import {
 import { sortFacilitiesSmart } from '../dist/services/matching.js';
 import { generateApiKey, hashApiKey, verifyApiKey } from '../dist/middleware/security.js';
 import { coarsenDonorCoords, isValidDeliveryTransition } from '../dist/services/privacy.js';
+import { classifyTrafficLevel, decodePolyline } from '../dist/services/googleRoutes.js';
 
 test('ABO/Rh compatibility matrix handles all 8 blood groups accurately', () => {
   assert.equal(BLOOD_GROUPS.length, 8);
@@ -109,4 +110,18 @@ test('Donor privacy masking coarsens exact coordinates and delivery status trans
   assert.equal(isValidDeliveryTransition('In Transit', 'Arrived'), true);
   assert.equal(isValidDeliveryTransition('Arrived', 'In Transit'), false);
   assert.equal(isValidDeliveryTransition('In Transit', 'Accepted'), false);
+});
+
+test('Google encoded polyline decoder and traffic level classifier work accurately', () => {
+  // Standard Google polyline example: _p~iF~ps|U_ulLnnqC_mqNvxq`@
+  const pts = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+  assert.equal(pts.length, 3);
+  assert.ok(Math.abs(pts[0].lat - 38.5) < 0.01);
+  assert.ok(Math.abs(pts[0].lng - -120.2) < 0.01);
+  assert.ok(Math.abs(pts[2].lat - 43.252) < 0.01);
+
+  assert.equal(classifyTrafficLevel(600, 580), 'NORMAL');
+  assert.equal(classifyTrafficLevel(720, 600), 'MODERATE');
+  assert.equal(classifyTrafficLevel(900, 600), 'HEAVY');
+  assert.equal(classifyTrafficLevel(600, null), 'UNKNOWN');
 });

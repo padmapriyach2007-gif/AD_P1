@@ -13,6 +13,7 @@ import { createBloodBanksRouter } from './routes/bloodBanks.js';
 import { donorsRouter } from './routes/donors.js';
 import { createEmergencyRequestsRouter } from './routes/emergencyRequests.js';
 import { createTrackingRouter } from './routes/tracking.js';
+import { routesRouter } from './routes/routes.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -69,6 +70,7 @@ app.use('/api/blood-banks', createBloodBanksRouter(io));
 app.use('/api/donors', donorsRouter);
 app.use('/api/emergency-requests', createEmergencyRequestsRouter(io));
 app.use('/api/tracking', createTrackingRouter(io));
+app.use('/api/routes', googleProxyLimiter, routesRouter);
 
 app.use(errorHandler);
 
