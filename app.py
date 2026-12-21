@@ -139,8 +139,8 @@ def inject_styles() -> None:
             position: relative;
             z-index: 2;
             max-width: 1320px;
-            margin: 1.5rem auto 2.5rem auto;
-            padding: 1.75rem 2rem 2.75rem 2rem !important;
+            margin: 0.75rem auto 2rem auto;
+            padding: 1.25rem 1.5rem 2rem 1.5rem !important;
             background: rgba(255, 255, 255, 0.95);
             border-radius: 20px;
             box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
@@ -182,74 +182,6 @@ def inject_styles() -> None:
         [data-testid="stSidebar"] h2,
         [data-testid="stSidebar"] h3 {
             color: #fecaca !important;
-        }
-
-        /* Header Bar */
-        .bl-header {
-            position: relative;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            flex-wrap: wrap;
-            padding: 0.9rem 1.25rem;
-            background:
-                radial-gradient(ellipse 60% 120% at 50% 0%, rgba(220, 38, 38, 0.14) 0%, transparent 70%),
-                #ffffff;
-            border: 1px solid #fecaca;
-            border-radius: 14px;
-            box-shadow: 0 4px 18px rgba(220, 38, 38, 0.12);
-            margin-bottom: 1rem;
-        }
-        .bl-brand {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-        .bl-logo {
-            width: 38px;
-            height: 38px;
-            border-radius: 10px;
-            background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #ffffff !important;
-            font-size: 1.1rem;
-            box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35);
-        }
-        .bl-title {
-            font-family: 'Manrope', 'Inter', sans-serif;
-            font-size: 1.18rem;
-            font-weight: 800;
-            color: #1f2937 !important;
-            line-height: 1.15;
-            margin: 0;
-            letter-spacing: -0.02em;
-        }
-        .bl-title span { color: #dc2626 !important; }
-        .bl-sub {
-            font-size: 0.74rem;
-            font-weight: 500;
-            color: #4b5563 !important;
-            margin: 2px 0 0;
-        }
-        .bl-source-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 5px 12px;
-            border-radius: 999px;
-            font-size: 0.73rem;
-            font-weight: 600;
-            background: #ecfdf5;
-            color: #047857 !important;
-            border: 1px solid rgba(4, 120, 87, 0.22);
-        }
-        .bl-source-pill.osm {
-            background: #fef2f2;
-            color: #991b1b !important;
-            border-color: #fecaca;
         }
 
         /* 2b. STAT CARDS — Light background, 4px #dc2626 left border, soft red shadow on hover */
@@ -387,62 +319,6 @@ def inject_styles() -> None:
             margin: 0.5rem 0 0.85rem;
         }
 
-        /* 5. DONOR CIRCULAR LOGO — Soft Crimson Glow + Heartbeat Pulse Animation */
-        .bl-donor-fab-preview {
-            position: relative;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            margin: 0.15rem 0 0.65rem;
-        }
-        .bl-donor-fab-preview::before {
-            content: "";
-            position: absolute;
-            width: 112px;
-            height: 112px;
-            border-radius: 50%;
-            background: radial-gradient(circle, rgba(220, 38, 38, 0.25) 0%, transparent 70%);
-            pointer-events: none;
-        }
-        .bl-donor-circle {
-            position: relative;
-            z-index: 1;
-            width: 72px;
-            height: 72px;
-            border-radius: 50%;
-            border: 3px solid #ffffff;
-            background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
-            box-shadow: 0 8px 22px rgba(220, 38, 38, 0.38), 0 0 0 5px rgba(220, 38, 38, 0.14);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            color: #ffffff !important;
-            font-family: 'Manrope', 'Inter', sans-serif;
-            font-size: 0.58rem;
-            font-weight: 800;
-            letter-spacing: 0.12em;
-            animation: bl-heartbeat 1.5s ease-in-out infinite;
-        }
-        .bl-donor-circle span {
-            color: #ffffff !important;
-        }
-        .bl-donor-caption {
-            font-size: 0.72rem;
-            font-weight: 700;
-            color: #dc2626 !important;
-            margin-top: 4px;
-        }
-
-        @keyframes bl-heartbeat {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.06); }
-        }
-        @media (prefers-reduced-motion: reduce) {
-            .bl-donor-circle { animation: none !important; }
-        }
-
         /* 4. BUTTONS, RADIOS, TABS & INFO BANNERS */
         div.stButton > button[kind="primary"],
         div.stFormSubmitButton > button {
@@ -551,15 +427,8 @@ def inject_styles() -> None:
         @media (max-width: 768px) {
             .block-container {
                 margin: 0.5rem 0.5rem 1.5rem 0.5rem;
-                padding: 1rem 0.9rem 2rem 0.9rem !important;
+                padding: 0.85rem 0.85rem 1.75rem 0.85rem !important;
                 border-radius: 16px;
-            }
-            .bl-header {
-                padding: 0.75rem 0.9rem;
-            }
-            .bl-donor-circle {
-                width: 62px;
-                height: 62px;
             }
             .bl-kpi {
                 padding: 0.8rem 0.85rem;
@@ -1793,73 +1662,6 @@ def main() -> None:
     inject_styles()
 
     backend_health = check_backend_health()
-    active_source_label = (
-        "Google Places + PostgreSQL"
-        if backend_health and backend_health.get("googleMapsServerKeyConfigured")
-        else "Google Places API (New)"
-        if GOOGLE_SERVER_KEY
-        else "OpenStreetMap + OSRM Live"
-    )
-    pill_cls = "bl-source-pill" if ("Google" in active_source_label) else "bl-source-pill osm"
-
-    st.markdown(
-        f"""
-        <div class="bl-header">
-            <div class="bl-brand">
-                <div class="bl-logo">🩸</div>
-                <div>
-                    <p class="bl-title">BloodLink <span>AI</span></p>
-                    <p class="bl-sub">Smart Blood Bank &amp; Emergency Donor Network</p>
-                </div>
-            </div>
-            <div class="{pill_cls}">● {html.escape(active_source_label)}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    nav_cols = st.columns([1.2, 1.2, 1.4, 1.3, 1.1], vertical_alignment="center")
-    with nav_cols[0]:
-        if st.button("🗺️ Dashboard", key="nav_dashboard", use_container_width=True, type="primary" if st.session_state.active_page == "Dashboard" else "secondary"):
-            st.session_state.active_page = "Dashboard"
-            st.rerun()
-    with nav_cols[1]:
-        if st.button("🏥 Blood Banks", key="nav_banks", use_container_width=True, type="primary" if st.session_state.active_page == "Blood Banks" else "secondary"):
-            st.session_state.active_page = "Blood Banks"
-            st.rerun()
-    with nav_cols[2]:
-        st.markdown(
-            """
-            <div class="bl-donor-fab-preview">
-                <div class="bl-donor-circle" style="width:78px;height:78px;border:2.5px solid rgba(255,190,210,0.9);
-                     box-shadow:0 0 24px rgba(255,77,109,0.55),0 8px 22px rgba(220,20,60,0.45);
-                     background:radial-gradient(circle at 30% 25%,#ff3b5c 0%,#dc143c 55%,#9f0b25 100%);">
-                    <svg viewBox="0 0 64 64" width="52" height="52" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                        <circle cx="25.5" cy="18.5" r="8.2" fill="#FFFFFF"/>
-                        <path d="M10.5 47.2C10.5 36.8 17.2 29.8 25.5 29.8C32.4 29.8 38.2 34.4 39.8 41.2C38.4 43.2 37.6 45.4 37.6 47.6C37.6 48.2 37.6 48.8 37.7 49.2H13.8C12 49.2 10.5 48.3 10.5 47.2Z" fill="#FFFFFF"/>
-                        <path d="M25.5 44.5C25.5 44.5 20.4 41.2 20.4 37.8C20.4 36.1 21.8 34.8 23.4 34.8C24.4 34.8 25.1 35.3 25.5 36C25.9 35.3 26.6 34.8 27.6 34.8C29.2 34.8 30.6 36.1 30.6 37.8C30.6 41.2 25.5 44.5 25.5 44.5Z" fill="#DC143C"/>
-                        <path d="M46.2 23.2C46.2 23.2 37.2 34.5 37.2 40.7C37.2 45.8 41.2 49.8 46.2 49.8C51.2 49.8 55.2 45.8 55.2 40.7C55.2 34.5 46.2 23.2 46.2 23.2Z" fill="#FFFFFF" stroke="#DC143C" stroke-width="1.2"/>
-                        <path d="M46.2 35.8V44.4M41.9 40.1H50.5" stroke="#DC143C" stroke-width="3.2" stroke-linecap="round"/>
-                        <path d="M40.6 41.8C40.9 44.2 42.3 46 44.3 46.6" stroke="#DC143C" stroke-width="1.7" stroke-linecap="round"/>
-                    </svg>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if st.button("Open Donor", key="fab_donor_btn", use_container_width=True, type="primary" if st.session_state.active_page == "Donor" else "secondary"):
-            st.session_state.active_page = "Donor"
-            st.rerun()
-    with nav_cols[3]:
-        active_req_count = sum(1 for r in st.session_state.emergency_requests if r.get("status") == "Active")
-        label = f"🚨 Emergency ({active_req_count})" if active_req_count else "🚨 Emergency"
-        if st.button(label, key="nav_emergency", use_container_width=True, type="primary" if st.session_state.active_page == "Emergency" else "secondary"):
-            st.session_state.active_page = "Emergency"
-            st.rerun()
-    with nav_cols[4]:
-        if st.button("⚙️ Status", key="nav_status", use_container_width=True, type="primary" if st.session_state.active_page == "Status" else "secondary"):
-            st.session_state.active_page = "Status"
-            st.rerun()
 
     page = st.session_state.active_page
     if page == "Dashboard":
@@ -1875,75 +1677,13 @@ def main() -> None:
 
 
 def render_dashboard_page() -> None:
-    st.markdown("#### Interactive Live Map & Emergency Blood Tracking")
-
-    # Controls Section
-    s_col1, s_col2, s_col3, s_col4 = st.columns([3.2, 1.15, 1.1, 1.25])
-    with s_col1:
-        query = st.text_input(
-            "Search",
-            key="dash_search_q",
-            placeholder="Search any city, country, hospital, or address worldwide...",
-            label_visibility="collapsed",
-        )
-    with s_col2:
-        radius_km = st.selectbox(
-            "Radius",
-            key="dash_radius",
-            options=[1, 5, 10, 25, 50],
-            index=1,
-            format_func=lambda r: f"Radius: {r} km",
-            label_visibility="collapsed",
-        )
-    with s_col3:
-        search_clicked = st.button("🔍 Search", key="dash_search_btn", use_container_width=True, type="primary")
-    with s_col4:
-        blood_filter = st.selectbox(
-            "Blood group",
-            key="dash_blood_group",
-            options=["All groups", *BLOOD_GROUPS],
-            index=0,
-            label_visibility="collapsed",
-        )
-
+    radius_km = int(st.session_state.effective_radius_km or 5)
+    blood_filter = st.session_state.get("dash_blood_group", "All groups")
     selected_bg = None if blood_filter == "All groups" else blood_filter
 
-    with st.expander("📍 Enter GPS coordinates manually (when browser GPS permission is denied)", expanded=False):
-        c1, c2, c3 = st.columns([1.2, 1.2, 1])
-        lat_in = c1.number_input("Latitude", min_value=-90.0, max_value=90.0, value=0.0, format="%.5f")
-        lng_in = c2.number_input("Longitude", min_value=-180.0, max_value=180.0, value=0.0, format="%.5f")
-        if c3.button("Use GPS Coords", key="use_manual_gps", use_container_width=True):
-            st.session_state.center = (lat_in, lng_in)
-            st.session_state.location_label = reverse_geocode_coords(lat_in, lng_in)
-            with st.spinner("Loading nearby facilities & OSRM road distances..."):
-                res = discover_facilities(lat_in, lng_in, radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
-            st.session_state.facilities = res["facilities"]
-            st.session_state.effective_radius_km = res["effectiveRadiusKm"]
-            st.session_state.expanded_from_km = res["requestedRadiusKm"] if res.get("expanded") else None
-            st.session_state.used_routes_api = res.get("usedRoutesApi", False)
-            st.session_state.data_source = res.get("source", "Live API")
-            st.session_state.active_route = None
-            st.rerun()
-
-    if search_clicked and query.strip():
-        with st.spinner("Locating place worldwide..."):
-            geo = geocode_query(query)
-        if not geo:
-            st.error(f'Could not find "{query.strip()}". Try adding a city or country name.')
-        else:
-            st.session_state.center = (geo["lat"], geo["lng"])
-            st.session_state.location_label = geo["label"]
-            with st.spinner(f"Discovering nearby facilities & road distances near {geo['label']}..."):
-                result = discover_facilities(geo["lat"], geo["lng"], radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
-            st.session_state.facilities = result["facilities"]
-            st.session_state.effective_radius_km = result["effectiveRadiusKm"]
-            st.session_state.expanded_from_km = result["requestedRadiusKm"] if result.get("expanded") else None
-            st.session_state.used_routes_api = result.get("usedRoutesApi", False)
-            st.session_state.data_source = result.get("source", "Live API")
-            st.session_state.active_route = None
-    elif st.session_state.center is not None and search_clicked:
+    if st.session_state.center is not None and not st.session_state.facilities:
         lat, lng = st.session_state.center
-        with st.spinner("Refreshing nearby facilities & road distances..."):
+        with st.spinner("Discovering nearby facilities & road distances..."):
             result = discover_facilities(lat, lng, radius_km, auto_expand=radius_km <= 10, blood_group=selected_bg)
         st.session_state.facilities = result["facilities"]
         st.session_state.effective_radius_km = result["effectiveRadiusKm"]
@@ -1951,14 +1691,7 @@ def render_dashboard_page() -> None:
         st.session_state.used_routes_api = result.get("usedRoutesApi", False)
         st.session_state.data_source = result.get("source", "Live API")
 
-    # Advanced layer filters
-    layer_opts = ["Blood Banks", "Hospitals", "Available Donors", "Emergency Requests", "Verified Stock Only"]
-    selected_layers = st.multiselect(
-        "Map Layers & Filters",
-        options=layer_opts,
-        default=["Blood Banks", "Hospitals", "Available Donors", "Emergency Requests"],
-        label_visibility="collapsed",
-    )
+    selected_layers = ["Blood Banks", "Hospitals", "Available Donors", "Emergency Requests"]
 
     facilities: list[dict[str, Any]] = st.session_state.facilities
     blood_banks = [f for f in facilities if f["kind"] != "hospital"]
@@ -1994,15 +1727,7 @@ def render_dashboard_page() -> None:
     deliveries = fetch_live_deliveries()
 
     # Apply facility filters
-    filtered: list[dict[str, Any]] = []
-    for fac in facilities:
-        if "Verified Stock Only" in selected_layers and fac.get("inventoryState") != "verified":
-            continue
-        if fac["kind"] == "hospital" and "Hospitals" not in selected_layers:
-            continue
-        if fac["kind"] != "hospital" and "Blood Banks" not in selected_layers:
-            continue
-        filtered.append(fac)
+    filtered: list[dict[str, Any]] = list(facilities)
 
     # Top-3 Nearest Blood Banks by road-network distance
     nearest_banks = blood_banks[:3]
@@ -2016,34 +1741,9 @@ def render_dashboard_page() -> None:
             unsafe_allow_html=True,
         )
 
-    if st.session_state.center is None:
-        st.info(
-            "Enter any city, country, hospital, or address above (or enter GPS coordinates manually) "
-            "to discover nearby hospitals, blood banks, opt-in donors, and shortest road routes. No location is hardcoded."
-        )
-
     # Central ~68% / 32% Split: Large Interactive Map + Nearby Facilities Panel
     map_col, panel_col = st.columns([2.15, 1])
     with map_col:
-        # Prominent one-click Real World Satellite <-> OpenStreetMap switcher
-        sw_cols = st.columns([1.45, 1.25, 1.15, 0.95])
-        view_buttons = [
-            ("Real World Satellite", "🛰️ Real World", "mv_sat"),
-            ("OpenStreetMap", "🗺️ OpenStreetMap", "mv_osm"),
-            ("Clean Street", "🧭 Clean Street", "mv_clean"),
-            ("Terrain", "⛰️ Terrain", "mv_topo"),
-        ]
-        for col_obj, (view_key, view_label, btn_key) in zip(sw_cols, view_buttons):
-            with col_obj:
-                if st.button(
-                    view_label,
-                    key=btn_key,
-                    use_container_width=True,
-                    type="primary" if st.session_state.map_view == view_key else "secondary",
-                ):
-                    st.session_state.map_view = view_key
-                    st.rerun()
-
         fmap = build_folium_map(
             st.session_state.center,
             filtered,
@@ -2133,6 +1833,13 @@ def render_dashboard_page() -> None:
 
     with panel_col:
         st.markdown("#### Nearby Facilities")
+        st.selectbox(
+            "Blood group",
+            key="dash_blood_group",
+            options=["All groups", *BLOOD_GROUPS],
+            index=0,
+            label_visibility="collapsed",
+        )
         with st.expander("🚨 Request Blood Now — AI Matching", expanded=True):
             _render_quick_request_form(facilities)
 
