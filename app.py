@@ -2117,7 +2117,7 @@ def render_dashboard_page() -> None:
 
     with panel_col:
         st.markdown("#### Nearby Facilities")
-        with st.expander("🚨 Request Blood Now", expanded=False):
+        with st.expander("🚨 Request Blood Now — AI Matching", expanded=True):
             _render_quick_request_form(facilities)
 
         if nearest_banks:
