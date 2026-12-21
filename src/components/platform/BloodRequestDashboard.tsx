@@ -139,6 +139,13 @@ export function BloodRequestDashboard({
         {activeWorkspace === 'none' ? (
           <>
             <div className="ll-ws-header">
+              <div className="ll-bloodbee-brand">
+                <span className="ll-bloodbee-title">BLOODBEE</span>
+                <p className="ll-bloodbee-tagline">Connecting Donors. Saving Lives.</p>
+                <span className="ll-bloodbee-caption">
+                  AI-POWERED BLOOD DONATION &amp; EMERGENCY NETWORK
+                </span>
+              </div>
               <span className="ll-ws-kicker">
                 <Sparkles size={13} /> BloodLink AI · Emergency Coordination
               </span>

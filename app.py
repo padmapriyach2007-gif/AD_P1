@@ -1862,6 +1862,41 @@ def render_blood_request_dashboard() -> None:
                 text-align: center;
                 margin-bottom: 10px;
             }
+            .bl-bloodbee-brand {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                margin-bottom: 20px;
+            }
+            .bl-bloodbee-title {
+                font-family: 'Manrope', 'Inter', system-ui, sans-serif;
+                font-size: clamp(2.1rem, 4.4vw, 3.25rem);
+                font-weight: 800;
+                letter-spacing: 0.22em;
+                text-indent: 0.22em;
+                line-height: 1.05;
+                text-transform: uppercase;
+                color: #FFFFFF !important;
+                text-shadow: 0 0 24px rgba(255, 255, 255, 0.28), 0 2px 12px rgba(255, 255, 255, 0.16);
+                margin: 0;
+            }
+            .bl-bloodbee-tagline {
+                font-family: 'Manrope', 'Inter', system-ui, sans-serif;
+                font-size: clamp(0.96rem, 1.8vw, 1.16rem);
+                font-weight: 500;
+                letter-spacing: 0.03em;
+                color: rgba(255, 255, 255, 0.84) !important;
+                margin: 10px 0 6px 0;
+            }
+            .bl-bloodbee-caption {
+                font-size: clamp(0.64rem, 1.1vw, 0.72rem);
+                font-weight: 700;
+                letter-spacing: 0.2em;
+                text-transform: uppercase;
+                color: rgba(254, 205, 211, 0.78) !important;
+                margin: 0;
+            }
             .bl-ws-stage::before {
                 content: "";
                 position: absolute;
@@ -2032,6 +2067,11 @@ def render_blood_request_dashboard() -> None:
             </style>
             <div class="bl-ws-stage">
                 <div class="bl-ws-head">
+                    <div class="bl-bloodbee-brand">
+                        <div class="bl-bloodbee-title">BLOODBEE</div>
+                        <p class="bl-bloodbee-tagline">Connecting Donors. Saving Lives.</p>
+                        <div class="bl-bloodbee-caption">AI-POWERED BLOOD DONATION &amp; EMERGENCY NETWORK</div>
+                    </div>
                     <span class="bl-ws-kicker">BloodLink AI • Emergency Coordination</span>
                     <h1 class="bl-ws-h1">Choose Your Workspace</h1>
                     <p class="bl-ws-sub">Select an emergency coordination workspace below to submit a blood requirement or register as a nearby compatible donor.</p>
