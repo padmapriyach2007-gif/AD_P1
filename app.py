@@ -1183,7 +1183,7 @@ def discover_facilities(
 # ---------------------------------------------------------------------------
 def init_state() -> None:
     defaults: dict[str, Any] = {
-        "active_page": "Dashboard",
+        "active_page": "Blood Request",
         "center": None,
         "location_label": None,
         "facilities": [],
@@ -1200,6 +1200,17 @@ def init_state() -> None:
         "req_blood_group": "O+",
         "quick_donor_bg": "O+",
         "ai_match_results": None,
+        "saved_blood_request": {
+            "bloodGroup": "O+",
+            "unitsNeeded": 2,
+            "urgency": "Critical",
+            "hospitalChoice": "(Enter hospital manually)",
+            "hospitalName": "",
+            "contactPhone": "",
+            "locationLabel": "",
+            "submitted": False,
+            "status": "Pending",
+        },
         "donor_profile": {
             "isRegistered": False,
             "donorId": None,
@@ -1664,7 +1675,9 @@ def main() -> None:
     backend_health = check_backend_health()
 
     page = st.session_state.active_page
-    if page == "Dashboard":
+    if page == "Blood Request":
+        render_blood_request_dashboard()
+    elif page == "Dashboard":
         render_dashboard_page()
     elif page == "Blood Banks":
         render_blood_banks_page()
@@ -1676,10 +1689,183 @@ def main() -> None:
         render_status_page(backend_health)
 
 
+def _run_blood_request_match(
+    req_bg: str,
+    units: int,
+    urgency: str,
+    picked: str,
+    manual_hosp: str,
+    contact_phone: str,
+    facilities: list[dict[str, Any]],
+) -> tuple[bool, list[str], str]:
+    """Validate, persist, match nearby banks/donors, and submit emergency request."""
+    errors: list[str] = []
+    chosen = next((f for f in facilities if f.get("name") == picked), None)
+    hosp_name = chosen["name"] if chosen else manual_hosp.strip()
+    clean_phone = contact_phone.strip()
+
+    if req_bg not in BLOOD_GROUPS:
+        errors.append("Please select a valid blood group.")
+    if not units or int(units) < 1 or int(units) > 50:
+        errors.append("Units Needed must be between 1 and 50.")
+    if urgency not in ("Critical", "Urgent", "Normal"):
+        errors.append("Please select an emergency level.")
+    if not hosp_name:
+        errors.append("Please select or enter the Patient Hospital / Location.")
+    digits = "".join(ch for ch in clean_phone if ch.isdigit())
+    if len(digits) < 6:
+        errors.append("Please enter a valid contact phone number (at least 6 digits).")
+
+    if errors:
+        return False, errors, ""
+
+    center = st.session_state.center
+    lat = chosen["coords"]["lat"] if chosen else (center[0] if center else None)
+    lng = chosen["coords"]["lng"] if chosen else (center[1] if center else None)
+
+    # Attempt to resolve coordinates & facilities if none exist yet for the entered hospital/location
+    if lat is None or lng is None:
+        geo = geocode_query(hosp_name)
+        if geo:
+            lat, lng = geo["lat"], geo["lng"]
+            st.session_state.center = (lat, lng)
+            st.session_state.location_label = geo["label"]
+            disc = discover_facilities(lat, lng, int(st.session_state.effective_radius_km or 5), auto_expand=True, blood_group=req_bg)
+            st.session_state.facilities = disc["facilities"]
+            st.session_state.effective_radius_km = disc["effectiveRadiusKm"]
+            st.session_state.expanded_from_km = disc["requestedRadiusKm"] if disc.get("expanded") else None
+            st.session_state.used_routes_api = disc.get("usedRoutesApi", False)
+            st.session_state.data_source = disc.get("source", "Live API")
+            facilities = st.session_state.facilities
+
+    donors_now = (
+        fetch_nearby_donors_public(lat, lng, 25, req_bg)
+        if lat is not None and lng is not None
+        else []
+    )
+    dp = st.session_state.donor_profile
+    if (
+        dp.get("isRegistered")
+        and dp.get("availableForEmergency")
+        and dp.get("consentNotifications")
+        and dp.get("bloodGroup") in COMPATIBLE_DONORS.get(req_bg, [])
+    ):
+        donors_now = [
+            {
+                "id": "session-donor",
+                "bloodGroup": dp.get("bloodGroup"),
+                "distanceKm": 0.0,
+                "availableForEmergency": True,
+                "preferredContactMethod": dp.get("preferredContactMethod", "Phone Call"),
+            },
+            *donors_now,
+        ]
+
+    match_bundle = _score_and_rank_matches(req_bg, facilities, donors_now, urgency)
+    initial_status = (
+        "Matched"
+        if any(b["matchTier"].endswith("Verified") for b in match_bundle["banks"])
+        or len(match_bundle["donors"]) > 0
+        else "Pending"
+    )
+
+    _, msg = submit_emergency_request(
+        {
+            "patientName": f"Emergency {req_bg} Case",
+            "bloodGroup": req_bg,
+            "unitsNeeded": int(units),
+            "urgency": "Scheduled" if urgency == "Normal" else urgency,
+            "hospitalName": hosp_name,
+            "hospitalPlaceId": chosen.get("placeId") if chosen else None,
+            "locationText": chosen["address"] if chosen else (st.session_state.location_label or hosp_name),
+            "lat": lat,
+            "lng": lng,
+            "contactPhone": clean_phone,
+            "notes": f"Status: {initial_status} | Compatible: {', '.join(COMPATIBLE_DONORS.get(req_bg, []))}",
+        }
+    )
+
+    st.session_state.saved_blood_request = {
+        "bloodGroup": req_bg,
+        "unitsNeeded": int(units),
+        "urgency": urgency,
+        "hospitalChoice": picked,
+        "hospitalName": hosp_name,
+        "contactPhone": clean_phone,
+        "locationLabel": chosen["address"] if chosen else (st.session_state.location_label or hosp_name),
+        "submitted": True,
+        "status": initial_status,
+    }
+    match_bundle["status"] = initial_status
+    match_bundle["hospitalName"] = hosp_name
+    st.session_state.ai_match_results = match_bundle
+    return True, [], f"{initial_status}: {msg}"
+
+
+def render_blood_request_dashboard() -> None:
+    """Dedicated initial screen for Blood Request & AI Donor Matching."""
+    facilities: list[dict[str, Any]] = st.session_state.facilities
+    saved = st.session_state.get("saved_blood_request") or {}
+
+    st.markdown(
+        """
+        <div style="background:linear-gradient(135deg,#fff1f2 0%,#ffffff 100%);
+             border:1px solid #fecaca;border-left:5px solid #dc2626;border-radius:16px;
+             padding:16px 20px;margin-bottom:14px;box-shadow:0 6px 20px rgba(220,38,38,0.08);">
+            <div style="font-size:1.25rem;font-weight:800;color:#991b1b;letter-spacing:-0.02em;">
+                AI Blood Request &amp; Donor Matching Dashboard
+            </div>
+            <div style="font-size:0.84rem;color:#4b5563;margin-top:4px;">
+                Complete the emergency blood request details below or register as a quick donor, then continue to the live interactive dashboard.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _render_quick_request_form(facilities, standalone=True)
+
+    # Prominent bottom Continue CTA bar
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+    if saved.get("submitted"):
+        st.caption(
+            f"Saved request: **{saved.get('bloodGroup')}** · **{saved.get('unitsNeeded')} unit(s)** · "
+            f"**{saved.get('urgency')}** · **{saved.get('hospitalName')}** · {saved.get('contactPhone')}"
+        )
+
+
 def render_dashboard_page() -> None:
     radius_km = int(st.session_state.effective_radius_km or 5)
-    blood_filter = st.session_state.get("dash_blood_group", "All groups")
+    saved_req = st.session_state.get("saved_blood_request") or {}
+    default_bg = saved_req.get("bloodGroup") if saved_req.get("submitted") else None
+    blood_filter = st.session_state.get("dash_blood_group", default_bg or "All groups")
     selected_bg = None if blood_filter == "All groups" else blood_filter
+
+    # Top bar: Back to Blood Request + Saved Blood Request Summary (NO duplicate form here!)
+    top_l, top_r = st.columns([1.2, 3.2], vertical_alignment="center")
+    with top_l:
+        if st.button("← Back to Blood Request", key="back_to_blood_request", use_container_width=True, type="secondary"):
+            st.session_state.active_page = "Blood Request"
+            st.rerun()
+    with top_r:
+        if saved_req.get("submitted"):
+            compat = ", ".join(COMPATIBLE_DONORS.get(saved_req.get("bloodGroup", "O+"), []))
+            st.markdown(
+                f"""
+                <div style="background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;
+                     border-radius:12px;padding:8px 14px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+                    <span class="bl-badge blood">🩸 {html.escape(str(saved_req.get('bloodGroup', '')))}</span>
+                    <span style="font-size:0.82rem;color:#1f2937;">
+                        <strong>{int(saved_req.get('unitsNeeded', 1))} unit(s)</strong> ·
+                        <strong>{html.escape(str(saved_req.get('urgency', 'Critical')))}</strong> ·
+                        {html.escape(str(saved_req.get('hospitalName', 'Hospital')))} ·
+                        📞 {html.escape(str(saved_req.get('contactPhone', '')))}
+                    </span>
+                    <span style="font-size:0.74rem;color:#7f1d1d;">Compatible: {html.escape(compat)}</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
     if st.session_state.center is not None and not st.session_state.facilities:
         lat, lng = st.session_state.center
@@ -1837,11 +2023,55 @@ def render_dashboard_page() -> None:
             "Blood group",
             key="dash_blood_group",
             options=["All groups", *BLOOD_GROUPS],
-            index=0,
+            index=(BLOOD_GROUPS.index(default_bg) + 1) if default_bg in BLOOD_GROUPS else 0,
             label_visibility="collapsed",
         )
-        with st.expander("🚨 Request Blood Now — AI Matching", expanded=True):
-            _render_quick_request_form(facilities)
+
+        # Show AI Donor Matching Results (without duplicating the Blood Request form!)
+        match_res = st.session_state.get("ai_match_results")
+        if isinstance(match_res, dict):
+            with st.container(border=True):
+                st.markdown(
+                    f"""
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                        <strong style="font-size:0.88rem;color:#991b1b;">AI Match Results ({html.escape(str(match_res.get('bloodGroup', '')))})</strong>
+                        <span class="bl-badge blood">{html.escape(str(match_res.get('status', 'Pending')))}</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                for bank in match_res.get("banks", [])[:3]:
+                    tier_cls = "verified" if "Verified" in bank["matchTier"] else "unavailable"
+                    phone_str = f" · 📞 {html.escape(str(bank['phone']))}" if bank.get("phone") else ""
+                    dur_str = f" · {html.escape(str(bank['durationText']))}" if bank.get("durationText") else ""
+                    dir_href = html.escape(
+                        directions_url(
+                            bank["coords"]["lat"],
+                            bank["coords"]["lng"],
+                            st.session_state.center[0] if st.session_state.center else None,
+                            st.session_state.center[1] if st.session_state.center else None,
+                            bank.get("placeId"),
+                        ),
+                        quote=True,
+                    )
+                    st.markdown(
+                        f"""
+                        <div class="bl-card" style="padding:8px 10px;margin:6px 0;">
+                            <span class="bl-badge {tier_cls}">{html.escape(bank['matchTier'])}</span>
+                            <span class="bl-badge dist">{format_distance(bank.get('distanceKm'))}{dur_str}</span>
+                            <div style="font-weight:700;font-size:0.82rem;color:#1f2937;">{html.escape(str(bank['name']))}</div>
+                            <div style="font-size:0.72rem;color:#4b5563;">Units verified: {bank['compatUnits'] if bank['compatUnits'] else 'Call to confirm'}{phone_str}</div>
+                            <a class="bl-dir-btn" style="padding:3px 9px;font-size:0.7rem;" href="{dir_href}" target="_blank" rel="noopener">Directions ↗</a>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                matched_donors = match_res.get("donors", [])
+                st.caption(
+                    f"🟢 {len(matched_donors)} compatible donor(s) matched."
+                    if matched_donors
+                    else "No opt-in donors matched yet within 25 km."
+                )
 
         if nearest_banks:
             st.markdown("##### Nearest Blood Banks")
@@ -2011,17 +2241,19 @@ def _render_blood_group_cards(state_key: str) -> str:
     return str(st.session_state.get(state_key, "O+"))
 
 
-def _render_quick_request_form(facilities: list[dict[str, Any]]) -> None:
-    st.markdown(
-        """
-        <div style="background:linear-gradient(135deg,rgba(255,240,242,0.92),rgba(255,255,255,0.96));
-             border:1px solid #fecaca;border-radius:14px;padding:10px 12px;margin-bottom:10px;">
-            <div style="font-weight:800;font-size:0.9rem;color:#991b1b;">AI Blood Request &amp; Donor Matching</div>
-            <div style="font-size:0.74rem;color:#4b5563;">Minimal data entry · Red-cell compatibility matching · Privacy-first</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+def _render_quick_request_form(facilities: list[dict[str, Any]], standalone: bool = False) -> None:
+    saved = st.session_state.get("saved_blood_request") or {}
+    if not standalone:
+        st.markdown(
+            """
+            <div style="background:linear-gradient(135deg,rgba(255,240,242,0.92),rgba(255,255,255,0.96));
+                 border:1px solid #fecaca;border-radius:14px;padding:10px 12px;margin-bottom:10px;">
+                <div style="font-weight:800;font-size:0.9rem;color:#991b1b;">AI Blood Request &amp; Donor Matching</div>
+                <div style="font-size:0.74rem;color:#4b5563;">Minimal data entry · Red-cell compatibility matching · Privacy-first</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     tab_req, tab_donor = st.tabs(["🚨 Request Blood", "🩸 Quick Donor"])
 
@@ -2034,7 +2266,7 @@ def _render_quick_request_form(facilities: list[dict[str, Any]]) -> None:
         gps_label = (
             f"GPS ready: {st.session_state.location_label or f'{center[0]:.4f}, {center[1]:.4f}'}"
             if center
-            else "No GPS yet — search a city above or enter GPS coordinates"
+            else "No GPS yet — enter hospital or area below to locate automatically"
         )
         st.markdown(
             f'<div style="font-size:0.74rem;padding:6px 10px;border-radius:10px;'
@@ -2043,88 +2275,71 @@ def _render_quick_request_form(facilities: list[dict[str, Any]]) -> None:
             unsafe_allow_html=True,
         )
 
+        fac_names = ["(Enter hospital manually)"] + [f["name"] for f in facilities[:25]]
+        prev_choice = saved.get("hospitalChoice", "(Enter hospital manually)")
+        choice_idx = fac_names.index(prev_choice) if prev_choice in fac_names else 0
+        urg_opts = ["Critical", "Urgent", "Normal"]
+        prev_urg = saved.get("urgency", "Critical")
+        urg_idx = urg_opts.index(prev_urg) if prev_urg in urg_opts else 0
+
         with st.form("smart_emergency_form", clear_on_submit=False):
             c1, c2 = st.columns(2)
-            units = c1.number_input("Units Needed *", min_value=1, max_value=50, value=2)
-            urgency = c2.selectbox("Emergency Level *", ["Critical", "Urgent", "Normal"])
+            units = c1.number_input("Units Needed *", min_value=1, max_value=50, value=int(saved.get("unitsNeeded") or 2))
+            urgency = c2.selectbox("Emergency Level *", urg_opts, index=urg_idx)
 
-            fac_names = ["(Enter hospital manually)"] + [f["name"] for f in facilities[:25]]
-            picked = st.selectbox("Patient Hospital / Location", fac_names)
-            manual_hosp = st.text_input("Or Hospital Name / Area *", placeholder="e.g. City General Hospital")
-            contact_phone = st.text_input("Contact Number *", placeholder="+1 / +44 / +91 ...")
-
-            submitted = st.form_submit_button(
-                "🚨 Request Blood & Run AI Match",
-                type="primary",
-                use_container_width=True,
+            picked = st.selectbox("Patient Hospital / Location", fac_names, index=choice_idx)
+            manual_hosp = st.text_input(
+                "Or Hospital Name / Area *",
+                value=str(saved.get("hospitalName") or ""),
+                placeholder="e.g. City General Hospital",
+            )
+            contact_phone = st.text_input(
+                "Contact Number *",
+                value=str(saved.get("contactPhone") or ""),
+                placeholder="+1 / +44 / +91 ...",
             )
 
-            if submitted:
-                chosen = next((f for f in facilities if f["name"] == picked), None)
-                hosp_name = chosen["name"] if chosen else manual_hosp.strip()
-                clean_phone = contact_phone.strip()
-                if not hosp_name:
-                    st.error("Please select or enter the patient hospital / location.")
-                elif len(clean_phone) < 6:
-                    st.error("Please enter a valid contact phone number.")
+            btn_col1, btn_col2 = st.columns([1.2, 1.4]) if standalone else (st.container(), None)
+            if standalone and btn_col2 is not None:
+                submitted = btn_col1.form_submit_button(
+                    "🚨 Request Blood & Run AI Match",
+                    type="secondary",
+                    use_container_width=True,
+                )
+                continue_clicked = btn_col2.form_submit_button(
+                    "Continue to Main Dashboard →",
+                    type="primary",
+                    use_container_width=True,
+                )
+            else:
+                submitted = st.form_submit_button(
+                    "🚨 Request Blood & Run AI Match",
+                    type="primary",
+                    use_container_width=True,
+                )
+                continue_clicked = False
+
+            if submitted or continue_clicked:
+                prog = st.progress(20, text="Step 1/3: Validating request & compatible blood groups...")
+                ok, errs, ok_msg = _run_blood_request_match(
+                    req_bg=req_bg,
+                    units=int(units),
+                    urgency=urgency,
+                    picked=picked,
+                    manual_hosp=manual_hosp,
+                    contact_phone=contact_phone,
+                    facilities=facilities,
+                )
+                if not ok:
+                    prog.empty()
+                    for err_text in errs:
+                        st.error(err_text)
                 else:
-                    prog = st.progress(15, text="Step 1/4: Identifying compatible blood groups...")
-                    lat = chosen["coords"]["lat"] if chosen else (center[0] if center else None)
-                    lng = chosen["coords"]["lng"] if chosen else (center[1] if center else None)
-
-                    prog.progress(45, text="Step 2/4: Checking nearby blood banks & verified inventory...")
-                    donors_now = (
-                        fetch_nearby_donors_public(lat, lng, 25, req_bg)
-                        if lat is not None and lng is not None
-                        else []
-                    )
-                    dp = st.session_state.donor_profile
-                    if (
-                        dp.get("isRegistered")
-                        and dp.get("availableForEmergency")
-                        and dp.get("consentNotifications")
-                        and dp.get("bloodGroup") in COMPATIBLE_DONORS.get(req_bg, [])
-                    ):
-                        donors_now = [
-                            {
-                                "id": "session-donor",
-                                "bloodGroup": dp.get("bloodGroup"),
-                                "distanceKm": 0.0,
-                                "availableForEmergency": True,
-                                "preferredContactMethod": dp.get("preferredContactMethod", "Phone Call"),
-                            },
-                            *donors_now,
-                        ]
-
-                    prog.progress(78, text="Step 3/4: Ranking by compatibility, stock, distance & urgency...")
-                    match_bundle = _score_and_rank_matches(req_bg, facilities, donors_now, urgency)
-                    initial_status = (
-                        "Matched"
-                        if any(b["matchTier"].endswith("Verified") for b in match_bundle["banks"])
-                        or len(match_bundle["donors"]) > 0
-                        else "Pending"
-                    )
-
-                    _, msg = submit_emergency_request(
-                        {
-                            "patientName": f"Emergency {req_bg} Case",
-                            "bloodGroup": req_bg,
-                            "unitsNeeded": int(units),
-                            "urgency": "Scheduled" if urgency == "Normal" else urgency,
-                            "hospitalName": hosp_name,
-                            "hospitalPlaceId": chosen.get("placeId") if chosen else None,
-                            "locationText": chosen["address"] if chosen else (st.session_state.location_label or hosp_name),
-                            "lat": lat,
-                            "lng": lng,
-                            "contactPhone": clean_phone,
-                            "notes": f"Status: {initial_status} | Compatible: {', '.join(COMPATIBLE_DONORS.get(req_bg, []))}",
-                        }
-                    )
-                    match_bundle["status"] = initial_status
-                    match_bundle["hospitalName"] = hosp_name
-                    st.session_state.ai_match_results = match_bundle
-                    prog.progress(100, text=f"Step 4/4: Complete — Status: {initial_status}")
-                    st.success(f"{initial_status}: {msg}")
+                    prog.progress(100, text="Step 3/3: Blood request saved & AI match complete!")
+                    if continue_clicked:
+                        st.session_state.active_page = "Dashboard"
+                        st.rerun()
+                    st.success(ok_msg)
 
         # Show AI-ranked match results cleanly
         res = st.session_state.get("ai_match_results")

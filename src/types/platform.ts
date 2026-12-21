@@ -172,6 +172,7 @@ export interface AuditLogEntry {
 }
 
 export type PlatformView =
+  | 'blood_request'
   | 'home'
   | 'inventory'
   | 'radar'
@@ -182,3 +183,16 @@ export type PlatformView =
   | 'donor'
   | 'emergency'
   | 'profile';
+
+export interface SavedBloodRequestDraft {
+  bloodGroup: BloodGroup;
+  unitsNeeded: number;
+  urgency: 'Critical' | 'Urgent' | 'Normal';
+  hospitalChoice: string;
+  hospitalName: string;
+  contactPhone: string;
+  locationLabel: string;
+  submitted: boolean;
+  status: 'Pending' | 'Matched' | 'Confirmed' | 'Fulfilled';
+  updatedAt: string;
+}

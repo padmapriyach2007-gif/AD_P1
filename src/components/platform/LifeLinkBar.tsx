@@ -7,6 +7,7 @@ import {
   MapPin,
   Megaphone,
   Radar,
+  ClipboardPlus,
 } from 'lucide-react';
 import type { AuthUser, PlatformView, SupportedLanguage } from '../../types/platform';
 import { LANGUAGE_LABELS, t } from '../../services/i18n';
@@ -21,7 +22,8 @@ interface LifeLinkBarProps {
   onOpenAuth: () => void;
 }
 
-const ITEMS: Array<{ id: PlatformView; labelKey: string; icon: typeof MapPin }> = [
+const ITEMS: Array<{ id: PlatformView; labelKey: string; fallback?: string; icon: typeof MapPin }> = [
+  { id: 'blood_request', labelKey: 'bloodRequest', fallback: 'Blood Request', icon: ClipboardPlus },
   { id: 'home', labelKey: 'commandMap', icon: MapPin },
   { id: 'inventory', labelKey: 'inventory', icon: Boxes },
   { id: 'radar', labelKey: 'radar', icon: Radar },
@@ -57,7 +59,7 @@ export function LifeLinkBar({
                 onClick={() => onSelectView(item.id)}
               >
                 <Icon size={14} />
-                {t(language, item.labelKey)}
+                {item.fallback && t(language, item.labelKey) === item.labelKey ? item.fallback : t(language, item.labelKey)}
               </button>
             );
           })}

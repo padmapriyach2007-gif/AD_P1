@@ -67,6 +67,7 @@ import type {
   LiveDonorResponse,
   PlatformEmergencyRequest,
   PlatformView,
+  SavedBloodRequestDraft,
   StockTransfer,
   SupportedLanguage,
   UserRole,
@@ -90,6 +91,7 @@ import { DonorRadarView } from './components/platform/DonorRadarView';
 import { CampaignsView } from './components/platform/CampaignsView';
 import { RareBloodView } from './components/platform/RareBloodView';
 import { RoleWorkspaceView } from './components/platform/RoleWorkspaceView';
+import { BloodRequestDashboard } from './components/platform/BloodRequestDashboard';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
   fullName: 'Guest User',
@@ -124,7 +126,22 @@ function createId(prefix: string): string {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [platformView, setPlatformView] = useState<PlatformView>('home');
+  const [platformView, setPlatformView] = useState<PlatformView>('blood_request');
+  const [savedRequestDraft, setSavedRequestDraft] = useLocalStorage<SavedBloodRequestDraft>(
+    'lifelink_saved_request_draft_v1',
+    {
+      bloodGroup: 'O+',
+      unitsNeeded: 2,
+      urgency: 'Critical',
+      hospitalChoice: '(Enter hospital manually)',
+      hospitalName: '',
+      contactPhone: '',
+      locationLabel: '',
+      submitted: false,
+      status: 'Pending',
+      updatedAt: '',
+    },
+  );
   const [language, setLanguage] = useLocalStorage<SupportedLanguage>('lifelink_lang_v1', 'en');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [currentUser, setCurrentUser] = useLocalStorage<AuthUser>('lifelink_user_v1', {
@@ -880,6 +897,64 @@ export default function App() {
       />
 
       <main className="app-main">
+        {platformView !== 'blood_request' && savedRequestDraft.submitted && (
+          <div className="ll-saved-req-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span className="ll-blood-pill">{savedRequestDraft.bloodGroup}</span>
+              <span>
+                <strong>{savedRequestDraft.unitsNeeded} unit(s)</strong> ·{' '}
+                <strong>{savedRequestDraft.urgency}</strong> · {savedRequestDraft.hospitalName} ·{' '}
+                {savedRequestDraft.contactPhone}
+              </span>
+              <span className="ll-status-pill ll-st-sufficient">{savedRequestDraft.status}</span>
+            </div>
+            <button
+              type="button"
+              className="ll-btn ll-btn-outline"
+              onClick={() => setPlatformView('blood_request')}
+            >
+              ← Back to Blood Request
+            </button>
+          </div>
+        )}
+
+        {platformView === 'blood_request' && (
+          <BloodRequestDashboard
+            draft={savedRequestDraft}
+            facilities={facilities}
+            gpsLabel={locationLabel}
+            onSaveAndMatch={(next, navigateToMain) => {
+              setSavedRequestDraft(next);
+              setSelectedBloodGroup(next.bloodGroup);
+              handleCreateLlRequest({
+                patientLabel: `Emergency ${next.bloodGroup} Case`,
+                bloodGroup: next.bloodGroup,
+                componentType: 'Whole Blood',
+                unitsRequired: next.unitsNeeded,
+                hospitalName: next.hospitalName,
+                urgency: next.urgency === 'Normal' ? 'Scheduled' : next.urgency,
+              });
+              if (navigateToMain) {
+                setActiveTab('home');
+                setPlatformView('home');
+              }
+            }}
+            onRegisterQuickDonor={(d) => {
+              setDonorProfile((prev) => ({
+                ...prev,
+                isRegistered: true,
+                fullName: d.fullName,
+                bloodGroup: d.bloodGroup,
+                phone: d.phone,
+                availableForEmergency: d.available,
+                consentNotifications: true,
+              }));
+              appendAudit('QUICK_DONOR_REGISTERED', 'donor', d.fullName, `${d.bloodGroup} (${d.preferredContactMethod})`);
+              pushToast('Quick donor saved', `${d.fullName} (${d.bloodGroup})`, 'success');
+            }}
+          />
+        )}
+
         {platformView === 'inventory' && (
           <InventoryCenterView
             batches={batches}
