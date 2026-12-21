@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Droplets,
-  HeartHandshake,
   MapPin,
   ShieldCheck,
   Sparkles,
@@ -32,7 +32,7 @@ export function BloodRequestDashboard({
   onSaveAndMatch,
   onRegisterQuickDonor,
 }: BloodRequestDashboardProps) {
-  const [activeTab, setActiveTab] = useState<'request' | 'donor'>('request');
+  const [activeWorkspace, setActiveWorkspace] = useState<'none' | 'request' | 'donor'>('none');
 
   // Request Blood form state — initialized from persisted draft
   const [bloodGroup, setBloodGroup] = useState<BloodGroup>(draft.bloodGroup || 'O+');
@@ -134,43 +134,104 @@ export function BloodRequestDashboard({
   };
 
   return (
-    <div className="ll-page ll-req-entry">
-      <div className="ll-req-hero">
-        <div>
-          <span className="ll-req-kicker">
-            <Sparkles size={13} /> BloodLink AI · Emergency Intake
-          </span>
-          <h2>AI Blood Request &amp; Donor Matching Dashboard</h2>
-          <p className="ll-muted">
-            Enter the essential blood requirement details first so the Main Dashboard opens directly with compatible matches and live map guidance.
-          </p>
-        </div>
-      </div>
+    <div className="ll-qr-stage">
+      <div className="ll-qr-stage-inner">
+        {activeWorkspace === 'none' ? (
+          <>
+            <div className="ll-ws-header">
+              <span className="ll-ws-kicker">
+                <Sparkles size={13} /> BloodLink AI · Emergency Coordination
+              </span>
+              <h1>Choose Your Workspace</h1>
+              <p>
+                Select an emergency blood coordination mode below to request life-saving blood or register as a nearby compatible donor.
+              </p>
+            </div>
 
-      <div className="ll-card ll-req-shell">
-        <div className="ll-tab-row" role="tablist" aria-label="Blood intake mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'request'}
-            className={`ll-tab-btn ${activeTab === 'request' ? 'active' : ''}`}
-            onClick={() => setActiveTab('request')}
-          >
-            🚨 Request Blood
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'donor'}
-            className={`ll-tab-btn ${activeTab === 'donor' ? 'active' : ''}`}
-            onClick={() => setActiveTab('donor')}
-          >
-            <HeartHandshake size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-            Quick Donor
-          </button>
-        </div>
+            <div className="ll-ws-grid" role="group" aria-label="Workspace selection">
+              <button
+                type="button"
+                className="ll-ws-card ll-ws-card-request"
+                onClick={() => setActiveWorkspace('request')}
+              >
+                <div className="ll-ws-icon-wrap ll-ws-icon-crimson" aria-hidden="true">
+                  <svg viewBox="0 0 64 64" width="44" height="44" fill="none">
+                    <path
+                      d="M32 7C32 7 14 27.2 14 40.5C14 50.4 22.1 58 32 58C41.9 58 50 50.4 50 40.5C50 27.2 32 7 32 7Z"
+                      fill="rgba(255,255,255,0.95)"
+                    />
+                    <path
+                      d="M32 30V48M23 39H41"
+                      stroke="#dc2626"
+                      strokeWidth="5.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+                <span className="ll-ws-title">REQUEST BLOOD</span>
+                <p className="ll-ws-desc">
+                  Submit an emergency blood requirement and discover compatible donors and nearby blood banks.
+                </p>
+                <span className="ll-ws-cta">
+                  ENTER WORKSPACE <ArrowRight size={17} className="ll-ws-arrow" />
+                </span>
+              </button>
 
-        {activeTab === 'request' ? (
+              <button
+                type="button"
+                className="ll-ws-card ll-ws-card-donor"
+                onClick={() => setActiveWorkspace('donor')}
+              >
+                <div className="ll-ws-icon-wrap ll-ws-icon-rose" aria-hidden="true">
+                  <svg viewBox="0 0 64 64" width="46" height="46" fill="none">
+                    <circle cx="24" cy="20" r="8" fill="#ffffff" />
+                    <path
+                      d="M10 47.5C10 37.5 16.5 30.8 24 30.8C30.4 30.8 35.8 35 37.4 41.2C36 43 35.2 45.2 35.2 47.6V49.2H13.4C11.5 49.2 10 48.5 10 47.5Z"
+                      fill="#ffffff"
+                    />
+                    <path
+                      d="M24 44.2C24 44.2 19.3 41.1 19.3 38C19.3 36.4 20.6 35.2 22.1 35.2C23 35.2 23.6 35.6 24 36.2C24.4 35.6 25 35.2 25.9 35.2C27.4 35.2 28.7 36.4 28.7 38C28.7 41.1 24 44.2 24 44.2Z"
+                      fill="#e11d48"
+                    />
+                    <path
+                      d="M45.5 22.5C45.5 22.5 36.5 33.8 36.5 40.1C36.5 45.2 40.5 49.2 45.5 49.2C50.5 49.2 54.5 45.2 54.5 40.1C54.5 33.8 45.5 22.5 45.5 22.5Z"
+                      fill="rgba(255,255,255,0.96)"
+                    />
+                    <path
+                      d="M45.5 35.4V43.6M41.4 39.5H49.6"
+                      stroke="#be123c"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+                <span className="ll-ws-title">QUICK DONOR</span>
+                <p className="ll-ws-desc">
+                  Register as a blood donor and help patients find compatible blood donors nearby.
+                </p>
+                <span className="ll-ws-cta ll-ws-cta-rose">
+                  ENTER WORKSPACE <ArrowRight size={17} className="ll-ws-arrow" />
+                </span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="ll-ws-form-wrap">
+            <div className="ll-ws-topbar">
+              <button
+                type="button"
+                className="ll-ws-back-btn"
+                onClick={() => setActiveWorkspace('none')}
+              >
+                <ArrowLeft size={16} /> Back to Workspaces
+              </button>
+              <span className="ll-ws-active-pill">
+                {activeWorkspace === 'request' ? 'REQUEST BLOOD WORKSPACE' : 'QUICK DONOR WORKSPACE'}
+              </span>
+            </div>
+
+            <div className="ll-card ll-req-shell">
+              {activeWorkspace === 'request' ? (
           <div className="ll-stack-sm">
             <div>
               <div className="ll-field-label">Required Blood Group *</div>
@@ -351,11 +412,14 @@ export function BloodRequestDashboard({
             {donorMsg && <div className="ll-alert-ok">{donorMsg}</div>}
             <div className="ll-req-actions">
               <button type="submit" className="ll-btn ll-btn-primary">Register as Quick Donor</button>
-              <button type="button" className="ll-btn ll-btn-outline" onClick={() => setActiveTab('request')}>
-                Back to Request Blood
+              <button type="button" className="ll-btn ll-btn-outline" onClick={() => setActiveWorkspace('request')}>
+                Switch to Request Blood
               </button>
             </div>
           </form>
+        )}
+            </div>
+          </div>
         )}
       </div>
     </div>
