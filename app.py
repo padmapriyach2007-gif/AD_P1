@@ -1813,96 +1813,226 @@ def render_blood_request_dashboard() -> None:
         st.markdown(
             """
             <style>
-            .bl-ws-stage {
-                background:
-                    radial-gradient(ellipse 65% 55% at 18% 18%, rgba(220,38,38,0.28) 0%, transparent 62%),
-                    radial-gradient(ellipse 60% 50% at 82% 24%, rgba(225,29,72,0.25) 0%, transparent 62%),
-                    linear-gradient(145deg, #0e0205 0%, #1d050c 50%, #100206 100%);
-                border-radius: 26px;
-                padding: 40px 26px 26px 26px;
-                box-shadow: 0 22px 52px rgba(0,0,0,0.42);
-                border: 1px solid rgba(251,113,133,0.2);
-                margin-bottom: 12px;
+            @keyframes bl-ambient-drift {
+                0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+                50% { transform: translate3d(14px, -10px, 0) scale(1.04); }
             }
-            .bl-ws-head { text-align: center; margin-bottom: 24px; }
+            /* Override main glass container cleanly on workspace landing screen */
+            .block-container {
+                background:
+                    radial-gradient(ellipse 68% 52% at 22% 24%, rgba(139, 16, 28, 0.44) 0%, transparent 62%),
+                    radial-gradient(ellipse 58% 50% at 78% 28%, rgba(157, 23, 77, 0.32) 0%, transparent 64%),
+                    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Ccircle cx='28' cy='42' r='1.6' fill='%23fda4af' fill-opacity='0.14'/%3E%3Ccircle cx='122' cy='26' r='1.2' fill='%23fecdd3' fill-opacity='0.11'/%3E%3Ccircle cx='156' cy='118' r='1.8' fill='%23fb7185' fill-opacity='0.1'/%3E%3Ccircle cx='66' cy='144' r='1.3' fill='%23fda4af' fill-opacity='0.12'/%3E%3Cpath d='M86 82 H94 M90 78 V86' stroke='%23f43f5e' stroke-opacity='0.06' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E"),
+                    linear-gradient(145deg, #080103 0%, #160509 32%, #300810 68%, #120306 100%) !important;
+                border: 1px solid rgba(251, 113, 133, 0.16) !important;
+                box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56) !important;
+                position: relative;
+                overflow: hidden;
+            }
+            .block-container::before {
+                content: "";
+                position: absolute;
+                width: 420px;
+                height: 420px;
+                top: -110px;
+                left: -90px;
+                border-radius: 50%;
+                background: radial-gradient(circle, rgba(220, 38, 38, 0.24) 0%, transparent 70%);
+                filter: blur(72px);
+                pointer-events: none;
+                animation: bl-ambient-drift 16s ease-in-out infinite;
+            }
+            .block-container::after {
+                content: "";
+                position: absolute;
+                width: 380px;
+                height: 380px;
+                bottom: -100px;
+                right: -80px;
+                border-radius: 50%;
+                background: radial-gradient(circle, rgba(244, 63, 94, 0.22) 0%, transparent 70%);
+                filter: blur(72px);
+                pointer-events: none;
+                animation: bl-ambient-drift 16s ease-in-out infinite reverse;
+            }
+            .bl-ws-stage {
+                position: relative;
+                z-index: 2;
+                padding: 36px 20px 18px 20px;
+                text-align: center;
+                margin-bottom: 10px;
+            }
+            .bl-ws-stage::before {
+                content: "";
+                position: absolute;
+                left: 50%;
+                top: 52%;
+                transform: translate(-50%, -50%);
+                width: min(520px, 90%);
+                height: 110px;
+                background: radial-gradient(ellipse at center, rgba(220, 38, 38, 0.3) 0%, transparent 70%);
+                filter: blur(26px);
+                pointer-events: none;
+                z-index: -1;
+            }
             .bl-ws-kicker {
                 display: inline-block;
-                padding: 4px 14px;
+                padding: 6px 16px;
                 border-radius: 999px;
                 font-size: 0.7rem;
                 font-weight: 800;
-                letter-spacing: 0.12em;
+                letter-spacing: 0.14em;
                 text-transform: uppercase;
-                color: #fda4af !important;
-                background: rgba(220,38,38,0.18);
-                border: 1px solid rgba(251,113,133,0.3);
+                color: #fecdd3 !important;
+                background: linear-gradient(180deg, rgba(139, 16, 28, 0.44) 0%, rgba(48, 8, 16, 0.64) 100%);
+                backdrop-filter: blur(12px);
+                -webkit-backdrop-filter: blur(12px);
+                border: 1px solid rgba(251, 113, 133, 0.38);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 18px rgba(139, 16, 28, 0.3);
             }
             .bl-ws-h1 {
-                color: #ffffff !important;
-                font-size: 2rem;
+                font-size: clamp(1.9rem, 3.6vw, 2.75rem);
                 font-weight: 800;
-                letter-spacing: -0.02em;
-                margin: 12px 0 8px 0;
+                letter-spacing: -0.025em;
+                margin: 14px 0 10px 0;
+                background: linear-gradient(135deg, #ffffff 0%, #fff1f2 48%, #fda4af 100%);
+                -webkit-background-clip: text;
+                background-clip: text;
+                color: transparent !important;
+                filter: drop-shadow(0 6px 22px rgba(220, 38, 38, 0.35));
             }
-            .bl-ws-sub { color: #cbd5e1 !important; font-size: 0.94rem; margin: 0 auto; max-width: 560px; }
+            .bl-ws-sub { color: rgba(226, 232, 240, 0.86) !important; font-size: 0.95rem; margin: 0 auto; max-width: 580px; line-height: 1.55; }
             .bl-ws-card {
-                border-radius: 24px;
+                position: relative;
+                overflow: hidden;
+                border-radius: 26px;
                 padding: 36px 28px 28px 28px;
-                min-height: 280px;
-                border: 1px solid rgba(251,113,133,0.28);
-                box-shadow: 0 20px 44px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.08);
-                transition: transform 0.24s ease, box-shadow 0.24s ease, border-color 0.24s ease;
-                margin-bottom: 10px;
+                min-height: 290px;
+                border: 1.5px solid transparent;
+                backdrop-filter: blur(18px) saturate(135%);
+                -webkit-backdrop-filter: blur(18px) saturate(135%);
+                box-shadow:
+                    0 24px 52px rgba(0, 0, 0, 0.5),
+                    0 8px 22px rgba(139, 16, 28, 0.2),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+                transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
+                margin-bottom: 12px;
+            }
+            .bl-ws-card::after {
+                content: "";
+                position: absolute;
+                top: -40%;
+                left: -65%;
+                width: 55%;
+                height: 180%;
+                background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.08) 50%, transparent 100%);
+                transform: rotate(22deg);
+                pointer-events: none;
+                transition: left 0.65s ease;
             }
             .bl-ws-card:hover {
-                transform: translateY(-5px);
-                border-color: rgba(251,113,133,0.68);
-                box-shadow: 0 28px 56px rgba(0,0,0,0.52), 0 0 32px rgba(220,38,38,0.3);
+                transform: translateY(-6px);
+                box-shadow:
+                    0 32px 66px rgba(0, 0, 0, 0.62),
+                    0 0 40px rgba(220, 38, 38, 0.34),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.24);
             }
+            .bl-ws-card:hover::after { left: 135%; }
             .bl-ws-req {
-                background: linear-gradient(155deg, rgba(153,27,27,0.52) 0%, rgba(42,7,15,0.94) 55%, rgba(18,3,8,0.98) 100%);
+                background:
+                    linear-gradient(155deg, rgba(139,16,28,0.42) 0%, rgba(48,8,16,0.82) 55%, rgba(22,5,9,0.92) 100%) padding-box,
+                    linear-gradient(135deg, rgba(251,113,133,0.58) 0%, rgba(139,16,28,0.22) 50%, rgba(244,63,94,0.38) 100%) border-box;
             }
             .bl-ws-don {
-                background: linear-gradient(155deg, rgba(157,23,77,0.48) 0%, rgba(40,8,22,0.94) 55%, rgba(18,4,11,0.98) 100%);
-                border-color: rgba(244,114,182,0.28);
+                background:
+                    linear-gradient(155deg, rgba(157,23,77,0.4) 0%, rgba(42,8,22,0.82) 55%, rgba(20,4,11,0.92) 100%) padding-box,
+                    linear-gradient(135deg, rgba(249,168,212,0.55) 0%, rgba(157,23,77,0.24) 50%, rgba(251,113,133,0.42) 100%) border-box;
             }
             .bl-ws-icon {
-                width: 72px;
-                height: 72px;
-                border-radius: 20px;
+                width: 74px;
+                height: 74px;
+                border-radius: 21px;
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 margin-bottom: 22px;
-                border: 1px solid rgba(255,255,255,0.24);
+                border: 1px solid rgba(255, 255, 255, 0.26);
             }
             .bl-ws-icon-req {
-                background: linear-gradient(135deg, #ef4444 0%, #991b1b 100%);
-                box-shadow: 0 0 28px rgba(239,68,68,0.58);
+                background: linear-gradient(145deg, #f43f5e 0%, #c81e1e 50%, #7f1d1d 100%);
+                box-shadow: inset 0 2px 3px rgba(255,255,255,0.36), 0 0 32px rgba(239,68,68,0.56);
             }
             .bl-ws-icon-don {
-                background: linear-gradient(135deg, #fb7185 0%, #be123c 100%);
-                box-shadow: 0 0 28px rgba(244,63,94,0.58);
+                background: linear-gradient(145deg, #fb7185 0%, #be123c 55%, #831843 100%);
+                box-shadow: inset 0 2px 3px rgba(255,255,255,0.36), 0 0 32px rgba(244,63,94,0.56);
             }
             .bl-ws-title {
                 color: #ffffff !important;
-                font-size: 1.38rem;
+                font-size: 1.42rem;
                 font-weight: 800;
                 letter-spacing: 0.08em;
                 margin: 0 0 10px 0;
             }
-            .bl-ws-desc { color: #cbd5e1 !important; font-size: 0.92rem; line-height: 1.55; margin: 0 0 18px 0; }
+            .bl-ws-desc { color: #d1d5db !important; font-size: 0.93rem; line-height: 1.6; margin: 0 0 18px 0; }
             .bl-ws-hint {
                 color: #fca5a5 !important;
-                font-size: 0.78rem;
+                font-size: 0.74rem;
                 font-weight: 800;
                 letter-spacing: 0.14em;
             }
             .bl-ws-hint-rose { color: #fbcfe8 !important; }
+            /* Glossy 3D ENTER WORKSPACE Buttons */
+            .block-container div.stButton > button[kind="primary"] {
+                position: relative !important;
+                overflow: hidden !important;
+                border-radius: 14px !important;
+                padding: 0.72rem 1.25rem !important;
+                font-weight: 800 !important;
+                letter-spacing: 0.12em !important;
+                font-size: 0.84rem !important;
+                color: #ffffff !important;
+                border: 1px solid rgba(255, 205, 210, 0.44) !important;
+                background: linear-gradient(180deg, #ef233c 0%, #b91c1c 56%, #7f1d1d 100%) !important;
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+                    inset 0 -3px 6px rgba(0, 0, 0, 0.28),
+                    0 10px 26px rgba(185, 28, 28, 0.48),
+                    0 2px 8px rgba(0, 0, 0, 0.35) !important;
+                transition: transform 250ms ease, filter 250ms ease, box-shadow 250ms ease !important;
+            }
+            .block-container div.stButton > button[kind="primary"]::before {
+                content: "";
+                position: absolute;
+                left: 4px;
+                right: 4px;
+                top: 2px;
+                height: 46%;
+                border-radius: 10px 10px 16px 16px;
+                background: linear-gradient(180deg, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.04) 100%);
+                pointer-events: none;
+            }
+            .block-container div.stButton > button[kind="primary"]:hover {
+                filter: brightness(1.1) !important;
+                transform: translateY(-2.5px) !important;
+                box-shadow:
+                    inset 0 1px 0 rgba(255, 255, 255, 0.54),
+                    inset 0 -3px 6px rgba(0, 0, 0, 0.24),
+                    0 14px 32px rgba(220, 38, 38, 0.62) !important;
+            }
+            .block-container div.stButton > button[kind="primary"]:active {
+                transform: scale(0.98) !important;
+            }
+            .block-container [data-testid="stCaptionContainer"] p { color: #fecdd3 !important; }
+            @media (prefers-reduced-motion: reduce) {
+                .block-container::before, .block-container::after { animation: none !important; }
+                .bl-ws-card, .bl-ws-card::after, .block-container div.stButton > button[kind="primary"] {
+                    transition: none !important;
+                }
+            }
             </style>
             <div class="bl-ws-stage">
                 <div class="bl-ws-head">
-                    <span class="bl-ws-kicker">BloodLink AI · Emergency Coordination</span>
+                    <span class="bl-ws-kicker">BloodLink AI • Emergency Coordination</span>
                     <h1 class="bl-ws-h1">Choose Your Workspace</h1>
                     <p class="bl-ws-sub">Select an emergency coordination workspace below to submit a blood requirement or register as a nearby compatible donor.</p>
                 </div>
