@@ -14,6 +14,8 @@ import { donorsRouter } from './routes/donors.js';
 import { createEmergencyRequestsRouter } from './routes/emergencyRequests.js';
 import { createTrackingRouter } from './routes/tracking.js';
 import { routesRouter } from './routes/routes.js';
+import { authRouter } from './routes/auth.js';
+import { createPlatformRouter } from './routes/platform.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -39,6 +41,11 @@ io.on('connection', (socket) => {
   socket.on('join:tracking', (deliveryId: string) => {
     if (typeof deliveryId === 'string' && deliveryId.length < 80) {
       void socket.join(`tracking:${deliveryId}`);
+    }
+  });
+  socket.on('join:request', (requestId: string) => {
+    if (typeof requestId === 'string' && requestId.length < 80) {
+      void socket.join(`request:${requestId}`);
     }
   });
 });
@@ -71,6 +78,8 @@ app.use('/api/donors', donorsRouter);
 app.use('/api/emergency-requests', createEmergencyRequestsRouter(io));
 app.use('/api/tracking', createTrackingRouter(io));
 app.use('/api/routes', googleProxyLimiter, routesRouter);
+app.use('/api/auth', authRouter);
+app.use('/api/platform', createPlatformRouter(io));
 
 app.use(errorHandler);
 

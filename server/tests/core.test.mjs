@@ -10,6 +10,15 @@ import { sortFacilitiesSmart } from '../dist/services/matching.js';
 import { generateApiKey, hashApiKey, verifyApiKey } from '../dist/middleware/security.js';
 import { coarsenDonorCoords, isValidDeliveryTransition } from '../dist/services/privacy.js';
 import { classifyTrafficLevel, decodePolyline } from '../dist/services/googleRoutes.js';
+import { signAuthToken, verifyAuthToken } from '../dist/services/auth.js';
+import {
+  calculateEligibility,
+  calculatePriorityScore,
+  classifyStockLevel,
+  detectDuplicateRequest,
+  sortBatchesFEFO,
+  suggestRedistributions,
+} from '../dist/services/lifelink.js';
 
 test('ABO/Rh compatibility matrix handles all 8 blood groups accurately', () => {
   assert.equal(BLOOD_GROUPS.length, 8);
@@ -124,4 +133,61 @@ test('Google encoded polyline decoder and traffic level classifier work accurate
   assert.equal(classifyTrafficLevel(720, 600), 'MODERATE');
   assert.equal(classifyTrafficLevel(900, 600), 'HEAVY');
   assert.equal(classifyTrafficLevel(600, null), 'UNKNOWN');
+});
+
+test('JWT signing/verification, 90-day eligibility, priority scoring, FEFO, and duplicate detection work', () => {
+  const token = signAuthToken({
+    id: 'user-1',
+    email: 'donor@example.org',
+    fullName: 'Test Donor',
+    role: 'donor',
+  });
+  const decoded = verifyAuthToken(token);
+  assert.ok(decoded);
+  assert.equal(decoded.role, 'donor');
+  assert.equal(verifyAuthToken(`${token}tampered`), null);
+
+  const now = new Date('2026-04-01T00:00:00Z');
+  const eligReady = calculateEligibility('2026-01-01', 90, now);
+  assert.equal(eligReady.eligible, true);
+  assert.equal(eligReady.nextEligibleDate, '2026-04-01');
+
+  const eligWait = calculateEligibility('2026-03-01', 90, now);
+  assert.equal(eligWait.eligible, false);
+  assert.ok(eligWait.daysRemaining > 50);
+
+  assert.equal(classifyStockLevel(0), 'unavailable');
+  assert.equal(classifyStockLevel(2), 'critical');
+  assert.equal(classifyStockLevel(8), 'low');
+  assert.equal(classifyStockLevel(15), 'sufficient');
+
+  const prio = calculatePriorityScore({
+    hospitalVerified: true,
+    reportedUrgency: 'Critical',
+    bloodGroup: 'O-',
+    unitsNeeded: 4,
+    availableStockUnits: 0,
+    nearestBankDistanceKm: 18,
+    acceptedDonors: 0,
+  });
+  assert.equal(prio.level, 'Critical');
+
+  const batches = [
+    { id: 'expired', bloodBankId: 'b1', bloodGroup: 'O-', componentType: 'Whole Blood', unitsAvailable: 5, collectionDate: '2026-01-01', expiryDate: '2026-02-01' },
+    { id: 'later', bloodBankId: 'b1', bloodGroup: 'O-', componentType: 'Whole Blood', unitsAvailable: 20, collectionDate: '2026-03-10', expiryDate: '2026-04-25' },
+    { id: 'soonest', bloodBankId: 'b2', bloodGroup: 'O-', componentType: 'Whole Blood', unitsAvailable: 2, collectionDate: '2026-03-01', expiryDate: '2026-04-05' },
+  ];
+  const fefo = sortBatchesFEFO(batches, false, now);
+  assert.deepEqual(fefo.map((b) => b.id), ['soonest', 'later']);
+
+  const suggestions = suggestRedistributions(batches, now);
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].fromBankId, 'b1');
+  assert.equal(suggestions[0].toBankId, 'b2');
+
+  const dup = detectDuplicateRequest(
+    { bloodGroup: 'O-', hospitalName: 'City Hospital', lat: 17.4, lng: 78.4, createdAtMs: now.getTime() },
+    [{ id: 'req-1', bloodGroup: 'O-', hospitalName: 'city hospital', lat: 17.4001, lng: 78.4001, createdAt: '2026-03-31T23:00:00Z', status: 'Active' }],
+  );
+  assert.equal(dup, 'req-1');
 });

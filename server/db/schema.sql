@@ -136,3 +136,152 @@ CREATE TABLE IF NOT EXISTS emergency_deliveries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_deliveries_request ON emergency_deliveries (request_id, status);
+
+-- ===========================================================================
+-- LifeLink 360 Extended Platform Tables (RBAC, Batches/FEFO, Campaigns, Audit)
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS hospitals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  city TEXT,
+  country TEXT,
+  lat DOUBLE PRECISION CHECK (lat IS NULL OR (lat BETWEEN -90 AND 90)),
+  lng DOUBLE PRECISION CHECK (lng IS NULL OR (lng BETWEEN -180 AND 180)),
+  phone TEXT,
+  email TEXT,
+  verified BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  phone TEXT,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('donor','patient','blood_bank','admin')),
+  account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','suspended','pending')),
+  preferred_language TEXT NOT NULL DEFAULT 'en' CHECK (preferred_language IN ('en','te','hi')),
+  donor_id UUID REFERENCES donors(id) ON DELETE SET NULL,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  hospital_id UUID REFERENCES hospitals(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_role ON users (role, account_status);
+
+CREATE TABLE IF NOT EXISTS blood_inventory_batches (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  blood_bank_id UUID NOT NULL REFERENCES blood_banks(id) ON DELETE CASCADE,
+  batch_code TEXT NOT NULL UNIQUE,
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL CHECK (component_type IN ('Whole Blood','PRBC','Platelets','Plasma')),
+  units_available INTEGER NOT NULL CHECK (units_available >= 0),
+  collection_date DATE NOT NULL,
+  expiry_date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available','reserved','expired','transferred','depleted')),
+  verified_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (expiry_date >= collection_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_batches_fefo ON blood_inventory_batches (blood_group, component_type, expiry_date);
+CREATE INDEX IF NOT EXISTS idx_batches_bank ON blood_inventory_batches (blood_bank_id, status);
+
+CREATE TABLE IF NOT EXISTS donations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  donor_id UUID NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  donation_date DATE NOT NULL,
+  donation_type TEXT NOT NULL DEFAULT 'Whole Blood' CHECK (donation_type IN ('Whole Blood','Platelets','Plasma','Double Red')),
+  screening_status TEXT NOT NULL DEFAULT 'pending' CHECK (screening_status IN ('pending','cleared','deferred')),
+  next_potential_eligibility_date DATE,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_donations_donor ON donations (donor_id, donation_date DESC);
+
+CREATE TABLE IF NOT EXISTS donor_responses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES emergency_requests(id) ON DELETE CASCADE,
+  donor_id UUID NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+  response_type TEXT NOT NULL CHECK (response_type IN ('coming','contact_me','not_available','maybe_later')),
+  estimated_arrival_minutes INTEGER CHECK (estimated_arrival_minutes IS NULL OR (estimated_arrival_minutes BETWEEN 1 AND 360)),
+  arrival_status TEXT NOT NULL DEFAULT 'pending' CHECK (arrival_status IN ('pending','en_route','arrived','cancelled')),
+  donation_confirmation_status TEXT NOT NULL DEFAULT 'pending' CHECK (donation_confirmation_status IN ('pending','screened','completed','deferred')),
+  message TEXT NOT NULL DEFAULT '',
+  responded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (request_id, donor_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_donor_responses_req ON donor_responses (request_id, response_type);
+
+CREATE TABLE IF NOT EXISTS campaigns (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL DEFAULT 'Whole Blood',
+  required_units INTEGER NOT NULL CHECK (required_units >= 1),
+  fulfilled_units INTEGER NOT NULL DEFAULT 0 CHECK (fulfilled_units >= 0),
+  hospital_name TEXT NOT NULL,
+  location_text TEXT NOT NULL,
+  city TEXT,
+  lat DOUBLE PRECISION,
+  lng DOUBLE PRECISION,
+  urgency TEXT NOT NULL CHECK (urgency IN ('Critical','High','Medium','Normal')),
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','fulfilled','closed')),
+  response_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns (status, blood_group);
+
+CREATE TABLE IF NOT EXISTS stock_transfers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  from_blood_bank_id UUID NOT NULL REFERENCES blood_banks(id) ON DELETE CASCADE,
+  to_blood_bank_id UUID NOT NULL REFERENCES blood_banks(id) ON DELETE CASCADE,
+  batch_id UUID REFERENCES blood_inventory_batches(id) ON DELETE SET NULL,
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL CHECK (component_type IN ('Whole Blood','PRBC','Platelets','Plasma')),
+  units INTEGER NOT NULL CHECK (units >= 1),
+  status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','approved','in_transit','completed','rejected')),
+  authorized_by TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS request_timeline (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES emergency_requests(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  actor_role TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_timeline_req ON request_timeline (request_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  user_role TEXT,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at DESC);

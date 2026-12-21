@@ -55,6 +55,41 @@ import { DonorDashboardView } from './components/views/DonorDashboardView';
 import { EmergencyRequestsView } from './components/views/EmergencyRequestsView';
 import { ProfileView } from './components/views/ProfileView';
 import { ToastStack } from './components/ui/Toast';
+import type {
+  AuditLogEntry,
+  AuthUser,
+  BankDirectoryRecord,
+  BloodComponentType,
+  CampaignItem,
+  DonorResponseChoice,
+  HospitalRecord,
+  InventoryBatch,
+  LiveDonorResponse,
+  PlatformEmergencyRequest,
+  PlatformView,
+  StockTransfer,
+  SupportedLanguage,
+  UserRole,
+} from './types/platform';
+import {
+  DEMO_AUDIT_LOGS,
+  DEMO_BANKS,
+  DEMO_CAMPAIGNS,
+  DEMO_DONOR_RESPONSES,
+  DEMO_DONORS,
+  DEMO_HOSPITALS,
+  DEMO_INVENTORY_BATCHES,
+  DEMO_REQUESTS,
+  DEMO_TRANSFERS,
+} from './services/demoData';
+import { computePriority } from './services/lifelinkLogic';
+import { LifeLinkBar } from './components/platform/LifeLinkBar';
+import { AuthModal } from './components/platform/AuthModal';
+import { InventoryCenterView } from './components/platform/InventoryCenterView';
+import { DonorRadarView } from './components/platform/DonorRadarView';
+import { CampaignsView } from './components/platform/CampaignsView';
+import { RareBloodView } from './components/platform/RareBloodView';
+import { RoleWorkspaceView } from './components/platform/RoleWorkspaceView';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
   fullName: 'Guest User',
@@ -89,6 +124,25 @@ function createId(prefix: string): string {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [platformView, setPlatformView] = useState<PlatformView>('home');
+  const [language, setLanguage] = useLocalStorage<SupportedLanguage>('lifelink_lang_v1', 'en');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useLocalStorage<AuthUser>('lifelink_user_v1', {
+    id: 'demo-admin',
+    fullName: 'Dr. Kavya (DEMO)',
+    email: 'admin@lifelink.demo',
+    role: 'donor',
+    preferredLanguage: 'en',
+    isDemo: true,
+  });
+  const [batches, setBatches] = useLocalStorage<InventoryBatch[]>('lifelink_batches_v1', DEMO_INVENTORY_BATCHES);
+  const [llRequests, setLlRequests] = useLocalStorage<PlatformEmergencyRequest[]>('lifelink_requests_v1', DEMO_REQUESTS);
+  const [llResponses, setLlResponses] = useLocalStorage<LiveDonorResponse[]>('lifelink_responses_v1', DEMO_DONOR_RESPONSES);
+  const [campaigns, setCampaigns] = useLocalStorage<CampaignItem[]>('lifelink_campaigns_v1', DEMO_CAMPAIGNS);
+  const [hospitals, setHospitals] = useLocalStorage<HospitalRecord[]>('lifelink_hospitals_v1', DEMO_HOSPITALS);
+  const [bankDirectory, setBankDirectory] = useLocalStorage<BankDirectoryRecord[]>('lifelink_banks_v1', DEMO_BANKS);
+  const [transfers, setTransfers] = useLocalStorage<StockTransfer[]>('lifelink_transfers_v1', DEMO_TRANSFERS);
+  const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>('lifelink_audit_v1', DEMO_AUDIT_LOGS);
 
   const [userProfile, setUserProfile] = useLocalStorage<UserProfile>(
     'bloodlink_user_profile_v2',
@@ -665,12 +719,145 @@ export default function App() {
       ? 1
       : 0;
 
+  const isDemoMode = !backendHealth?.database.connected;
+
+  const appendAudit = useCallback(
+    (action: string, entityType: string, entityId: string, details: string) => {
+      setAuditLogs((prev) =>
+        [
+          {
+            id: createId('log'),
+            actorName: currentUser.fullName,
+            actorRole: currentUser.role,
+            action,
+            entityType,
+            entityId,
+            timestamp: new Date().toISOString(),
+            details,
+          },
+          ...prev,
+        ].slice(0, 80),
+      );
+    },
+    [currentUser.fullName, currentUser.role, setAuditLogs],
+  );
+
+  const handleSelectNavTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    setPlatformView(tab);
+  };
+
+  const handleSelectPlatformView = (view: PlatformView) => {
+    setPlatformView(view);
+    if (view === 'home' || view === 'blood_banks' || view === 'donor' || view === 'emergency' || view === 'profile') {
+      setActiveTab(view);
+    }
+  };
+
+  const handleDonorRespond = (requestId: string, choice: DonorResponseChoice, etaMinutes?: number) => {
+    const respId = createId('resp');
+    setLlResponses((prev) => {
+      const filtered = prev.filter((r) => !(r.requestId === requestId && r.donorId === currentUser.id));
+      return [
+        {
+          id: respId,
+          requestId,
+          donorId: currentUser.id,
+          donorName: currentUser.fullName,
+          bloodGroup: donorProfile.bloodGroup,
+          responseType: choice,
+          distanceKm: 2.8,
+          estimatedArrivalMinutes: etaMinutes ?? null,
+          arrivalStatus: choice === 'coming' ? 'en_route' : choice === 'not_available' ? 'cancelled' : 'pending',
+          donationConfirmationStatus: 'pending',
+          message: choice === 'coming' ? 'On my way.' : choice === 'contact_me' ? 'Please reach out.' : '',
+          respondedAt: new Date().toISOString(),
+        },
+        ...filtered,
+      ];
+    });
+    setLlRequests((prev) =>
+      prev.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: choice === 'coming' && r.status === 'Active' ? 'Matched' : r.status,
+              timeline: [
+                ...r.timeline,
+                {
+                  id: createId('tl'),
+                  requestId,
+                  title: `Donor responded: ${choice.replace('_', ' ')}`,
+                  description: `${currentUser.fullName} (${donorProfile.bloodGroup})${etaMinutes ? ` — ETA ~${etaMinutes} min` : ''}.`,
+                  actorRole: 'donor',
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+            }
+          : r,
+      ),
+    );
+    appendAudit('DONOR_RESPONSE', 'emergency_request', requestId, `${currentUser.fullName} responded ${choice}.`);
+    pushToast('Response recorded live', `Marked as "${choice.replace('_', ' ')}"`, 'success');
+  };
+
+  const handleCreateLlRequest = (payload: {
+    patientLabel: string;
+    bloodGroup: BloodGroup;
+    componentType: BloodComponentType;
+    unitsRequired: number;
+    hospitalName: string;
+    urgency: 'Critical' | 'Urgent' | 'Scheduled';
+  }) => {
+    const id = createId('llreq');
+    const nowIso = new Date().toISOString();
+    const usableStock = batches
+      .filter((b) => b.bloodGroup === payload.bloodGroup && new Date(b.expiryDate).getTime() > Date.now())
+      .reduce((sum, b) => sum + b.unitsAvailable, 0);
+    const prio = computePriority({
+      hospitalVerified: true,
+      urgency: payload.urgency,
+      bloodGroup: payload.bloodGroup,
+      unitsRequired: payload.unitsRequired,
+      availableStockUnits: usableStock,
+      acceptedDonors: 0,
+    });
+    const newReq: PlatformEmergencyRequest = {
+      id,
+      patientLabel: payload.patientLabel,
+      bloodGroup: payload.bloodGroup,
+      componentType: payload.componentType,
+      unitsRequired: payload.unitsRequired,
+      unitsFulfilled: 0,
+      hospitalName: payload.hospitalName,
+      city: currentCity || 'Hyderabad',
+      locationText: payload.hospitalName,
+      reportedUrgency: payload.urgency,
+      priorityLevel: prio.level,
+      priorityScore: prio.score,
+      hospitalVerified: false,
+      contactMasked: '+91-000****0000',
+      status: 'Active',
+      searchRadiusKm: 10,
+      notificationsSent: 6,
+      createdAt: nowIso,
+      isDemo: isDemoMode,
+      timeline: [
+        { id: createId('tl'), requestId: id, title: 'Emergency request created', description: `${payload.unitsRequired}u ${payload.bloodGroup} ${payload.componentType} requested.`, actorRole: currentUser.role, timestamp: nowIso },
+        { id: createId('tl'), requestId: id, title: 'Nearby blood banks & donors notified', description: 'Smart radar dispatched initial alerts within 10 km.', actorRole: 'system', timestamp: nowIso },
+      ],
+    };
+    setLlRequests((prev) => [newReq, ...prev]);
+    appendAudit('EMERGENCY_CREATED', 'emergency_request', id, `${payload.unitsRequired}u ${payload.bloodGroup} at ${payload.hospitalName}`);
+    pushToast('Emergency request dispatched', `Priority: ${prio.level} (${prio.score})`, 'success');
+  };
+
   return (
     <div className="app-shell">
       <BloodThemeBackdrop />
       <TopNav
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectNavTab}
         notifications={notifications}
         onMarkAllRead={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
         onMarkRead={(id) =>
@@ -682,8 +869,190 @@ export default function App() {
         userProfile={userProfile}
       />
 
+      <LifeLinkBar
+        activeView={platformView}
+        onSelectView={handleSelectPlatformView}
+        language={language}
+        onLanguageChange={setLanguage}
+        currentUser={currentUser}
+        isDemoMode={isDemoMode}
+        onOpenAuth={() => setAuthModalOpen(true)}
+      />
+
       <main className="app-main">
-        {activeTab === 'home' && (
+        {platformView === 'inventory' && (
+          <InventoryCenterView
+            batches={batches}
+            language={language}
+            isDemo={isDemoMode}
+            onRequestTransfer={(payload) => {
+              const id = createId('tr');
+              setTransfers((prev) => [
+                {
+                  id,
+                  fromBankId: payload.fromBankId,
+                  fromBankName: payload.fromBankName,
+                  toBankId: payload.toBankId,
+                  toBankName: payload.toBankName,
+                  bloodGroup: payload.bloodGroup,
+                  componentType: payload.componentType,
+                  units: payload.units,
+                  status: 'requested',
+                  notes: 'FEFO redistribution proposed from Inventory Monitor.',
+                  createdAt: new Date().toISOString(),
+                },
+                ...prev,
+              ]);
+              appendAudit('TRANSFER_REQUESTED', 'stock_transfer', id, `${payload.units}u ${payload.bloodGroup} ${payload.fromBankName} -> ${payload.toBankName}`);
+              pushToast('Stock transfer proposed', `${payload.units}u ${payload.bloodGroup} queued for authorization.`, 'info');
+            }}
+          />
+        )}
+
+        {platformView === 'radar' && (
+          <DonorRadarView
+            donors={DEMO_DONORS}
+            isDemo={isDemoMode}
+            onDispatchAlert={({ bloodGroup, radiusKm, count }) => {
+              appendAudit('RADAR_ALERT_SENT', 'donor_radar', bloodGroup, `Notified ${count} donor(s) within ${radiusKm} km.`);
+              pushToast('Donor Radar alerts sent', `${count} eligible ${bloodGroup} donor(s) notified.`, 'success');
+            }}
+          />
+        )}
+
+        {platformView === 'campaigns' && (
+          <CampaignsView
+            campaigns={campaigns}
+            canCreate={true}
+            isDemo={isDemoMode}
+            onCreateCampaign={(camp) => {
+              const id = createId('camp');
+              setCampaigns((prev) => [{ ...camp, id, fulfilledUnits: 0, responseCount: 0, status: 'active' }, ...prev]);
+              appendAudit('CAMPAIGN_CREATED', 'campaign', id, camp.title);
+              pushToast('Campaign launched', camp.title, 'success');
+            }}
+            onPledgeCampaign={(campaignId) => {
+              setCampaigns((prev) =>
+                prev.map((c) => {
+                  if (c.id !== campaignId || c.status !== 'active') return c;
+                  const nextFulfilled = Math.min(c.requiredUnits, c.fulfilledUnits + 1);
+                  const closed = nextFulfilled >= c.requiredUnits;
+                  return {
+                    ...c,
+                    fulfilledUnits: nextFulfilled,
+                    responseCount: c.responseCount + 1,
+                    status: closed ? 'fulfilled' : 'active',
+                  };
+                }),
+              );
+              appendAudit('CAMPAIGN_PLEDGE', 'campaign', campaignId, '1 unit pledged toward emergency drive.');
+              pushToast('Pledge recorded', 'Campaign progress updated immediately.', 'success');
+            }}
+            onCopyShareLink={(title) => {
+              void navigator.clipboard?.writeText(`${window.location.origin}?campaign=${encodeURIComponent(title)}`);
+              pushToast('Share link copied', title, 'info');
+            }}
+          />
+        )}
+
+        {platformView === 'rare_blood' && (
+          <RareBloodView
+            donors={DEMO_DONORS}
+            isDemo={isDemoMode}
+            onRequestCoordination={(donor) => {
+              appendAudit('RARE_COORDINATION_REQUESTED', 'donor', donor.id, `${donor.bloodGroup} coordination requested.`);
+              pushToast('Coordination request logged', 'Authorized blood bank will verify phenotype & consent.', 'info');
+            }}
+          />
+        )}
+
+        {platformView === 'role_dashboard' && (
+          <RoleWorkspaceView
+            currentUser={currentUser}
+            language={language}
+            batches={batches}
+            requests={llRequests}
+            responses={llResponses}
+            hospitals={hospitals}
+            banks={bankDirectory}
+            transfers={transfers}
+            auditLogs={auditLogs}
+            donorLastDonation={donorProfile.lastDonationDate}
+            donorBloodGroup={donorProfile.bloodGroup}
+            donorAvailable={donorProfile.availableForEmergency}
+            onSwitchRole={(role: UserRole) => setCurrentUser((prev) => ({ ...prev, role }))}
+            onToggleDonorAvailable={(next) => setDonorProfile((prev) => ({ ...prev, availableForEmergency: next }))}
+            onDonorBloodGroupChange={(bg) => setDonorProfile((prev) => ({ ...prev, bloodGroup: bg }))}
+            onLogDonation={(date) => {
+              setDonorProfile((prev) => ({ ...prev, lastDonationDate: date }));
+              appendAudit('DONATION_RECORDED', 'donor', currentUser.id, `Last donation set to ${date}.`);
+              pushToast('Donation recorded', '90-day potential eligibility recalculated.', 'success');
+            }}
+            onDonorRespond={handleDonorRespond}
+            onCreateRequest={handleCreateLlRequest}
+            onFulfillRequest={(reqId) => {
+              setLlRequests((prev) =>
+                prev.map((r) =>
+                  r.id === reqId
+                    ? {
+                        ...r,
+                        status: 'Fulfilled',
+                        unitsFulfilled: r.unitsRequired,
+                        timeline: [
+                          ...r.timeline,
+                          {
+                            id: createId('tl'),
+                            requestId: reqId,
+                            title: 'Request fulfilled & closed',
+                            description: `Closed by ${currentUser.fullName}.`,
+                            actorRole: currentUser.role,
+                            timestamp: new Date().toISOString(),
+                          },
+                        ],
+                      }
+                    : r,
+                ),
+              );
+              appendAudit('REQUEST_FULFILLED', 'emergency_request', reqId, 'Marked fulfilled and closed.');
+              pushToast('Request fulfilled', 'Closed and logged in audit trail.', 'success');
+            }}
+            onAddBatch={(batch) => {
+              const id = createId('batch');
+              setBatches((prev) => [{ ...batch, id, status: 'available', lastUpdated: new Date().toISOString() }, ...prev]);
+              appendAudit('BATCH_ADDED', 'blood_inventory_batch', batch.batchCode, `${batch.unitsAvailable}u ${batch.bloodGroup} ${batch.componentType}`);
+              pushToast('Batch added', `${batch.batchCode} (${batch.unitsAvailable}u ${batch.bloodGroup})`, 'success');
+            }}
+            onAdjustBatchUnits={(batchId, delta) => {
+              setBatches((prev) =>
+                prev.map((b) =>
+                  b.id === batchId
+                    ? { ...b, unitsAvailable: Math.max(0, b.unitsAvailable + delta), lastUpdated: new Date().toISOString() }
+                    : b,
+                ),
+              );
+            }}
+            onRemoveBatch={(batchId) => {
+              setBatches((prev) => prev.filter((b) => b.id !== batchId));
+              appendAudit('BATCH_REMOVED', 'blood_inventory_batch', batchId, 'Removed from active inventory.');
+              pushToast('Batch removed', undefined, 'info');
+            }}
+            onToggleVerifyHospital={(hospitalId) => {
+              setHospitals((prev) => prev.map((h) => (h.id === hospitalId ? { ...h, verified: !h.verified } : h)));
+              appendAudit('HOSPITAL_VERIFICATION_CHANGED', 'hospital', hospitalId, 'Verification status toggled by admin.');
+            }}
+            onToggleVerifyBank={(bankId) => {
+              setBankDirectory((prev) => prev.map((b) => (b.id === bankId ? { ...b, verified: !b.verified } : b)));
+              appendAudit('BANK_VERIFICATION_CHANGED', 'blood_bank', bankId, 'Verification status toggled by admin.');
+            }}
+            onApproveTransfer={(transferId) => {
+              setTransfers((prev) => prev.map((t) => (t.id === transferId ? { ...t, status: 'completed' } : t)));
+              appendAudit('TRANSFER_COMPLETED', 'stock_transfer', transferId, 'Cold-chain transfer confirmed.');
+              pushToast('Transfer confirmed', 'Traceability recorded in audit log.', 'success');
+            }}
+          />
+        )}
+
+        {['home', 'blood_banks', 'donor', 'emergency', 'profile'].includes(platformView) && activeTab === 'home' && (
           <div className="map-dashboard">
             <NearbySidePanel
               open={sidePanelOpen}
@@ -848,7 +1217,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'blood_banks' && (
+        {['home', 'blood_banks', 'donor', 'emergency', 'profile'].includes(platformView) && activeTab === 'blood_banks' && (
           <BloodBanksView
             facilities={facilities}
             userLocation={geo.coords}
@@ -866,7 +1235,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'donor' && (
+        {['home', 'blood_banks', 'donor', 'emergency', 'profile'].includes(platformView) && activeTab === 'donor' && (
           <DonorDashboardView
             donorProfile={donorProfile}
             onSaveDonor={handleSaveDonor}
@@ -884,7 +1253,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'emergency' && (
+        {['home', 'blood_banks', 'donor', 'emergency', 'profile'].includes(platformView) && activeTab === 'emergency' && (
           <EmergencyRequestsView
             requests={allRequests}
             matchSummary={lastMatchSummary}
@@ -895,7 +1264,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'profile' && (
+        {['home', 'blood_banks', 'donor', 'emergency', 'profile'].includes(platformView) && activeTab === 'profile' && (
           <ProfileView
             profile={userProfile}
             onSaveProfile={(next) => {
@@ -913,8 +1282,21 @@ export default function App() {
 
       <BottomNav
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectNavTab}
         activeRequestsCount={activeRequestsCount}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        language={language}
+        backendConnected={Boolean(backendHealth?.database.connected)}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setLanguage(user.preferredLanguage);
+          setPlatformView('role_dashboard');
+          pushToast(`Signed in as ${user.role.replace('_', ' ')}`, user.fullName, 'success');
+        }}
       />
 
       <FacilityDetailsModal

@@ -1,8 +1,10 @@
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 
 dotenv.config();
 
 const rawOrigins = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const ephemeralSecret = crypto.randomBytes(32).toString('hex');
 
 export const env = {
   port: Number.parseInt(process.env.PORT || '4000', 10),
@@ -13,6 +15,10 @@ export const env = {
   databaseUrl: (process.env.DATABASE_URL || '').trim(),
   databaseSsl: process.env.DATABASE_SSL === 'true',
   googleMapsServerApiKey: (process.env.GOOGLE_MAPS_SERVER_API_KEY || '').trim(),
+  jwtSecret: (process.env.JWT_SECRET || '').trim() || ephemeralSecret,
+  donationIntervalDays: Number.parseInt(process.env.DONATION_INTERVAL_DAYS || '90', 10),
+  whatsappConfigured: Boolean((process.env.WHATSAPP_API_TOKEN || '').trim()),
+  fcmConfigured: Boolean((process.env.FCM_SERVER_KEY || '').trim()),
   rateLimitWindowMs: Number.parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
   rateLimitMaxGeneral: Number.parseInt(process.env.RATE_LIMIT_MAX_GENERAL || '120', 10),
   rateLimitMaxGoogleProxy: Number.parseInt(process.env.RATE_LIMIT_MAX_GOOGLE_PROXY || '45', 10),
