@@ -262,7 +262,7 @@ export function EmergencyRequestModal({
 
               <div className="form-field">
                 <label className="form-label" htmlFor="req-urgency">
-                  Urgency Level
+                  Emergency Level
                 </label>
                 <select
                   id="req-urgency"
@@ -272,7 +272,7 @@ export function EmergencyRequestModal({
                 >
                   <option value="Critical">Critical (Immediate)</option>
                   <option value="Urgent">Urgent (Within 24 hrs)</option>
-                  <option value="Scheduled">Scheduled (Planned)</option>
+                  <option value="Scheduled">Normal (Scheduled)</option>
                 </select>
               </div>
             </div>

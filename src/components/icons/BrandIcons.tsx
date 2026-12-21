@@ -12,8 +12,9 @@ export function BloodDropLogo({ className = '', ...props }: SVGProps<SVGSVGEleme
     >
       <defs>
         <linearGradient id="bloodlink-logo-grad" x1="6" y1="3" x2="30" y2="33" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#F03545" />
-          <stop offset="100%" stopColor="#B81423" />
+          <stop offset="0%" stopColor="#FF4D6D" />
+          <stop offset="55%" stopColor="#DC143C" />
+          <stop offset="100%" stopColor="#8B0000" />
         </linearGradient>
       </defs>
       <path
@@ -32,11 +33,11 @@ export function BloodDropLogo({ className = '', ...props }: SVGProps<SVGSVGEleme
   );
 }
 
-/** White donor person icon combined with a subtle blood-drop symbol for the circular DONOR FAB */
+/** White donor silhouette with heart on chest + white blood drop with medical cross (matches uploaded badge) */
 export function DonorFabIcon({ className = '', ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg
-      viewBox="0 0 40 40"
+      viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
@@ -44,25 +45,36 @@ export function DonorFabIcon({ className = '', ...props }: SVGProps<SVGSVGElemen
       {...props}
     >
       {/* Person head */}
-      <circle cx="17.5" cy="12" r="5" fill="#FFFFFF" />
+      <circle cx="25.5" cy="18.5" r="8.2" fill="#FFFFFF" />
       {/* Person shoulders / torso */}
       <path
-        d="M7.5 29.8C7.5 24.3 11.9 20.2 17.5 20.2C20.5 20.2 23.1 21.4 24.9 23.3C23.1 24.9 22 27.1 22 29.5C22 30.3 22.1 31.1 22.3 31.8H9.5C8.4 31.8 7.5 30.9 7.5 29.8Z"
+        d="M10.5 47.2C10.5 36.8 17.2 29.8 25.5 29.8C32.4 29.8 38.2 34.4 39.8 41.2C38.4 43.2 37.6 45.4 37.6 47.6C37.6 48.2 37.6 48.8 37.7 49.2H13.8C12 49.2 10.5 48.3 10.5 47.2Z"
         fill="#FFFFFF"
       />
-      {/* Subtle blood drop accent badge */}
+      {/* Heart on chest */}
       <path
-        d="M29.4 17.6C29.4 17.6 24.2 23.9 24.2 27.4C24.2 30.3 26.5 32.6 29.4 32.6C32.3 32.6 34.6 30.3 34.6 27.4C34.6 23.9 29.4 17.6 29.4 17.6Z"
-        fill="#FFFFFF"
-        fillOpacity="0.96"
-        stroke="#D92332"
-        strokeWidth="1.4"
+        d="M25.5 44.5C25.5 44.5 20.4 41.2 20.4 37.8C20.4 36.1 21.8 34.8 23.4 34.8C24.4 34.8 25.1 35.3 25.5 36C25.9 35.3 26.6 34.8 27.6 34.8C29.2 34.8 30.6 36.1 30.6 37.8C30.6 41.2 25.5 44.5 25.5 44.5Z"
+        fill="#DC143C"
       />
-      {/* Tiny inner highlight / cross on drop */}
+      {/* White blood drop */}
       <path
-        d="M29.4 25.1V29.3M27.3 27.2H31.5"
-        stroke="#D92332"
-        strokeWidth="1.65"
+        d="M46.2 23.2C46.2 23.2 37.2 34.5 37.2 40.7C37.2 45.8 41.2 49.8 46.2 49.8C51.2 49.8 55.2 45.8 55.2 40.7C55.2 34.5 46.2 23.2 46.2 23.2Z"
+        fill="#FFFFFF"
+        stroke="#DC143C"
+        strokeWidth="1.2"
+      />
+      {/* Medical cross inside blood drop */}
+      <path
+        d="M46.2 35.8V44.4M41.9 40.1H50.5"
+        stroke="#DC143C"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+      {/* Subtle drop highlight curve */}
+      <path
+        d="M40.6 41.8C40.9 44.2 42.3 46 44.3 46.6"
+        stroke="#DC143C"
+        strokeWidth="1.7"
         strokeLinecap="round"
       />
     </svg>

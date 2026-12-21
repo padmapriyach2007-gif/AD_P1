@@ -21,6 +21,7 @@ const donorSchema = z.object({
   availableForEmergency: z.boolean().default(true),
   consentNotifications: z.boolean().default(false),
   locationSharingEnabled: z.boolean().default(false),
+  preferredContactMethod: z.enum(['Phone Call', 'SMS', 'WhatsApp', 'Email']).optional(),
 });
 
 donorsRouter.get('/nearby', async (req, res, next) => {
