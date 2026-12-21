@@ -471,7 +471,7 @@ export function BloodRequestDashboard({
               </span>
             </div>
 
-            {activeWorkspace === 'request' && selectedPatient ? (
+            {activeWorkspace === 'donor' && selectedPatient ? (
               <div className="mp-shell">
                 {/* Consolidated KPI Summary */}
                 <div className="mp-summary-grid">
@@ -991,7 +991,7 @@ export function BloodRequestDashboard({
                   {donorMsg && <div className="ll-alert-ok">{donorMsg}</div>}
                   <div className="mp-action-bar">
                     <button type="submit" className="mp-glossy-btn">Register as Quick Donor</button>
-                    <button type="button" className="mp-glossy-secondary" onClick={() => setActiveWorkspace('request')}>
+                    <button type="button" className="mp-glossy-secondary" onClick={() => setActiveWorkspace('donor')}>
                       Switch to Request Blood
                     </button>
                   </div>

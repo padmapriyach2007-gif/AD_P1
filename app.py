@@ -2137,9 +2137,9 @@ def render_blood_request_dashboard() -> None:
         )
 
     if ws == "request":
-        _render_multi_patient_request_workspace(facilities)
+        _render_quick_request_form(facilities, standalone=True, mode="donor")
     else:
-        _render_quick_request_form(facilities, standalone=True, mode=ws)
+        _render_multi_patient_request_workspace(facilities)
 
 
 def _patient_missing_fields(p: dict[str, Any]) -> list[str]:
