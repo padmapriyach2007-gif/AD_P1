@@ -5,7 +5,6 @@ import {
   Droplets,
   MapPin,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { BLOOD_GROUPS, type BloodFacility, type BloodGroup } from '../../types/bloodlink';
 import type { SavedBloodRequestDraft } from '../../types/platform';
@@ -146,13 +145,6 @@ export function BloodRequestDashboard({
                   AI-POWERED BLOOD DONATION &amp; EMERGENCY NETWORK
                 </span>
               </div>
-              <span className="ll-ws-kicker">
-                <Sparkles size={13} /> BloodLink AI · Emergency Coordination
-              </span>
-              <h1>Choose Your Workspace</h1>
-              <p>
-                Select an emergency blood coordination mode below to request life-saving blood or register as a nearby compatible donor.
-              </p>
             </div>
 
             <div className="ll-ws-grid" role="group" aria-label="Workspace selection">
