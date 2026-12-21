@@ -174,7 +174,7 @@ export function BloodLinkMap({
   const [mapsReady, setMapsReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingAreaCenter, setPendingAreaCenter] = useState<Coordinates | null>(null);
-  const [mapMode, setMapMode] = useState<MapViewMode>('roadmap');
+  const [mapMode, setMapMode] = useState<MapViewMode>('hybrid');
   const [showTraffic, setShowTraffic] = useState(false);
 
   const onSelectRef = useRef(onSelectFacility);

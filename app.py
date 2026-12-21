@@ -25,7 +25,7 @@ from streamlit_folium import st_folium
 # Configuration & Constants
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="BloodLink AI â€” Smart Blood Bank & Emergency Donor Network",
+    page_title="BLOODBEE",
     page_icon="🩸",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -1327,7 +1327,7 @@ def init_state() -> None:
         "route_origin_label": None,
         "route_dest_label": None,
         "route_mode": "shortest",
-        "map_view": "OpenStreetMap",
+        "map_view": "Real World Satellite",
         "req_blood_group": "O+",
         "quick_donor_bg": "O+",
         "ai_match_results": None,
@@ -1376,17 +1376,17 @@ def render_inventory_badge(state: str, units: int = 0, bg_filter: str | None = N
 
 
 MAP_VIEW_OPTIONS: dict[str, dict[str, Any]] = {
+    "Real World Satellite": {
+        "tiles": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        "attr": "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics",
+        "labels": True,
+        "desc": "Hybrid real-world satellite imagery with roads, highways & place labels",
+    },
     "OpenStreetMap": {
         "tiles": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
         "attr": "&copy; OpenStreetMap contributors",
         "labels": False,
         "desc": "Detailed OpenStreetMap streets, hospitals & landmarks",
-    },
-    "Real World Satellite": {
-        "tiles": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        "attr": "Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics",
-        "labels": True,
-        "desc": "Real-world satellite imagery with street & city label overlay",
     },
     "Clean Street": {
         "tiles": "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
@@ -1412,7 +1412,7 @@ def build_folium_map(
     route_mode: str = "shortest",
     deliveries: list[dict[str, Any]] | None = None,
     nearest_ids: set[str] | None = None,
-    map_view: str = "OpenStreetMap",
+    map_view: str = "Real World Satellite",
 ) -> folium.Map:
     map_center = center if center else (20.0, 0.0)
     zoom = 13 if center else 2
@@ -1427,7 +1427,7 @@ def build_folium_map(
     # Register all switchable real-world & OpenStreetMap base layers
     ordered_views = [map_view] + [name for name in MAP_VIEW_OPTIONS if name != map_view]
     for idx, view_name in enumerate(ordered_views):
-        cfg = MAP_VIEW_OPTIONS.get(view_name, MAP_VIEW_OPTIONS["OpenStreetMap"])
+        cfg = MAP_VIEW_OPTIONS.get(view_name, MAP_VIEW_OPTIONS["Real World Satellite"])
         folium.TileLayer(
             tiles=cfg["tiles"],
             attr=cfg["attr"],
@@ -1438,17 +1438,33 @@ def build_folium_map(
             max_zoom=19,
         ).add_to(m)
 
-    # Subtle city/road labels overlay when Real World Satellite is active
+    # Hybrid Satellite Overlays: Esri Transportation (yellow/white highways & shields)
+    # + Esri Boundaries & Places (crisp outlined town, city & landmark labels)
     if map_view == "Real World Satellite":
         folium.TileLayer(
-            tiles="https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png",
-            attr="&copy; OpenStreetMap contributors &copy; CARTO",
-            name="Street Labels",
+            tiles="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
+            attr="Roads &copy; Esri",
+            name="Roads & Highways",
             overlay=True,
             control=True,
             show=True,
             max_zoom=19,
         ).add_to(m)
+        folium.TileLayer(
+            tiles="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+            attr="Labels &copy; Esri",
+            name="Place Labels",
+            overlay=True,
+            control=True,
+            show=True,
+            max_zoom=19,
+        ).add_to(m)
+
+    try:
+        from folium.plugins import Fullscreen
+        Fullscreen(position="topleft", force_separate_button=True).add_to(m)
+    except Exception:
+        pass
 
     # Shortest / Fastest + Alternative OSRM Routes
     if route_bundle and route_bundle.get("routes"):
@@ -2010,10 +2026,10 @@ def render_dashboard_page() -> None:
     map_col, panel_col = st.columns([2.15, 1])
     with map_col:
         # Prominent one-click Real World Satellite <-> OpenStreetMap switcher
-        sw_cols = st.columns([1.25, 1.45, 1.15, 0.95])
+        sw_cols = st.columns([1.45, 1.25, 1.15, 0.95])
         view_buttons = [
-            ("OpenStreetMap", "🗺️ OpenStreetMap", "mv_osm"),
             ("Real World Satellite", "🛰️ Real World", "mv_sat"),
+            ("OpenStreetMap", "🗺️ OpenStreetMap", "mv_osm"),
             ("Clean Street", "🧭 Clean Street", "mv_clean"),
             ("Terrain", "⛰️ Terrain", "mv_topo"),
         ]
