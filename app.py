@@ -1201,6 +1201,28 @@ def init_state() -> None:
         "req_blood_group": "O+",
         "quick_donor_bg": "O+",
         "ai_match_results": None,
+        "patient_requests": [
+            {
+                "id": "PT-INIT-1",
+                "label": "Patient 1",
+                "patientName": "",
+                "bloodGroup": "O+",
+                "unitsNeeded": 2,
+                "emergencyLevel": "Critical",
+                "hospitalChoice": "(Enter hospital manually)",
+                "hospitalName": "",
+                "hospitalLocation": "",
+                "countryCode": "+91",
+                "contactPhone": "",
+                "alternatePhone": "",
+                "notes": "",
+                "saved": False,
+                "matchResult": None,
+            }
+        ],
+        "active_patient_id": "PT-INIT-1",
+        "show_all_patients_overview": False,
+        "confirm_delete_patient_id": None,
         "saved_blood_request": {
             "bloodGroup": "O+",
             "unitsNeeded": 2,
@@ -2114,7 +2136,443 @@ def render_blood_request_dashboard() -> None:
             unsafe_allow_html=True,
         )
 
-    _render_quick_request_form(facilities, standalone=True, mode=ws)
+    if ws == "request":
+        _render_multi_patient_request_workspace(facilities)
+    else:
+        _render_quick_request_form(facilities, standalone=True, mode=ws)
+
+
+def _patient_missing_fields(p: dict[str, Any]) -> list[str]:
+    missing: list[str] = []
+    if p.get("bloodGroup") not in BLOOD_GROUPS:
+        missing.append("Blood Group")
+    units = int(p.get("unitsNeeded") or 0)
+    if units < 1 or units > 50:
+        missing.append("Units Needed (1–50)")
+    if p.get("emergencyLevel") not in ("Critical", "High", "Moderate", "Normal"):
+        missing.append("Emergency Level")
+    if not str(p.get("hospitalName") or "").strip():
+        missing.append("Hospital Name")
+    digits = "".join(ch for ch in str(p.get("contactPhone") or "") if ch.isdigit())
+    if len(digits) < 6:
+        missing.append("Valid Contact Number (6+ digits)")
+    return missing
+
+
+def _run_multi_patient_matching(facilities: list[dict[str, Any]]) -> None:
+    """Evaluate every patient independently in priority order without double-assigning donors."""
+    rank_map = {"Critical": 1, "High": 2, "Moderate": 3, "Normal": 4}
+    patients: list[dict[str, Any]] = st.session_state.patient_requests
+    ordered_idxs = sorted(
+        range(len(patients)),
+        key=lambda i: rank_map.get(str(patients[i].get("emergencyLevel", "Normal")), 4),
+    )
+    used_donor_ids: set[str] = set()
+    center = st.session_state.center
+
+    for idx in ordered_idxs:
+        p = patients[idx]
+        missing = _patient_missing_fields(p)
+        if missing:
+            p["matchResult"] = {
+                "status": "Pending",
+                "compatibleDonorsFound": 0,
+                "conflictAvoided": 0,
+                "nearbyBanks": [],
+                "nearestDistanceKm": None,
+                "note": f"Missing required fields: {', '.join(missing)}.",
+            }
+            continue
+
+        bg = str(p["bloodGroup"])
+        compat = COMPATIBLE_DONORS.get(bg, [bg])
+        hosp_name = str(p["hospitalName"]).strip()
+
+        lat = center[0] if center else None
+        lng = center[1] if center else None
+        if lat is None or lng is None:
+            geo = geocode_query(hosp_name)
+            if geo:
+                lat, lng = geo["lat"], geo["lng"]
+                st.session_state.center = (lat, lng)
+                st.session_state.location_label = geo["label"]
+                disc = discover_facilities(lat, lng, int(st.session_state.effective_radius_km or 5), auto_expand=True, blood_group=bg)
+                st.session_state.facilities = disc["facilities"]
+                facilities = st.session_state.facilities
+
+        donors_now = fetch_nearby_donors_public(lat, lng, 25, bg) if (lat is not None and lng is not None) else []
+        assigned: list[str] = []
+        conflicts = 0
+        for d in donors_now:
+            d_id = str(d.get("id") or "")
+            if d_id in used_donor_ids:
+                conflicts += 1
+                continue
+            if d.get("bloodGroup") in compat and len(assigned) < int(p["unitsNeeded"]):
+                assigned.append(d_id)
+                used_donor_ids.add(d_id)
+
+        ranked_banks = []
+        for fac in facilities:
+            if fac.get("kind") == "hospital":
+                continue
+            compat_units = int(fac.get("compatibleUnitsAvailable") or 0) if fac.get("hasCompatibleVerifiedStock") else 0
+            ranked_banks.append(
+                {
+                    "name": fac.get("name"),
+                    "distanceKm": fac.get("distanceKm"),
+                    "phone": fac.get("phone"),
+                    "verifiedUnits": compat_units,
+                    "inventoryState": fac.get("inventoryState"),
+                    "coords": fac.get("coords"),
+                    "placeId": fac.get("placeId"),
+                    "durationText": fac.get("durationText"),
+                }
+            )
+        ranked_banks.sort(key=lambda b: (-b["verifiedUnits"], b["distanceKm"] if b["distanceKm"] is not None else 9999))
+        top_banks = ranked_banks[:3]
+
+        total_verified = sum(b["verifiedUnits"] for b in top_banks)
+        coverage = total_verified + len(assigned)
+        needed = int(p["unitsNeeded"])
+        status = "Complete" if coverage >= needed else ("Partial" if coverage > 0 else "Insufficient")
+        note = (
+            f"{conflicts} donor(s) reserved for higher-priority patients."
+            if conflicts > 0
+            else (
+                "No live verified donor/stock feed yet — call nearby real blood banks directly."
+                if coverage == 0
+                else "Confirm final blood compatibility and availability with clinicians."
+            )
+        )
+        p["saved"] = True
+        p["matchResult"] = {
+            "status": status,
+            "compatibleDonorsFound": len(assigned),
+            "conflictAvoided": conflicts,
+            "nearbyBanks": top_banks,
+            "nearestDistanceKm": top_banks[0]["distanceKm"] if top_banks else None,
+            "note": note,
+        }
+
+
+def _render_multi_patient_request_workspace(facilities: list[dict[str, Any]]) -> None:
+    """User-friendly multi-patient BLOODBEE AI Request Blood workspace."""
+    st.markdown(
+        """
+        <style>
+        .block-container div.stButton > button[kind="primary"] {
+            position: relative !important;
+            overflow: hidden !important;
+            border-radius: 13px !important;
+            font-weight: 800 !important;
+            color: #FFFFFF !important;
+            border: 1px solid rgba(255, 205, 210, 0.44) !important;
+            background: linear-gradient(180deg, #E51B2B 0%, #A80F20 58%, #520812 100%) !important;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), inset 0 -3px 6px rgba(0,0,0,0.28), 0 8px 22px rgba(168,15,32,0.42) !important;
+            transition: transform 220ms ease, filter 220ms ease, box-shadow 220ms ease !important;
+        }
+        .block-container div.stButton > button[kind="primary"]:hover {
+            transform: translateY(-2px) !important;
+            filter: brightness(1.08) !important;
+            box-shadow: 0 12px 28px rgba(229, 27, 43, 0.52) !important;
+        }
+        .block-container div.stButton > button[kind="primary"]:active {
+            transform: scale(0.98) !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    patients: list[dict[str, Any]] = st.session_state.patient_requests
+    if not patients:
+        patients = [{
+            "id": f"PT-{uuid.uuid4().hex[:4].upper()}-1",
+            "label": "Patient 1",
+            "patientName": "",
+            "bloodGroup": "O+",
+            "unitsNeeded": 2,
+            "emergencyLevel": "Critical",
+            "hospitalChoice": "(Enter hospital manually)",
+            "hospitalName": "",
+            "hospitalLocation": "",
+            "countryCode": "+91",
+            "contactPhone": "",
+            "alternatePhone": "",
+            "notes": "",
+            "saved": False,
+            "matchResult": None,
+        }]
+        st.session_state.patient_requests = patients
+
+    active_id = st.session_state.get("active_patient_id") or patients[0]["id"]
+    selected = next((p for p in patients if p["id"] == active_id), patients[0])
+    st.session_state.active_patient_id = selected["id"]
+
+    # Consolidated KPI Summary
+    total_units = sum(int(p.get("unitsNeeded") or 0) for p in patients)
+    total_donors = sum(int((p.get("matchResult") or {}).get("compatibleDonorsFound") or 0) for p in patients)
+    complete_cnt = sum(1 for p in patients if (p.get("matchResult") or {}).get("status") == "Complete")
+    awaiting_cnt = sum(1 for p in patients if (p.get("matchResult") or {}).get("status") in (None, "Pending", "Partial"))
+    urgent_cnt = sum(1 for p in patients if p.get("emergencyLevel") == "Critical" and (p.get("matchResult") or {}).get("status") != "Complete")
+
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    k1.metric("Total Patients", len(patients))
+    k2.metric("Units Needed", total_units)
+    k3.metric("Donors Matched", total_donors)
+    k4.metric("Complete", complete_cnt)
+    k5.metric("Awaiting", awaiting_cnt)
+    k6.metric("Urgent", urgent_cnt)
+
+    # Patient Navigation Bar
+    with st.container(border=True):
+        nav_h1, nav_h2, nav_h3 = st.columns([2.2, 1.3, 1.1])
+        nav_h1.markdown("##### Patient Management (Multi-Patient)")
+        if nav_h2.button(
+            "All Patients Overview" if not st.session_state.get("show_all_patients_overview") else "← Back to Editor",
+            key="toggle_all_patients_overview",
+            use_container_width=True,
+        ):
+            st.session_state.show_all_patients_overview = not st.session_state.get("show_all_patients_overview", False)
+            st.rerun()
+        if nav_h3.button("+ Add Patient", key="add_patient_btn", type="primary", use_container_width=True):
+            if len(patients) >= 12:
+                st.warning("Maximum 12 patient requests per session.")
+            else:
+                n = len(patients) + 1
+                new_p = {
+                    "id": f"PT-{uuid.uuid4().hex[:4].upper()}-{n}",
+                    "label": f"Patient {n}",
+                    "patientName": "",
+                    "bloodGroup": "O+",
+                    "unitsNeeded": 2,
+                    "emergencyLevel": "Critical",
+                    "hospitalChoice": "(Enter hospital manually)",
+                    "hospitalName": "",
+                    "hospitalLocation": "",
+                    "countryCode": "+91",
+                    "contactPhone": "",
+                    "alternatePhone": "",
+                    "notes": "",
+                    "saved": False,
+                    "matchResult": None,
+                }
+                patients.append(new_p)
+                st.session_state.active_patient_id = new_p["id"]
+                st.session_state.show_all_patients_overview = False
+                st.rerun()
+
+        tab_cols = st.columns(min(6, max(1, len(patients))))
+        for i, p in enumerate(patients):
+            st_lbl = (p.get("matchResult") or {}).get("status", "Pending")
+            btn_lbl = f"{p['label']} · {p['bloodGroup']} · {p['unitsNeeded']}u ({st_lbl})"
+            is_curr = (not st.session_state.get("show_all_patients_overview")) and p["id"] == selected["id"]
+            if tab_cols[i % len(tab_cols)].button(
+                btn_lbl,
+                key=f"sel_pt_{p['id']}",
+                type="primary" if is_curr else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.active_patient_id = p["id"]
+                st.session_state.show_all_patients_overview = False
+                st.rerun()
+
+    # All Patients Overview
+    if st.session_state.get("show_all_patients_overview"):
+        st.markdown("#### All Patients Overview (Priority: Critical → High → Moderate → Normal)")
+        rank_map = {"Critical": 1, "High": 2, "Moderate": 3, "Normal": 4}
+        for p in sorted(patients, key=lambda x: rank_map.get(str(x.get("emergencyLevel", "Normal")), 4)):
+            res = p.get("matchResult") or {}
+            status_lbl = res.get("status", "Pending")
+            with st.container(border=True):
+                st.markdown(
+                    f"**{p['label']}** (`{p['id']}`) · 🩸 **{p['bloodGroup']}** · "
+                    f"**{p['unitsNeeded']} unit(s)** · **{p['emergencyLevel']}** · Status: **{status_lbl}**"
+                )
+                st.caption(
+                    f"Hospital: {p.get('hospitalName') or 'Not entered'} · "
+                    f"Compatible: {', '.join(COMPATIBLE_DONORS.get(p['bloodGroup'], []))} · "
+                    f"Donors matched: {res.get('compatibleDonorsFound', 0)} · "
+                    f"Nearby banks: {len(res.get('nearbyBanks', []))}"
+                )
+                if res.get("note"):
+                    st.caption(res["note"])
+        if st.button("Run AI Matching for All Patients", key="ov_run_ai_all", type="primary", use_container_width=True):
+            with st.spinner("Running independent AI matching in priority order..."):
+                _run_multi_patient_matching(facilities)
+            st.rerun()
+        return
+
+    # Completion Progress Bar
+    missing = _patient_missing_fields(selected)
+    done_pct = int(round(((5 - len(missing)) / 5) * 100))
+    st.progress(done_pct, text=f"{selected['label']} ({selected['id']}) — Form Completion: {done_pct}%")
+
+    # Remove confirmation
+    if st.session_state.get("confirm_delete_patient_id") == selected["id"]:
+        st.warning(f"Remove **{selected['label']}** and all entered details?")
+        cf1, cf2 = st.columns(2)
+        if cf1.button("Cancel", key="cancel_del_pt", use_container_width=True):
+            st.session_state.confirm_delete_patient_id = None
+            st.rerun()
+        if cf2.button("Yes, Remove Patient", key="confirm_del_pt", type="primary", use_container_width=True):
+            if len(patients) > 1:
+                st.session_state.patient_requests = [p for p in patients if p["id"] != selected["id"]]
+                st.session_state.active_patient_id = st.session_state.patient_requests[0]["id"]
+            st.session_state.confirm_delete_patient_id = None
+            st.rerun()
+
+    # Section A: Blood Requirement
+    with st.container(border=True):
+        st.markdown("##### Section A — Blood Requirement")
+        bg_idx = BLOOD_GROUPS.index(selected["bloodGroup"]) if selected["bloodGroup"] in BLOOD_GROUPS else 0
+        c_bg, c_u, c_lvl = st.columns([1.2, 1, 1.3])
+        new_bg = c_bg.selectbox("Required Blood Group *", BLOOD_GROUPS, index=bg_idx, key=f"bg_{selected['id']}")
+        new_units = c_u.number_input("Units Needed *", min_value=1, max_value=50, value=int(selected.get("unitsNeeded") or 2), key=f"units_{selected['id']}")
+        urg_list = ["Critical", "High", "Moderate", "Normal"]
+        urg_idx = urg_list.index(selected["emergencyLevel"]) if selected.get("emergencyLevel") in urg_list else 0
+        new_lvl = c_lvl.selectbox("Emergency Level *", urg_list, index=urg_idx, key=f"urg_{selected['id']}")
+        level_desc = {
+            "Critical": "Immediate life-threatening need (trauma, ICU, active bleeding).",
+            "High": "Urgent surgery or severe anemia requiring blood within hours.",
+            "Moderate": "Needed today for ongoing ward care or planned transfusion.",
+            "Normal": "Scheduled procedure or routine replenishment.",
+        }
+        st.caption(
+            f"Compatible donor groups: **{', '.join(COMPATIBLE_DONORS.get(new_bg, [new_bg]))}** · "
+            f"{level_desc[new_lvl]}"
+        )
+        selected["bloodGroup"] = new_bg
+        selected["unitsNeeded"] = int(new_units)
+        selected["emergencyLevel"] = new_lvl
+
+    # Section B: Hospital Information
+    with st.container(border=True):
+        st.markdown("##### Section B — Hospital Information")
+        center = st.session_state.center
+        st.caption(
+            f"📍 Detected GPS: **{st.session_state.location_label}**"
+            if center and st.session_state.location_label
+            else "📍 No GPS detected yet — enter hospital name or area below."
+        )
+        fac_names = ["(Enter hospital manually)"] + [f["name"] for f in facilities[:30]]
+        ch_idx = fac_names.index(selected["hospitalChoice"]) if selected.get("hospitalChoice") in fac_names else 0
+        hb1, hb2 = st.columns(2)
+        new_choice = hb1.selectbox("Nearby Hospital Dropdown", fac_names, index=ch_idx, key=f"hch_{selected['id']}")
+        default_hname = new_choice if new_choice != "(Enter hospital manually)" else str(selected.get("hospitalName") or "")
+        new_hname = hb2.text_input("Hospital Name *", value=default_hname, placeholder="e.g. City General Hospital", key=f"hnm_{selected['id']}")
+        new_hloc = st.text_input("Area / Manual Location Correction", value=str(selected.get("hospitalLocation") or ""), placeholder="Ward, street, city, or landmark", key=f"hloc_{selected['id']}")
+        selected["hospitalChoice"] = new_choice
+        selected["hospitalName"] = new_hname
+        selected["hospitalLocation"] = new_hloc
+
+    # Section C: Contact Information
+    with st.container(border=True):
+        st.markdown("##### Section C — Contact Information")
+        cc_list = ["+91", "+1", "+44", "+61", "+971", "+65", "+49"]
+        cc_idx = cc_list.index(selected["countryCode"]) if selected.get("countryCode") in cc_list else 0
+        ct1, ct2, ct3 = st.columns([0.9, 1.5, 1.4])
+        new_cc = ct1.selectbox("Code", cc_list, index=cc_idx, key=f"cc_{selected['id']}")
+        new_phone = ct2.text_input("Contact Number *", value=str(selected.get("contactPhone") or ""), placeholder="10-digit phone number", key=f"ph_{selected['id']}")
+        new_alt = ct3.text_input("Alternate Contact (Optional)", value=str(selected.get("alternatePhone") or ""), placeholder="Backup number", key=f"alt_{selected['id']}")
+        pn1, pn2 = st.columns(2)
+        new_pname = pn1.text_input("Patient Name / Optional ID", value=str(selected.get("patientName") or ""), placeholder="e.g. Ward 4 Bed 12", key=f"pnm_{selected['id']}")
+        new_notes = pn2.text_input("Coordination Notes (Optional)", value=str(selected.get("notes") or ""), placeholder="Component, timing, doctor contact", key=f"nts_{selected['id']}")
+        selected["countryCode"] = new_cc
+        selected["contactPhone"] = new_phone
+        selected["alternatePhone"] = new_alt
+        selected["patientName"] = new_pname
+        selected["notes"] = new_notes
+
+    # Section D: Review
+    with st.container(border=True):
+        st.markdown("##### Section D — Review & Matching Status")
+        miss_now = _patient_missing_fields(selected)
+        if miss_now:
+            st.warning(f"Missing required fields: {', '.join(miss_now)}")
+        else:
+            st.success(
+                f"Ready: **{selected['label']}** · **{selected['bloodGroup']}** · "
+                f"**{selected['unitsNeeded']} unit(s)** · **{selected['emergencyLevel']}** · "
+                f"**{selected['hospitalName']}** · {selected['countryCode']} {selected['contactPhone']}"
+            )
+        res = selected.get("matchResult")
+        if isinstance(res, dict):
+            st.info(
+                f"Status: **{res['status']}** · Compatible donors matched: **{res.get('compatibleDonorsFound', 0)}** · "
+                f"Nearby blood banks: **{len(res.get('nearbyBanks', []))}** — {res.get('note', '')}"
+            )
+
+    # Management & Separate Action Buttons
+    a1, a2, a3, a4, a5 = st.columns([1, 1, 1.35, 1.55, 1.6])
+    if a1.button("Duplicate", key="dup_pt_btn", use_container_width=True):
+        if len(patients) < 12:
+            n = len(patients) + 1
+            copy_p = dict(selected)
+            copy_p["id"] = f"PT-{uuid.uuid4().hex[:4].upper()}-{n}"
+            copy_p["label"] = f"Patient {n}"
+            copy_p["saved"] = False
+            copy_p["matchResult"] = None
+            patients.append(copy_p)
+            st.session_state.active_patient_id = copy_p["id"]
+            st.rerun()
+    if a2.button("Remove Patient", key="rm_pt_btn", disabled=len(patients) <= 1, use_container_width=True):
+        st.session_state.confirm_delete_patient_id = selected["id"]
+        st.rerun()
+    if a3.button("Save Patient Requests", key="save_all_pts_btn", use_container_width=True):
+        bad = [f"{p['label']}: {', '.join(_patient_missing_fields(p))}" for p in patients if _patient_missing_fields(p)]
+        if bad:
+            for msg in bad:
+                st.error(msg)
+        else:
+            for p in patients:
+                p["saved"] = True
+            st.success(f"Saved all {len(patients)} patient request(s).")
+    if a4.button("Run AI Matching (All)", key="run_ai_all_pts_btn", type="primary", use_container_width=True):
+        with st.spinner("Evaluating all patients independently in priority order..."):
+            _run_multi_patient_matching(facilities)
+        st.session_state.show_all_patients_overview = True
+        st.rerun()
+    if a5.button("Continue to Main Dashboard →", key="continue_main_dash_mp", type="primary", use_container_width=True):
+        miss_curr = _patient_missing_fields(selected)
+        if miss_curr:
+            st.error(f"Please complete {selected['label']}: {', '.join(miss_curr)}")
+        else:
+            _run_multi_patient_matching(facilities)
+            st.session_state.saved_blood_request = {
+                "bloodGroup": selected["bloodGroup"],
+                "unitsNeeded": int(selected["unitsNeeded"]),
+                "urgency": "Critical" if selected["emergencyLevel"] == "Critical" else ("Normal" if selected["emergencyLevel"] == "Normal" else "Urgent"),
+                "hospitalChoice": selected["hospitalChoice"],
+                "hospitalName": selected["hospitalName"],
+                "contactPhone": f"{selected['countryCode']} {selected['contactPhone']}".strip(),
+                "locationLabel": selected.get("hospitalLocation") or selected["hospitalName"],
+                "submitted": True,
+                "status": (selected.get("matchResult") or {}).get("status", "Pending"),
+            }
+            if selected.get("matchResult"):
+                st.session_state.ai_match_results = {
+                    "bloodGroup": selected["bloodGroup"],
+                    "status": selected["matchResult"]["status"],
+                    "banks": [
+                        {
+                            "name": b["name"],
+                            "distanceKm": b["distanceKm"],
+                            "phone": b["phone"],
+                            "compatUnits": b["verifiedUnits"],
+                            "matchTier": "Verified" if b["verifiedUnits"] > 0 else "Call to Confirm",
+                            "coords": b["coords"],
+                            "placeId": b["placeId"],
+                            "durationText": b["durationText"],
+                        }
+                        for b in selected["matchResult"].get("nearbyBanks", [])
+                        if b.get("coords")
+                    ],
+                    "donors": [None] * int(selected["matchResult"].get("compatibleDonorsFound") or 0),
+                }
+            st.session_state.active_page = "Dashboard"
+            st.rerun()
 
 
 def render_dashboard_page() -> None:

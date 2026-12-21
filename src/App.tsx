@@ -92,6 +92,7 @@ import { CampaignsView } from './components/platform/CampaignsView';
 import { RareBloodView } from './components/platform/RareBloodView';
 import { RoleWorkspaceView } from './components/platform/RoleWorkspaceView';
 import { BloodRequestDashboard } from './components/platform/BloodRequestDashboard';
+import { createPatientRecord, type PatientRequestRecord } from './types/multiPatient';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
   fullName: 'Guest User',
@@ -141,6 +142,10 @@ export default function App() {
       status: 'Pending',
       updatedAt: '',
     },
+  );
+  const [multiPatients, setMultiPatients] = useLocalStorage<PatientRequestRecord[]>(
+    'bloodbee_patients_v1',
+    [createPatientRecord(1)],
   );
   const [language, setLanguage] = useLocalStorage<SupportedLanguage>('lifelink_lang_v1', 'en');
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -920,9 +925,12 @@ export default function App() {
 
         {platformView === 'blood_request' && (
           <BloodRequestDashboard
-            draft={savedRequestDraft}
+            patients={multiPatients}
+            onPatientsChange={setMultiPatients}
             facilities={facilities}
+            donors={authorizedDonors}
             gpsLabel={locationLabel}
+            onNotify={pushToast}
             onSaveAndMatch={(next, navigateToMain) => {
               setSavedRequestDraft(next);
               setSelectedBloodGroup(next.bloodGroup);
