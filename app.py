@@ -2154,14 +2154,6 @@ def render_blood_request_dashboard() -> None:
                 f"Saved request: **{saved.get('bloodGroup')}** · **{saved.get('unitsNeeded')} unit(s)** · "
                 f"**{saved.get('urgency')}** · **{saved.get('hospitalName')}** · {saved.get('contactPhone')}"
             )
-        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
-        if st.button(
-            "🏥 Open Blood Bank & Hospital Availability Dashboard →",
-            key="enter_ws_availability_dashboard",
-            use_container_width=True,
-        ):
-            st.session_state.intake_workspace = "availability_dashboard"
-            st.rerun()
         return
 
     top_b1, top_b2 = st.columns([1.2, 3], vertical_alignment="center")
@@ -3674,21 +3666,6 @@ def _render_unified_availability_section(
             st.info("Enter your location (or hospital/city/PIN) and click **Search** to find verified hospitals and licensed blood banks near you.")
             return
 
-        if res_bundle.get("stockSourceMessage"):
-            erk_url = "https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch"
-            with st.container(border=True):
-                ek1, ek2 = st.columns([2.6, 1.3], vertical_alignment="center")
-                ek1.markdown(
-                    f"**Official e-RaktKosh Live Blood Stock**  \n"
-                    f"<span style='font-size:0.82rem;color:#475569;'>"
-                    f"Filter on e-RaktKosh for <strong>{html.escape(st.session_state.location_label or 'your district')}</strong> · "
-                    f"<strong>{html.escape(bg)}</strong> · <strong>{html.escape(comp)}</strong>. "
-                    f"e-RaktKosh has no open public JSON API, so live counts cannot be scraped automatically — "
-                    f"automatic sync activates once authorized credentials are issued via <code>eraktkosh@cdac.in</code>."
-                    f"</span>",
-                    unsafe_allow_html=True,
-                )
-                ek2.link_button("Check on e-RaktKosh ↗", erk_url, type="primary", use_container_width=True)
         if res_bundle.get("dedupedAssociatedCount", 0) > 0:
             st.success(
                 f"Duplicate inventory prevention active: {res_bundle['dedupedAssociatedCount']} hospital link(s) "
