@@ -2309,6 +2309,8 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                     )
                     if st.button(f"Inspect {grp}", key=f"cg_rbc_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
                         st.session_state.cg_selected_group = grp
+                        st.session_state.finder_blood_group = grp
+                        st.session_state.finder_component = "PRBC"
                         st.rerun()
 
     with tab_pl:
@@ -2335,6 +2337,8 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                     )
                     if st.button(f"Inspect {grp}", key=f"cg_pl_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
                         st.session_state.cg_selected_group = grp
+                        st.session_state.finder_blood_group = grp
+                        st.session_state.finder_component = "Plasma"
                         st.rerun()
 
     with tab_wb:
@@ -2406,39 +2410,6 @@ def _render_blood_bank_finder() -> None:
     if step == "select":
         with st.container(border=True):
             st.markdown("### Select Blood Group & Component")
-            st.caption("Simple, fast search — discover nearby blood banks by stock availability, road distance, and navigate inside the app.")
-
-            st.markdown("**1. Choose Blood Group**")
-            row1 = st.columns(4)
-            row2 = st.columns(4)
-            for idx, g in enumerate(BLOOD_GROUPS):
-                col = row1[idx] if idx < 4 else row2[idx - 4]
-                if col.button(
-                    f"🩸 {g}",
-                    key=f"bf_bg_{g}",
-                    type="primary" if bg == g else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state.finder_blood_group = g
-                    st.rerun()
-
-            st.markdown("**2. Select Blood Component**")
-            comp_opts = ["Whole Blood", "PRBC", "Platelets", "FFP", "Cryoprecipitate"]
-            comp_cols = st.columns(5)
-            for idx, cname in enumerate(comp_opts):
-                if comp_cols[idx].button(
-                    cname,
-                    key=f"bf_comp_{idx}",
-                    type="primary" if comp == cname else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state.finder_component = cname
-                    st.rerun()
-
-            compat_groups, compat_note = get_compatible_donors_for_component(bg, comp)
-            st.info(
-                f"**Component-Specific Compatibility ({bg} · {comp}):** Compatible donors: **{', '.join(compat_groups)}** — {compat_note}"
-            )
             _render_compatibility_guide_visual(bg)
 
             st.markdown("**3. Units Required**")
