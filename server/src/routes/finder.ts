@@ -427,13 +427,70 @@ const unifiedSearchSchema = z.object({
   unitsRequested: z.number().int().min(1).max(50).default(1),
   facilityFilter: z.enum(['all', 'hospital', 'blood_bank']).default('all'),
   verifiedOnly: z.boolean().default(false),
+  minUnits: z.number().int().min(0).max(50).default(0),
+  sortBy: z.enum(['nearest', 'stock']).default('nearest'),
 });
+
+const MATRIX_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Oh+', 'Oh-'] as const;
+type MatrixGroup = (typeof MATRIX_GROUPS)[number];
+const MATRIX_COMPONENT_NAMES = [
+  'Packed Red Blood Cells',
+  'Fresh Frozen Plasma',
+  'Whole Blood',
+  'Platelets',
+  'Cryoprecipitate',
+] as const;
+
+interface StockMatrixRow {
+  component: string;
+  units: Record<MatrixGroup, number | null>;
+}
+
+function emptyStockMatrixRow(compName: string): StockMatrixRow {
+  return {
+    component: compName,
+    units: {
+      'A+': null,
+      'A-': null,
+      'B+': null,
+      'B-': null,
+      'O+': null,
+      'O-': null,
+      'AB+': null,
+      'AB-': null,
+      'Oh+': null,
+      'Oh-': null,
+    },
+  };
+}
+
+function normalizeMatrixComp(raw: string): string {
+  const low = raw.trim().toLowerCase();
+  if (low === 'prbc' || low.includes('packed red')) return 'Packed Red Blood Cells';
+  if (low === 'ffp' || low === 'plasma' || low.includes('fresh frozen')) return 'Fresh Frozen Plasma';
+  if (low === 'whole blood') return 'Whole Blood';
+  if (low === 'platelets') return 'Platelets';
+  if (low === 'cryoprecipitate') return 'Cryoprecipitate';
+  return raw;
+}
+
+function statusToColor(status: string): 'green' | 'orange' | 'red' | 'grey' {
+  if (status === 'Available') return 'green';
+  if (status === 'Partially Available') return 'orange';
+  if (status === 'Unavailable') return 'red';
+  return 'grey';
+}
 
 interface UnifiedFacilityRecord {
   id: string;
   facilityType: 'hospital' | 'blood_bank';
   name: string;
   address: string;
+  city: string | null;
+  district: string | null;
+  state: string | null;
+  category: string;
+  centreType: string;
   phone: string | null;
   lat: number;
   lng: number;
@@ -443,12 +500,15 @@ interface UnifiedFacilityRecord {
   requestedUnits: number;
   quantityMatch: 'Full Match' | 'Partial Match' | 'No Stock' | 'Unverified';
   availabilityStatus: string;
+  statusColor: 'green' | 'orange' | 'red' | 'grey';
+  availabilitySummary: string;
   lastStockUpdatedAt: string | null;
   isFresh: boolean;
   verified: boolean;
   verificationLabel: string;
   dataSource: string;
   inventoryOwnerKey: string | null;
+  stockMatrix: StockMatrixRow[];
   associatedBloodBank: {
     id: string;
     name: string;
@@ -520,6 +580,8 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
       unitsRequested,
       facilityFilter,
       verifiedOnly,
+      minUnits,
+      sortBy,
     } = parsed.data;
     const origin = { lat, lng };
     const fetchedAt = new Date().toISOString();
@@ -572,11 +634,20 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
       const fType = classifyFacilityKind(r.name);
       const verified = r.verified && fresh;
       const key = `ext:${r.source}:${r.externalId}`;
+      const extRow = emptyStockMatrixRow(normalizeMatrixComp(component));
+      if ((MATRIX_GROUPS as readonly string[]).includes(bloodGroup)) {
+        extRow.units[bloodGroup as MatrixGroup] = r.availableUnits;
+      }
       const rec: UnifiedFacilityRecord = {
         id: key,
         facilityType: fType,
         name: r.name,
         address: r.address,
+        city: r.city,
+        district: null,
+        state: null,
+        category: 'Authorized Registry',
+        centreType: fType === 'hospital' ? 'Blood Storage Centre' : 'Blood Bank',
         phone: r.phone,
         lat: r.lat,
         lng: r.lng,
@@ -586,12 +657,20 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
         requestedUnits: unitsRequested,
         quantityMatch: toQuantityMatch(status),
         availabilityStatus: status,
+        statusColor: statusToColor(status),
+        availabilitySummary:
+          r.availableUnits !== null && verified
+            ? `${bloodGroup} : ${r.availableUnits}`
+            : status === 'Unavailable'
+              ? 'Confirmed unavailable (0)'
+              : 'Inventory not verified',
         lastStockUpdatedAt: r.lastStockUpdatedAt,
         isFresh: fresh,
         verified,
         verificationLabel: verified ? `Verified (${r.source.toUpperCase()})` : `Stale / Unverified (${r.source.toUpperCase()})`,
         dataSource: r.source,
         inventoryOwnerKey: key,
+        stockMatrix: [extRow],
         associatedBloodBank: null,
         straightLineKm: Number(sDist.toFixed(2)),
         roadDistanceKm: null,
@@ -602,13 +681,57 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
       byKey.set(key, rec);
     }
 
-    // 2. Registered PostgreSQL blood_banks + exact component batches
+    // 2. Registered PostgreSQL blood_banks + full component × blood-group inventory matrix
+    const bankMatrixById = new Map<string, { matrix: StockMatrixRow[]; summary: string }>();
     try {
+      const allBatches = await query<{
+        blood_bank_id: string;
+        blood_group: string;
+        component_type: string;
+        units: string;
+      }>(
+        `SELECT blood_bank_id, blood_group, component_type, SUM(units_available)::text AS units
+         FROM blood_inventory_batches
+         WHERE expiry_date > CURRENT_DATE AND status = 'available'
+         GROUP BY blood_bank_id, blood_group, component_type`,
+      );
+      const groupedBatches = new Map<string, typeof allBatches.rows>();
+      for (const br of allBatches.rows) {
+        const arr = groupedBatches.get(br.blood_bank_id) ?? [];
+        arr.push(br);
+        groupedBatches.set(br.blood_bank_id, arr);
+      }
+      for (const [bId, bList] of groupedBatches.entries()) {
+        const mMap = new Map<string, StockMatrixRow>();
+        for (const cn of MATRIX_COMPONENT_NAMES) mMap.set(cn, emptyStockMatrixRow(cn));
+        const parts: string[] = [];
+        for (const br of bList) {
+          const nc = normalizeMatrixComp(br.component_type);
+          const row = mMap.get(nc) ?? emptyStockMatrixRow(nc);
+          if ((MATRIX_GROUPS as readonly string[]).includes(br.blood_group)) {
+            row.units[br.blood_group as MatrixGroup] = Number(br.units);
+          }
+          mMap.set(nc, row);
+          if (nc === normalizeMatrixComp(component) && Number(br.units) > 0) {
+            parts.push(`${br.blood_group} : ${Number(br.units)}`);
+          }
+        }
+        bankMatrixById.set(bId, {
+          matrix: Array.from(mMap.values()),
+          summary: parts.length > 0 ? parts.slice(0, 4).join(' | ') : 'Inventory unavailable',
+        });
+      }
+
       const bankRows = await query<{
         id: string;
         google_place_id: string | null;
         name: string;
         address: string;
+        city: string | null;
+        district: string | null;
+        state: string | null;
+        category: string | null;
+        centre_type: string | null;
         phone: string | null;
         lat: number;
         lng: number;
@@ -616,7 +739,8 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
         units: string;
         lastUpdated: string | null;
       }>(
-        `SELECT bb.id, bb.google_place_id, bb.name, bb.address, bb.phone, bb.lat, bb.lng, bb.verified,
+        `SELECT bb.id, bb.google_place_id, bb.name, bb.address, bb.city, bb.district, bb.state,
+                bb.category, bb.centre_type, bb.phone, bb.lat, bb.lng, bb.verified,
                 COALESCE(SUM(CASE WHEN b.expiry_date > CURRENT_DATE AND b.status = 'available' THEN b.units_available ELSE 0 END), 0)::text AS units,
                 MAX(b.updated_at)::text AS "lastUpdated"
          FROM blood_banks bb
@@ -650,12 +774,18 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
           Boolean(row.verified && row.lastUpdated),
           row.lastUpdated,
         );
+        const bm = bankMatrixById.get(row.id);
         const key = row.google_place_id ? `place:${row.google_place_id}` : `bank:${row.id}`;
         byKey.set(key, {
           id: row.id,
           facilityType: 'blood_bank',
           name: row.name,
           address: row.address,
+          city: row.city,
+          district: row.district,
+          state: row.state,
+          category: row.category || 'Registered Facility',
+          centreType: row.centre_type || 'Blood Bank',
           phone: row.phone,
           lat: row.lat,
           lng: row.lng,
@@ -665,6 +795,13 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
           requestedUnits: unitsRequested,
           quantityMatch: toQuantityMatch(status),
           availabilityStatus: status,
+          statusColor: statusToColor(status),
+          availabilitySummary:
+            verified && bm?.summary
+              ? bm.summary
+              : status === 'Unavailable'
+                ? 'Confirmed unavailable (0)'
+                : 'Inventory not verified',
           lastStockUpdatedAt: row.lastUpdated,
           isFresh: fresh,
           verified,
@@ -675,6 +812,7 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
               : 'Registered Bank (No Live Stock)',
           dataSource: 'lifelink_db',
           inventoryOwnerKey: `bank:${row.id}`,
+          stockMatrix: bm?.matrix ?? MATRIX_COMPONENT_NAMES.map((cn) => emptyStockMatrixRow(cn)),
           associatedBloodBank: null,
           straightLineKm: Number(sDist.toFixed(2)),
           roadDistanceKm: null,
@@ -689,6 +827,7 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
         id: string;
         name: string;
         address: string;
+        city: string | null;
         phone: string | null;
         lat: number | null;
         lng: number | null;
@@ -697,7 +836,7 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
         inventory_verified: boolean;
         source_system: string | null;
       }>(
-        `SELECT id, name, address, phone, lat, lng, verified,
+        `SELECT id, name, address, city, phone, lat, lng, verified,
                 associated_blood_bank_id, inventory_verified, source_system
          FROM hospitals
          WHERE lat IS NOT NULL AND lng IS NOT NULL`,
@@ -716,12 +855,18 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
         const effStatus = hasVerifiedAssoc
           ? classifyAvailability(effUnits, unitsRequested, true, effUpdated)
           : 'Unverified';
+        const assocBm = hasVerifiedAssoc ? bankMatrixById.get(assocBank!.id) : undefined;
         const key = `hosp:${h.id}`;
         byKey.set(key, {
           id: h.id,
           facilityType: 'hospital',
           name: h.name,
           address: h.address,
+          city: h.city,
+          district: null,
+          state: null,
+          category: 'Hospital',
+          centreType: hasVerifiedAssoc ? 'Blood Bank (Hospital Linked)' : 'Blood Storage Centre',
           phone: h.phone,
           lat: h.lat,
           lng: h.lng,
@@ -731,6 +876,11 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
           requestedUnits: unitsRequested,
           quantityMatch: toQuantityMatch(effStatus),
           availabilityStatus: effStatus,
+          statusColor: statusToColor(effStatus),
+          availabilitySummary:
+            hasVerifiedAssoc && assocBm?.summary
+              ? assocBm.summary
+              : 'Inventory not verified',
           lastStockUpdatedAt: effUpdated,
           isFresh: hasVerifiedAssoc,
           verified: hasVerifiedAssoc,
@@ -742,6 +892,7 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
           dataSource: hasVerifiedAssoc ? `${h.source_system || 'lifelink_db'}→${assocBank!.dataSource}` : (h.source_system || 'lifelink_db'),
           // Share the canonical owner key so All Facilities can avoid duplicating inventory listings!
           inventoryOwnerKey: hasVerifiedAssoc ? `bank:${assocBank!.id}` : null,
+          stockMatrix: assocBm?.matrix ?? MATRIX_COMPONENT_NAMES.map((cn) => emptyStockMatrixRow(cn)),
           associatedBloodBank: hasVerifiedAssoc
             ? {
                 id: assocBank!.id,
@@ -786,6 +937,11 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
           facilityType: fType,
           name: f.name,
           address: f.address || 'Address unavailable',
+          city: f.city,
+          district: null,
+          state: null,
+          category: 'Not Listed',
+          centreType: fType === 'hospital' ? 'Blood Storage Centre' : 'Blood Bank',
           phone: f.phone || null,
           lat: f.coords.lat,
           lng: f.coords.lng,
@@ -795,6 +951,8 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
           requestedUnits: unitsRequested,
           quantityMatch: 'Unverified',
           availabilityStatus: 'Unverified',
+          statusColor: 'grey',
+          availabilitySummary: 'Inventory not verified',
           lastStockUpdatedAt: null,
           isFresh: false,
           verified: false,
@@ -804,6 +962,7 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
               : 'Blood Bank (No Verified Inventory Feed)',
           dataSource: 'google_places',
           inventoryOwnerKey: null,
+          stockMatrix: MATRIX_COMPONENT_NAMES.map((cn) => emptyStockMatrixRow(cn)),
           associatedBloodBank: null,
           straightLineKm: Number(sDist.toFixed(2)),
           roadDistanceKm: null,
@@ -828,6 +987,7 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
     let items = allRaw.filter((item) => {
       if (facilityFilter !== 'all' && item.facilityType !== facilityFilter) return false;
       if (verifiedOnly && !item.verified) return false;
+      if (minUnits > 0 && (item.availableUnits === null || item.availableUnits < minUnits)) return false;
       if (
         facilityFilter === 'all' &&
         item.facilityType === 'hospital' &&
@@ -891,6 +1051,11 @@ realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
       return 3;
     };
     items.sort((a, b) => {
+      if (sortBy === 'stock') {
+        const ua = a.availableUnits ?? -1;
+        const ub = b.availableUnits ?? -1;
+        if (ua !== ub) return ub - ua;
+      }
       const ra = matchRank(a.quantityMatch);
       const rb = matchRank(b.quantityMatch);
       if (ra !== rb) return ra - rb;

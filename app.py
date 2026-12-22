@@ -3168,6 +3168,8 @@ def _fetch_unified_availability(
     units_req: int,
     facility_filter: str = "all",
     verified_only: bool = False,
+    min_units: int = 0,
+    sort_by: str = "nearest",
 ) -> dict[str, Any]:
     """Query unified hospitals + blood banks via authorized backend API or live discovery (zero fake stock)."""
     if API_BASE_URL:
@@ -3183,6 +3185,8 @@ def _fetch_unified_availability(
                     "unitsRequested": units_req,
                     "facilityFilter": facility_filter,
                     "verifiedOnly": verified_only,
+                    "minUnits": min_units,
+                    "sortBy": "stock" if sort_by == "Stock Availability" else "nearest",
                 },
                 timeout=16,
             )
@@ -3194,6 +3198,14 @@ def _fetch_unified_availability(
             pass
 
     disc = discover_facilities(lat, lng, radius_km, auto_expand=False, blood_group=blood_group)
+    matrix_groups = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-", "Oh+", "Oh-"]
+    matrix_comps = [
+        "Packed Red Blood Cells",
+        "Fresh Frozen Plasma",
+        "Whole Blood",
+        "Platelets",
+        "Cryoprecipitate",
+    ]
     raw_items: list[dict[str, Any]] = []
     seen_norm: set[str] = set()
     for f in disc.get("facilities", []):
@@ -3211,13 +3223,13 @@ def _fetch_unified_availability(
         has_verified = bool(f.get("inventoryState") == "verified")
         avail_u: int | None = int(f.get("compatibleUnitsAvailable") or 0) if has_verified else None
         if not has_verified or avail_u is None:
-            q_match, avail_status = "Unverified", "Unverified"
+            q_match, avail_status, s_color = "Unverified", "Unverified", "grey"
         elif avail_u <= 0:
-            q_match, avail_status = "No Stock", "Unavailable"
+            q_match, avail_status, s_color = "No Stock", "Unavailable", "red"
         elif avail_u >= units_req:
-            q_match, avail_status = "Full Match", "Available"
+            q_match, avail_status, s_color = "Full Match", "Available", "green"
         else:
-            q_match, avail_status = "Partial Match", "Partially Available"
+            q_match, avail_status, s_color = "Partial Match", "Partially Available", "orange"
         is_routed = f.get("distanceSource") in ("osrm_road", "routes_api")
         dist_val = _safe_float(f.get("distanceKm"), haversine_km(lat, lng, f_lat, f_lng))
         raw_items.append(
@@ -3227,6 +3239,11 @@ def _fetch_unified_availability(
                 "facilityType": f_type,
                 "name": name,
                 "address": str(f.get("address") or "Address unavailable"),
+                "city": f.get("city"),
+                "district": None,
+                "state": None,
+                "category": "Hospital" if f_type == "hospital" else "Not Listed",
+                "centreType": "Blood Storage Centre" if f_type == "hospital" else "Blood Bank",
                 "phone": f.get("phone"),
                 "lat": f_lat,
                 "lng": f_lng,
@@ -3236,6 +3253,12 @@ def _fetch_unified_availability(
                 "requestedUnits": units_req,
                 "quantityMatch": q_match,
                 "availabilityStatus": avail_status,
+                "statusColor": s_color,
+                "availabilitySummary": (
+                    f"{blood_group} : {avail_u}"
+                    if (has_verified and avail_u is not None)
+                    else ("Confirmed unavailable (0)" if q_match == "No Stock" else "Inventory not verified")
+                ),
                 "lastStockUpdatedAt": f.get("lastInventoryUpdatedAt"),
                 "isFresh": has_verified,
                 "verified": has_verified,
@@ -3245,6 +3268,10 @@ def _fetch_unified_availability(
                     else ("Hospital (No Verified Inventory Feed)" if f_type == "hospital" else "Blood Bank (No Verified Inventory Feed)")
                 ),
                 "dataSource": str(disc.get("source") or "Live Map"),
+                "stockMatrix": [
+                    {"component": cn, "units": {mg: None for mg in matrix_groups}}
+                    for cn in matrix_comps
+                ],
                 "associatedBloodBank": None,
                 "straightLineKm": round(haversine_km(lat, lng, f_lat, f_lng), 2),
                 "roadDistanceKm": round(dist_val, 2) if is_routed else None,
@@ -3259,14 +3286,24 @@ def _fetch_unified_availability(
         for i in raw_items
         if (facility_filter == "all" or i["facilityType"] == facility_filter)
         and (not verified_only or i["verified"])
+        and (min_units <= 0 or (i["availableUnits"] is not None and i["availableUnits"] >= min_units))
     ]
     rank_map = {"Full Match": 0, "Partial Match": 1, "No Stock": 2, "Unverified": 3}
-    filtered.sort(
-        key=lambda i: (
-            rank_map.get(i["quantityMatch"], 3),
-            i["roadDistanceKm"] if i["roadDistanceKm"] is not None else i["straightLineKm"],
+    if sort_by == "Stock Availability":
+        filtered.sort(
+            key=lambda i: (
+                -(i["availableUnits"] if i["availableUnits"] is not None else -1),
+                rank_map.get(i["quantityMatch"], 3),
+                i["roadDistanceKm"] if i["roadDistanceKm"] is not None else i["straightLineKm"],
+            )
         )
-    )
+    else:
+        filtered.sort(
+            key=lambda i: (
+                rank_map.get(i["quantityMatch"], 3),
+                i["roadDistanceKm"] if i["roadDistanceKm"] is not None else i["straightLineKm"],
+            )
+        )
     return {
         "origin": {"lat": lat, "lng": lng},
         "radiusKm": radius_km,
@@ -3595,6 +3632,17 @@ def _render_unified_availability_section(
                 f"({st.session_state.center[0]:.5f}, {st.session_state.center[1]:.5f})"
             )
 
+        # Additional dynamic filters: Blood Group, Blood Component, Available Units, Sort
+        df1, df2, df3, df4 = st.columns([0.9, 1.25, 1.05, 1.1])
+        bg_list = list(BLOOD_GROUPS)
+        bg_idx = bg_list.index(bg) if bg in bg_list else 0
+        sel_bg_f = df1.selectbox("Blood Group", bg_list, index=bg_idx, key="uba_f_bg")
+        comp_opts = ["Whole Blood", "PRBC", "Platelets", "Plasma", "FFP", "Cryoprecipitate"]
+        comp_idx = comp_opts.index(comp) if comp in comp_opts else 0
+        sel_comp_f = df2.selectbox("Blood Component", comp_opts, index=comp_idx, key="uba_f_comp")
+        sel_min_u = df3.selectbox("Available Units", [0, 1, units], format_func=lambda u: "Any Units" if u == 0 else f"{u}+ Verified Units", key="uba_f_min_u")
+        sel_sort = df4.selectbox("Sort By", ["Nearest Distance", "Stock Availability"], key="uba_f_sort")
+
         if search_clicked:
             q_trim = loc_q.strip()
             if q_trim:
@@ -3610,11 +3658,13 @@ def _render_unified_availability_section(
                         st.session_state.center[0],
                         st.session_state.center[1],
                         int(radius_sel),
-                        bg,
-                        comp,
+                        sel_bg_f,
+                        sel_comp_f,
                         units,
                         facility_filter=st.session_state.uba_filter,
                         verified_only=ver_only,
+                        min_units=int(sel_min_u),
+                        sort_by=sel_sort,
                     )
                 st.rerun()
 
@@ -3634,7 +3684,7 @@ def _render_unified_availability_section(
                 st.session_state.uba_filter = "all"
                 if st.session_state.center:
                     st.session_state.uba_results_bundle = _fetch_unified_availability(
-                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), bg, comp, units, "all", ver_only
+                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), sel_bg_f, sel_comp_f, units, "all", ver_only, int(sel_min_u), sel_sort
                     )
                 st.rerun()
             if fc2.button(
@@ -3646,7 +3696,7 @@ def _render_unified_availability_section(
                 st.session_state.uba_filter = "hospital"
                 if st.session_state.center:
                     st.session_state.uba_results_bundle = _fetch_unified_availability(
-                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), bg, comp, units, "hospital", ver_only
+                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), sel_bg_f, sel_comp_f, units, "hospital", ver_only, int(sel_min_u), sel_sort
                     )
                 st.rerun()
             if fc3.button(
@@ -3658,7 +3708,7 @@ def _render_unified_availability_section(
                 st.session_state.uba_filter = "blood_bank"
                 if st.session_state.center:
                     st.session_state.uba_results_bundle = _fetch_unified_availability(
-                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), bg, comp, units, "blood_bank", ver_only
+                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), sel_bg_f, sel_comp_f, units, "blood_bank", ver_only, int(sel_min_u), sel_sort
                     )
                 st.rerun()
 
@@ -3677,47 +3727,130 @@ def _render_unified_availability_section(
             st.info(f"No matching facilities found within {radius_sel} km. Try expanding the radius or unchecking Verified.")
             return
 
-        for item in items:
-            ftype_lbl = "Hospital" if item.get("facilityType") == "hospital" else "Blood Bank"
-            avail_txt = (
-                f"{item['availableUnits']} unit(s)" if item.get("availableUnits") is not None else "Unavailable"
-            )
+        # 8-Column Blood Availability Table + Expandable 12-Column Inventory Matrix
+        st.markdown(
+            """
+            <style>
+            .uba-tbl-hdr {
+                display: grid;
+                grid-template-columns: 0.4fr 2fr 0.85fr 1.2fr 0.85fr 0.95fr 0.85fr 1.1fr;
+                gap: 8px; padding: 10px 12px; border-radius: 10px 10px 0 0;
+                background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+                border: 1px solid #fecaca; color: #520812; font-weight: 800; font-size: 0.76rem;
+                margin-top: 6px;
+            }
+            .uba-mat-wrap { overflow-x: auto; border: 1px solid #fecaca; border-radius: 10px; background: #fff; }
+            .uba-mat { width: 100%; border-collapse: collapse; font-size: 0.75rem; min-width: 720px; }
+            .uba-mat th { background: #7f1d1d; color: #fff; padding: 7px 6px; text-align: center; font-weight: 700; white-space: nowrap; }
+            .uba-mat th:nth-child(2) { text-align: left; }
+            .uba-mat td { padding: 7px 6px; border-top: 1px solid #f1f5f9; text-align: center; font-weight: 700; color: #334155; }
+            .uba-mat td:nth-child(2) { text-align: left; color: #172554; white-space: nowrap; }
+            .uba-u-pos { background: #f0fdf4; color: #166534 !important; }
+            .uba-u-low { background: #fff7ed; color: #9a3412 !important; }
+            .uba-u-none { color: #94a3b8 !important; }
+            </style>
+            <div class="uba-tbl-hdr">
+                <div>S.No.</div><div>Hospital / Blood Centre</div><div>Category</div>
+                <div>Blood Availability</div><div>Distance</div><div>Last Updated</div>
+                <div>Type</div><div>Action</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        m_groups = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-", "Oh+", "Oh-"]
+        m_default_comps = [
+            "Packed Red Blood Cells",
+            "Fresh Frozen Plasma",
+            "Whole Blood",
+            "Platelets",
+            "Cryoprecipitate",
+        ]
+
+        for idx, item in enumerate(items, start=1):
             dist_txt = (
                 f"{item['roadDistanceKm']} km road"
-                + (f" · {item['durationText']}" if item.get("durationText") else "")
+                + (f" ({item['durationText']})" if item.get("durationText") else "")
                 if item.get("roadDistanceKm") is not None
-                else f"{item.get('straightLineKm', 0)} km (straight-line)"
+                else f"{item.get('straightLineKm', 0)} km (straight)"
             )
-            upd_txt = _format_updated_at(item.get("lastStockUpdatedAt")) if item.get("lastStockUpdatedAt") else "Unavailable"
+            upd_txt = _format_updated_at(item.get("lastStockUpdatedAt")) if item.get("lastStockUpdatedAt") else "Not verified"
+            s_color = item.get("statusColor") or ("green" if item.get("verified") else "grey")
+            dot = {"green": "🟢", "orange": "🟠", "red": "🔴"}.get(s_color, "⚪")
+            avail_summary = item.get("availabilitySummary") or (
+                f"{item['bloodGroup']} : {item['availableUnits']}"
+                if item.get("availableUnits") is not None
+                else "Inventory not verified"
+            )
+            region_str = ", ".join([x for x in (item.get("city"), item.get("district"), item.get("state")) if x])
+            cat_str = item.get("category") or ("Hospital" if item.get("facilityType") == "hospital" else "Registered Facility")
+            type_str = item.get("centreType") or ("Blood Storage Centre" if item.get("facilityType") == "hospital" else "Blood Bank")
+
             with st.container(border=True):
-                st.markdown(f"**{item['name']}** · `{ftype_lbl}` · `{item['quantityMatch']}`")
-                st.caption(
-                    f"🩸 **{item['bloodGroup']} · {item['component']}**: **{avail_txt}** (Req: {item['requestedUnits']} u) · "
-                    f"📍 {item.get('address') or 'Address unavailable'} · "
-                    f"🛣️ **{dist_txt}** · 📞 {item.get('phone') or 'Contact unavailable'} · "
-                    f"✅ {item.get('verificationLabel')} · 🕒 {upd_txt}"
+                rc1, rc2, rc3, rc4, rc5, rc6, rc7, rc8 = st.columns([0.4, 2, 0.85, 1.2, 0.85, 0.95, 0.85, 1.1])
+                rc1.markdown(f"**{idx}**")
+                rc2.markdown(
+                    f"**{html.escape(item['name'])}**  \n"
+                    f"<span style='font-size:0.74rem;color:#64748b;'>{html.escape(str(item.get('address') or ''))}"
+                    f"{('<br>' + html.escape(region_str)) if region_str else ''}"
+                    f"<br>📞 {html.escape(str(item.get('phone') or 'Contact unavailable'))}</span>",
+                    unsafe_allow_html=True,
                 )
-                assoc = item.get("associatedBloodBank")
-                if isinstance(assoc, dict):
-                    st.caption(f"↳ Stock source via verified blood bank: **{assoc.get('name')}** ({assoc.get('dataSource')})")
-                erk_url = "https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch"
-                ac1, ac2, ac3 = st.columns([1.05, 1.05, 1.2])
-                if ac1.button("🧭 Directions", key=f"uba_dir_{item['id']}", use_container_width=True):
-                    st.session_state.uba_selected_facility = item
-                    if st.session_state.center:
-                        st.session_state.uba_route_bundle = fetch_osrm_routes(
-                            st.session_state.center[0],
-                            st.session_state.center[1],
-                            float(item["lat"]),
-                            float(item["lng"]),
-                            profile=st.session_state.get("uba_travel_mode", "driving"),
+                rc3.write(cat_str)
+                rc4.markdown(f"{dot} **{html.escape(str(avail_summary))}**  \n`{item.get('verificationLabel')}`", unsafe_allow_html=True)
+                rc5.markdown(f"**{dist_txt}**")
+                rc6.caption(upd_txt)
+                rc7.write(type_str)
+                with rc8:
+                    if st.button("Select Facility", key=f"uba_sel_{item['id']}", type="primary", use_container_width=True):
+                        st.session_state.uba_selected_facility = item
+                        st.session_state.uba_route_bundle = None
+                        st.rerun()
+                    if st.button("🧭 Directions", key=f"uba_dir_{item['id']}", use_container_width=True):
+                        st.session_state.uba_selected_facility = item
+                        if st.session_state.center:
+                            st.session_state.uba_route_bundle = fetch_osrm_routes(
+                                st.session_state.center[0],
+                                st.session_state.center[1],
+                                float(item["lat"]),
+                                float(item["lng"]),
+                                profile=st.session_state.get("uba_travel_mode", "driving"),
+                            )
+                        st.rerun()
+                    if item.get("phone"):
+                        st.link_button("📞 Call", f"tel:{item['phone']}", use_container_width=True)
+
+                with st.expander(f"View Stock Availability — {item['name']}", expanded=False):
+                    matrix_rows = item.get("stockMatrix") or [
+                        {"component": cn, "units": {mg: None for mg in m_groups}}
+                        for cn in m_default_comps
+                    ]
+                    rows_html = []
+                    for m_i, m_row in enumerate(matrix_rows, start=1):
+                        u_map = m_row.get("units") or {}
+                        tds = []
+                        for mg in m_groups:
+                            val = u_map.get(mg)
+                            if val is None or val == 0:
+                                cls = "uba-u-none"
+                                txt = "–" if val is None else "0"
+                            elif int(val) <= 4:
+                                cls = "uba-u-low"
+                                txt = str(int(val))
+                            else:
+                                cls = "uba-u-pos"
+                                txt = str(int(val))
+                            tds.append(f'<td class="{cls}">{txt}</td>')
+                        rows_html.append(
+                            f"<tr><td>{m_i}</td><td>{html.escape(str(m_row.get('component', '')))}</td>{''.join(tds)}</tr>"
                         )
-                    st.rerun()
-                ac2.link_button("e-RaktKosh ↗", erk_url, use_container_width=True)
-                if ac3.button("Select Facility", key=f"uba_sel_{item['id']}", type="primary", use_container_width=True):
-                    st.session_state.uba_selected_facility = item
-                    st.session_state.uba_route_bundle = None
-                    st.rerun()
+                    th_html = "".join(f"<th>{html.escape(mg)}</th>" for mg in m_groups)
+                    st.markdown(
+                        f'<div class="uba-mat-wrap"><table class="uba-mat">'
+                        f'<thead><tr><th>S.No.</th><th>Blood Component</th>{th_html}</tr></thead>'
+                        f'<tbody>{"".join(rows_html)}</tbody></table></div>',
+                        unsafe_allow_html=True,
+                    )
 
         if st.session_state.uba_enquiries:
             st.markdown("#### Tracked Availability Enquiries")

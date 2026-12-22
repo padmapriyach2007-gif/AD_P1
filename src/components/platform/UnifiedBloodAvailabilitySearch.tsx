@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  BadgeCheck,
   Building2,
-  Clock,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Droplets,
   ExternalLink,
@@ -15,9 +15,10 @@ import {
   Send,
   ShieldAlert,
 } from 'lucide-react';
-import type { BloodGroup, Coordinates } from '../../types/bloodlink';
+import { BLOOD_GROUPS, type BloodGroup, type Coordinates } from '../../types/bloodlink';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { haversineDistanceKm } from '../../services/geo';
+import '../../styles/bloodAvailabilityModule.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
 const ERAKTKOSH_PORTAL_URL =
@@ -37,11 +38,50 @@ export interface AssociatedBloodBankRef {
   dataSource: string;
 }
 
+const MATRIX_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Oh+', 'Oh-'] as const;
+type MatrixGroup = (typeof MATRIX_GROUPS)[number];
+const MATRIX_COMPS = [
+  'Packed Red Blood Cells',
+  'Fresh Frozen Plasma',
+  'Whole Blood',
+  'Platelets',
+  'Cryoprecipitate',
+] as const;
+
+export interface StockMatrixRow {
+  component: string;
+  units: Record<MatrixGroup, number | null>;
+}
+
+function makeEmptyMatrix(compFilter?: string): StockMatrixRow[] {
+  const list = compFilter ? [compFilter] : [...MATRIX_COMPS];
+  return list.map((c) => ({
+    component: c,
+    units: {
+      'A+': null,
+      'A-': null,
+      'B+': null,
+      'B-': null,
+      'O+': null,
+      'O-': null,
+      'AB+': null,
+      'AB-': null,
+      'Oh+': null,
+      'Oh-': null,
+    },
+  }));
+}
+
 export interface UnifiedFacilityItem {
   id: string;
   facilityType: 'hospital' | 'blood_bank';
   name: string;
   address: string;
+  city?: string | null;
+  district?: string | null;
+  state?: string | null;
+  category?: string;
+  centreType?: string;
   phone: string | null;
   lat: number;
   lng: number;
@@ -51,12 +91,15 @@ export interface UnifiedFacilityItem {
   requestedUnits: number;
   quantityMatch: QuantityMatch;
   availabilityStatus: string;
+  statusColor?: 'green' | 'orange' | 'red' | 'grey';
+  availabilitySummary?: string;
   lastStockUpdatedAt: string | null;
   isFresh: boolean;
   verified: boolean;
   verificationLabel: string;
   dataSource: string;
   inventoryOwnerKey: string | null;
+  stockMatrix?: StockMatrixRow[];
   associatedBloodBank: AssociatedBloodBankRef | null;
   straightLineKm: number;
   roadDistanceKm: number | null;
@@ -199,6 +242,11 @@ export function UnifiedBloodAvailabilitySearch({
   const [facilityFilter, setFacilityFilter] = useState<FacilityFilter>('all');
   const [radiusKm, setRadiusKm] = useState<number>(25);
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
+  const [filterBg, setFilterBg] = useState<BloodGroup>(bloodGroup);
+  const [filterComp, setFilterComp] = useState<string>(componentType);
+  const [minUnits, setMinUnits] = useState<number>(0);
+  const [sortBy, setSortBy] = useState<'nearest' | 'stock'>('nearest');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   const [manualQuery, setManualQuery] = useState<string>(
     [hospitalHint, cityHint].filter(Boolean).join(', '),
@@ -238,6 +286,10 @@ export function UnifiedBloodAvailabilitySearch({
     filter: FacilityFilter = facilityFilter,
     rad: number = radiusKm,
     verOnly: boolean = verifiedOnly,
+    bgOverride: BloodGroup = filterBg,
+    compOverride: string = filterComp,
+    minUOverride: number = minUnits,
+    sortOverride: 'nearest' | 'stock' = sortBy,
   ) => {
     setIsSearching(true);
     setSearchError(null);
@@ -253,11 +305,13 @@ export function UnifiedBloodAvailabilitySearch({
             lat: origin.lat,
             lng: origin.lng,
             radiusKm: rad,
-            bloodGroup,
-            component: componentType,
+            bloodGroup: bgOverride,
+            component: compOverride,
             unitsRequested: unitsRequired,
             facilityFilter: filter,
             verifiedOnly: verOnly,
+            minUnits: minUOverride,
+            sortBy: sortOverride,
           }),
           signal: AbortSignal.timeout(14000),
         });
@@ -335,15 +389,19 @@ export function UnifiedBloodAvailabilitySearch({
             facilityType: kind,
             name,
             address: r.display_name,
+            category: 'Not Listed',
+            centreType: kind === 'hospital' ? 'Blood Storage Centre' : 'Blood Bank',
             phone: null,
             lat: rLat,
             lng: rLng,
-            bloodGroup,
-            component: componentType,
+            bloodGroup: bgOverride,
+            component: compOverride,
             availableUnits: null,
             requestedUnits: unitsRequired,
             quantityMatch: 'Unverified',
             availabilityStatus: 'Unverified',
+            statusColor: 'grey',
+            availabilitySummary: 'Inventory not verified',
             lastStockUpdatedAt: null,
             isFresh: false,
             verified: false,
@@ -353,6 +411,7 @@ export function UnifiedBloodAvailabilitySearch({
                 : 'Blood Bank (No Verified Inventory Feed)',
             dataSource: 'openstreetmap',
             inventoryOwnerKey: null,
+            stockMatrix: makeEmptyMatrix(),
             associatedBloodBank: null,
             straightLineKm: Number(sDist.toFixed(2)),
             roadDistanceKm: null,
@@ -369,6 +428,7 @@ export function UnifiedBloodAvailabilitySearch({
       const filteredRaw = raw.filter((item) => {
         if (filter !== 'all' && item.facilityType !== filter) return false;
         if (verOnly && !item.verified) return false;
+        if (minUOverride > 0 && (item.availableUnits === null || item.availableUnits < minUOverride)) return false;
         return true;
       });
 
@@ -897,11 +957,65 @@ export function UnifiedBloodAvailabilitySearch({
         </button>
         <select
           className="ll-input"
+          value={filterBg}
+          aria-label="Filter Blood Group"
+          onChange={(e) => {
+            const bgVal = e.target.value as BloodGroup;
+            setFilterBg(bgVal);
+            if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, radiusKm, verifiedOnly, bgVal, filterComp, minUnits, sortBy);
+          }}
+        >
+          {BLOOD_GROUPS.map((g) => (
+            <option key={g} value={g}>{g}</option>
+          ))}
+        </select>
+        <select
+          className="ll-input"
+          value={filterComp}
+          aria-label="Filter Blood Component"
+          onChange={(e) => {
+            setFilterComp(e.target.value);
+            if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, radiusKm, verifiedOnly, filterBg, e.target.value, minUnits, sortBy);
+          }}
+        >
+          {['Whole Blood', 'PRBC', 'Platelets', 'Plasma', 'FFP', 'Cryoprecipitate'].map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+        </select>
+        <select
+          className="ll-input"
+          value={minUnits}
+          aria-label="Minimum Units"
+          onChange={(e) => {
+            const mu = Number(e.target.value);
+            setMinUnits(mu);
+            if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, radiusKm, verifiedOnly, filterBg, filterComp, mu, sortBy);
+          }}
+        >
+          <option value={0}>Any Units</option>
+          <option value={1}>1+ Verified</option>
+          <option value={unitsRequired}>{unitsRequired}+ Verified</option>
+        </select>
+        <select
+          className="ll-input"
+          value={sortBy}
+          aria-label="Sort Results"
+          onChange={(e) => {
+            const sb = e.target.value as 'nearest' | 'stock';
+            setSortBy(sb);
+            if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, radiusKm, verifiedOnly, filterBg, filterComp, minUnits, sb);
+          }}
+        >
+          <option value="nearest">Nearest Distance</option>
+          <option value="stock">Stock Availability</option>
+        </select>
+        <select
+          className="ll-input"
           value={radiusKm}
           onChange={(e) => {
             const r = Number(e.target.value);
             setRadiusKm(r);
-            if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, r, verifiedOnly);
+            if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, r, verifiedOnly, filterBg, filterComp, minUnits, sortBy);
           }}
         >
           {[5, 10, 25, 50, 100].map((r) => (
@@ -996,93 +1110,147 @@ export function UnifiedBloodAvailabilitySearch({
           No matching facilities found within {radiusKm} km. Try expanding the search radius or disabling &ldquo;Verified stock only&rdquo;.
         </div>
       ) : (
-        <div className="bf-bank-grid">
-          {results.map((item) => {
-            const matchCls =
-              item.quantityMatch === 'Full Match'
-                ? 'bf-badge-best'
-                : item.quantityMatch === 'Partial Match'
-                  ? 'bf-badge-partial'
-                  : 'bf-badge-call';
-            const cardCls =
-              item.quantityMatch === 'Full Match'
-                ? 'bf-bank-card best-match'
-                : item.quantityMatch === 'Partial Match'
-                  ? 'bf-bank-card partial'
-                  : 'bf-bank-card';
-            const distText =
-              item.roadDistanceKm !== null
-                ? `${item.roadDistanceKm} km road${item.durationText ? ` · ${item.durationText}` : ''}`
-                : `${item.straightLineKm} km (straight-line)`;
+        <div className="bam-table-wrap">
+          <table className="bam-table">
+            <thead>
+              <tr>
+                <th>S.No.</th>
+                <th>Hospital / Blood Centre</th>
+                <th>Category</th>
+                <th>Blood Availability</th>
+                <th>Distance</th>
+                <th>Last Updated</th>
+                <th>Type</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.map((item, idx) => {
+                const isOpen = Boolean(expandedIds[item.id]);
+                const distText =
+                  item.roadDistanceKm !== null
+                    ? `${item.roadDistanceKm} km road${item.durationText ? ` · ${item.durationText}` : ''}`
+                    : `${item.straightLineKm} km (straight-line)`;
+                const sColor = item.statusColor || (item.quantityMatch === 'Full Match' ? 'green' : item.quantityMatch === 'Partial Match' ? 'orange' : item.quantityMatch === 'No Stock' ? 'red' : 'grey');
+                const badgeCls = sColor === 'green' ? 'live' : sColor === 'orange' ? 'manual' : 'unver';
+                const availText =
+                  item.availabilitySummary ||
+                  (item.availableUnits !== null
+                    ? `${item.bloodGroup} : ${item.availableUnits}`
+                    : 'Inventory not verified');
+                const matrixRows = item.stockMatrix && item.stockMatrix.length > 0 ? item.stockMatrix : makeEmptyMatrix();
 
-            return (
-              <div key={item.id} className={cardCls}>
-                <div className="bf-bank-badges">
-                  <span className={`uba-type-pill ${item.facilityType}`}>
-                    {item.facilityType === 'hospital' ? <Building2 size={11} /> : <Droplets size={11} />}
-                    {item.facilityType === 'hospital' ? 'Hospital' : 'Blood Bank'}
-                  </span>
-                  <span className={`bf-badge ${matchCls}`}>{item.quantityMatch}</span>
-                  {item.verified && (
-                    <span className="bf-badge bf-badge-verified">
-                      <BadgeCheck size={11} /> Verified
-                    </span>
-                  )}
-                </div>
-
-                <h4 className="bf-bank-title">{item.name}</h4>
-                <div className="ll-muted" style={{ fontSize: '0.78rem' }}>
-                  <MapPin size={12} style={{ verticalAlign: '-2px' }} /> {item.address}
-                </div>
-
-                <div className="bf-bank-stats">
-                  <div>
-                    <span>{item.bloodGroup} · {item.component}</span>
-                    <strong>{item.availableUnits !== null ? `${item.availableUnits} unit(s)` : 'Unavailable'}</strong>
-                  </div>
-                  <div>
-                    <span>Match ({item.requestedUnits} req.)</span>
-                    <strong>{item.quantityMatch}</strong>
-                  </div>
-                  <div>
-                    <span>Distance</span>
-                    <strong>{distText}</strong>
-                  </div>
-                </div>
-
-                <div className="ll-muted" style={{ fontSize: '0.73rem' }}>
-                  <Phone size={11} style={{ verticalAlign: '-1px' }} /> {item.phone || 'Contact unavailable'} ·{' '}
-                  <Clock size={11} style={{ verticalAlign: '-1px' }} />{' '}
-                  {item.lastStockUpdatedAt ? `Updated: ${new Date(item.lastStockUpdatedAt).toLocaleString()}` : 'Last update unavailable'}
-                  <div>Verification: <strong>{item.verificationLabel}</strong></div>
-                </div>
-
-                {item.associatedBloodBank && (
-                  <div className="ll-alert-ok" style={{ fontSize: '0.73rem', padding: '6px 10px' }}>
-                    Stock sourced via verified blood bank: <strong>{item.associatedBloodBank.name}</strong> ({item.associatedBloodBank.dataSource})
-                  </div>
-                )}
-
-                <div className="bf-bank-actions">
-                  <button type="button" className="ll-btn ll-btn-outline" onClick={() => openFacility(item, true)}>
-                    <Navigation size={13} /> Directions
-                  </button>
-                  <a
-                    href={ERAKTKOSH_PORTAL_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ll-btn ll-btn-outline"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <ExternalLink size={13} /> e-RaktKosh
-                  </a>
-                  <button type="button" className="mp-glossy-btn" style={{ padding: '7px 12px', fontSize: '0.78rem' }} onClick={() => openFacility(item, false)}>
-                    Select Facility
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                return (
+                  <Fragment key={item.id}>
+                    <tr>
+                      <td><strong>{idx + 1}</strong></td>
+                      <td>
+                        <strong>{item.name}</strong>
+                        <div className="ll-muted" style={{ fontSize: '0.74rem', marginTop: 2 }}>
+                          <MapPin size={11} style={{ verticalAlign: '-1px' }} /> {item.address}
+                        </div>
+                        {(item.city || item.district || item.state) && (
+                          <div className="ll-muted" style={{ fontSize: '0.72rem' }}>
+                            {[item.city, item.district, item.state].filter(Boolean).join(', ')}
+                          </div>
+                        )}
+                        <div className="ll-muted" style={{ fontSize: '0.72rem' }}>
+                          <Phone size={10} style={{ verticalAlign: '-1px' }} /> {item.phone || 'Contact unavailable'}
+                        </div>
+                        {item.associatedBloodBank && (
+                          <div className="ll-alert-ok" style={{ fontSize: '0.7rem', padding: '3px 7px', marginTop: 4 }}>
+                            Verified Bank: <strong>{item.associatedBloodBank.name}</strong>
+                          </div>
+                        )}
+                      </td>
+                      <td>{item.category || (item.facilityType === 'hospital' ? 'Hospital' : 'Registered Facility')}</td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: sColor === 'green' ? '#166534' : sColor === 'orange' ? '#9a3412' : sColor === 'red' ? '#991b1b' : '#475569' }}>
+                          {availText}
+                        </div>
+                        <span className={`bam-src-badge ${badgeCls}`}>{item.verificationLabel}</span>
+                      </td>
+                      <td><strong>{distText}</strong></td>
+                      <td>{item.lastStockUpdatedAt ? new Date(item.lastStockUpdatedAt).toLocaleString() : 'Not recently verified'}</td>
+                      <td>
+                        <span className={`uba-type-pill ${item.facilityType}`}>
+                          {item.facilityType === 'hospital' ? <Building2 size={10} /> : <Droplets size={10} />}
+                          {item.centreType || (item.facilityType === 'hospital' ? 'Hospital' : 'Blood Bank')}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 170 }}>
+                          <button
+                            type="button"
+                            className={isOpen ? 'll-btn ll-btn-outline' : 'mp-glossy-btn'}
+                            style={{ fontSize: '0.71rem', padding: '6px 9px' }}
+                            onClick={() => setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                          >
+                            {isOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />} View Stock Availability
+                          </button>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {item.phone && (
+                              <a href={`tel:${item.phone}`} className="ll-btn ll-btn-outline" style={{ fontSize: '0.7rem', padding: '4px 7px', textDecoration: 'none' }}>
+                                <Phone size={11} /> Call
+                              </a>
+                            )}
+                            <button type="button" className="ll-btn ll-btn-outline" style={{ fontSize: '0.7rem', padding: '4px 7px' }} onClick={() => openFacility(item, true)}>
+                              <Navigation size={11} /> Directions
+                            </button>
+                            <button type="button" className="ll-btn ll-btn-outline" style={{ fontSize: '0.7rem', padding: '4px 7px' }} onClick={() => openFacility(item, false)}>
+                              Select Facility
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                    {isOpen && (
+                      <tr>
+                        <td colSpan={8} className="bam-expand-cell">
+                          <div style={{ fontWeight: 800, color: '#520812', marginBottom: 8, fontSize: '0.8rem' }}>
+                            Component-Wise &amp; Blood Group-Wise Inventory — {item.name}
+                            <span className="ll-muted" style={{ fontWeight: 600, marginLeft: 8 }}>
+                              (Source: {item.dataSource} · {item.verificationLabel})
+                            </span>
+                          </div>
+                          <div className="bam-matrix-wrap">
+                            <table className="bam-matrix">
+                              <thead>
+                                <tr>
+                                  <th>S.No.</th>
+                                  <th>Blood Component</th>
+                                  {MATRIX_GROUPS.map((g) => (
+                                    <th key={g}>{g}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {matrixRows.map((mRow, mIdx) => (
+                                  <tr key={mRow.component}>
+                                    <td>{mIdx + 1}</td>
+                                    <td>{mRow.component}</td>
+                                    {MATRIX_GROUPS.map((g) => {
+                                      const val = mRow.units[g];
+                                      const cls = val === null || val === 0 ? 'bam-u-none' : val <= 4 ? 'bam-u-low' : 'bam-u-pos';
+                                      return (
+                                        <td key={g} className={cls}>
+                                          {val === null ? '–' : val}
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
