@@ -2183,6 +2183,192 @@ def render_blood_request_dashboard() -> None:
         _render_multi_patient_request_workspace(facilities)
 
 
+def _blood_bag_svg(group: str, is_plasma: bool = False, width: int = 86) -> str:
+    """Realistic medical PVC blood collection bag inline SVG with label and barcode."""
+    gid = f"bag_{group.replace('+', 'p').replace('-', 'n')}_{'pl' if is_plasma else 'rbc'}"
+    top_c = "#f59e0b" if is_plasma else "#dc2626"
+    mid_c = "#d97706" if is_plasma else "#991b1b"
+    bot_c = "#92400e" if is_plasma else "#580812"
+    tag_txt = "FFP / PLASMA" if is_plasma else "CPD-A1 • RBC"
+    rh_txt = "RhD POSITIVE" if group.endswith("+") else "RhD NEGATIVE"
+    rh_c = "#991b1b" if group.endswith("+") else "#1e3a8a"
+    height = int(round(width * 1.24))
+    safe_g = html.escape(group)
+    return (
+        f'<svg width="{width}" height="{height}" viewBox="0 0 110 136" xmlns="http://www.w3.org/2000/svg" '
+        f'aria-label="{safe_g} blood collection bag">'
+        f'<defs><linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="{top_c}"/><stop offset="52%" stop-color="{mid_c}"/>'
+        f'<stop offset="100%" stop-color="{bot_c}"/></linearGradient></defs>'
+        f'<path d="M40 20 V6 C40 3 44 2 48 2" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round" fill="none"/>'
+        f'<path d="M40 20 V6" stroke="{top_c}" stroke-width="2" stroke-opacity="0.72"/>'
+        f'<rect x="64" y="9" width="12" height="12" rx="3" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>'
+        f'<rect x="33" y="13" width="14" height="8" rx="2" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>'
+        f'<rect x="13" y="19" width="84" height="106" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>'
+        f'<circle cx="29" cy="29" r="3.4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>'
+        f'<circle cx="81" cy="29" r="3.4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>'
+        f'<path d="M19 42 Q55 36 91 42 L91 107 Q91 119 79 119 L31 119 Q19 119 19 107 Z" fill="url(#{gid})"/>'
+        f'<path d="M21 42 Q55 38 89 42" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" fill="none"/>'
+        f'<circle cx="29" cy="103" r="4.5" fill="#000000" fill-opacity="0.12"/>'
+        f'<circle cx="82" cy="108" r="5" fill="#000000" fill-opacity="0.12"/>'
+        f'<rect x="24" y="51" width="62" height="50" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="#e2e8f0" stroke-width="1"/>'
+        f'<text x="55" y="61" text-anchor="middle" font-size="6.2" font-weight="700" fill="#64748b" letter-spacing="0.5">{tag_txt}</text>'
+        f'<text x="55" y="81" text-anchor="middle" font-size="22" font-weight="900" fill="#0f172a" font-family="Inter,sans-serif">{safe_g}</text>'
+        f'<text x="55" y="90.5" text-anchor="middle" font-size="5.6" font-weight="800" fill="{rh_c}" letter-spacing="0.4">{rh_txt}</text>'
+        f'<path d="M34 94 H36 M38 94 H39 M41 94 H44 M46 94 H47 M49 94 H52 M54 94 H56 M58 94 H61 M63 94 H64 M66 94 H69 M71 94 H73 M75 94 H76" stroke="#0f172a" stroke-width="3.2"/>'
+        f'<rect x="49" y="123" width="12" height="10" rx="3" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>'
+        f'<line x1="55" y1="125" x2="55" y2="132" stroke="{mid_c}" stroke-width="2.5" stroke-opacity="0.72"/>'
+        f'</svg>'
+    )
+
+
+def _render_compatibility_guide_visual(selected_default: str) -> None:
+    """Interactive medical Blood Bag Grid + Separated RBC / Plasma / Whole Blood Guide."""
+    st.markdown(
+        """
+        <style>
+        .cg-card {
+            background: radial-gradient(ellipse 85% 55% at 50% 8%, rgba(254,226,226,0.68) 0%, transparent 72%), #ffffff;
+            border: 1.5px solid #f1d4d8;
+            border-radius: 18px;
+            padding: 14px 10px 12px 10px;
+            text-align: center;
+            box-shadow: 0 5px 18px rgba(15,23,42,0.06);
+            transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+            margin-bottom: 6px;
+        }
+        .cg-card:hover { transform: translateY(-4px); border-color: #ef4444; box-shadow: 0 12px 26px rgba(185,28,28,0.14); }
+        .cg-card.active {
+            border-color: #c62828;
+            box-shadow: 0 12px 28px rgba(198,40,40,0.22), 0 0 0 3px rgba(220,38,38,0.14);
+            background: radial-gradient(ellipse 90% 60% at 50% 0%, rgba(254,202,202,0.75) 0%, transparent 72%), #fffafa;
+        }
+        .cg-rh {
+            display: inline-block; font-size: 0.65rem; font-weight: 800; letter-spacing: 0.05em;
+            text-transform: uppercase; padding: 2px 8px; border-radius: 999px;
+            background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; margin: 4px 0;
+        }
+        .cg-rh.neg { background: #eef2ff; color: #1e3a8a; border-color: #c7d2fe; }
+        .cg-lbl { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin: 6px 0 3px 0; }
+        .cg-chip {
+            display: inline-block; padding: 2px 7px; margin: 1px 2px; border-radius: 999px;
+            font-size: 0.68rem; font-weight: 800; background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;
+        }
+        .cg-chip.pl { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+        .cg-chip.don { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+        .cg-detail {
+            background: radial-gradient(ellipse 60% 80% at 8% 30%, rgba(254,226,226,0.5) 0%, transparent 65%), #ffffff;
+            border: 1.5px solid #fecaca; border-left: 5px solid #c62828; border-radius: 18px;
+            padding: 16px 18px; margin-top: 10px; box-shadow: 0 8px 24px rgba(139,16,28,0.09);
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    guide_group = st.session_state.get("cg_selected_group") or selected_default
+    if guide_group not in BLOOD_GROUPS:
+        guide_group = "O+"
+
+    names_map = {
+        "A+": "A Positive", "A-": "A Negative", "B+": "B Positive", "B-": "B Negative",
+        "AB+": "AB Positive", "AB-": "AB Negative", "O+": "O Positive", "O-": "O Negative",
+    }
+    ordered_groups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+
+    tab_rbc, tab_pl, tab_wb = st.tabs([
+        "Red Blood Cell Compatibility",
+        "Plasma Compatibility",
+        "Whole Blood Considerations",
+    ])
+
+    def _chips(groups: list[str], cls: str = "") -> str:
+        return "".join(f'<span class="cg-chip {cls}">{html.escape(g)}</span>' for g in groups)
+
+    with tab_rbc:
+        st.caption("Red Blood Cell (PRBC) ABO/Rh compatibility — click any blood bag card to inspect full details below.")
+        for start in (0, 4):
+            cols = st.columns(4)
+            for idx, grp in enumerate(ordered_groups[start : start + 4]):
+                is_neg = grp.endswith("-")
+                rh_cls = "neg" if is_neg else ""
+                rh_lbl = "Rh-Negative" if is_neg else "Rh-Positive"
+                rcv = COMPATIBLE_DONORS.get(grp, [grp])
+                don = [r for r in ordered_groups if grp in COMPATIBLE_DONORS.get(r, [])]
+                act_cls = "active" if guide_group == grp else ""
+                with cols[idx]:
+                    st.markdown(
+                        f'<div class="cg-card {act_cls}">'
+                        f'{_blood_bag_svg(grp, is_plasma=False, width=76)}'
+                        f'<div><span class="cg-rh {rh_cls}">{rh_lbl}</span></div>'
+                        f'<div style="font-weight:800;font-size:0.95rem;color:#172554;">{names_map[grp]} ({grp})</div>'
+                        f'<div class="cg-lbl">Can Receive</div><div>{_chips(rcv)}</div>'
+                        f'<div class="cg-lbl">Can Donate To</div><div>{_chips(don, "don")}</div>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                    if st.button(f"Inspect {grp}", key=f"cg_rbc_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
+                        st.session_state.cg_selected_group = grp
+                        st.rerun()
+
+    with tab_pl:
+        st.caption("Plasma / FFP follows reverse ABO rules (AB = universal plasma donor, O = universal plasma recipient).")
+        for start in (0, 4):
+            cols = st.columns(4)
+            for idx, grp in enumerate(ordered_groups[start : start + 4]):
+                is_neg = grp.endswith("-")
+                rh_cls = "neg" if is_neg else ""
+                rh_lbl = "Rh-Negative" if is_neg else "Rh-Positive"
+                rcv = PLASMA_COMPATIBLE_DONORS.get(grp, [grp])
+                don = [r for r in ordered_groups if grp in PLASMA_COMPATIBLE_DONORS.get(r, [])]
+                act_cls = "active" if guide_group == grp else ""
+                with cols[idx]:
+                    st.markdown(
+                        f'<div class="cg-card {act_cls}">'
+                        f'{_blood_bag_svg(grp, is_plasma=True, width=76)}'
+                        f'<div><span class="cg-rh {rh_cls}">{rh_lbl}</span></div>'
+                        f'<div style="font-weight:800;font-size:0.95rem;color:#172554;">{names_map[grp]} ({grp})</div>'
+                        f'<div class="cg-lbl">Can Receive (Plasma)</div><div>{_chips(rcv, "pl")}</div>'
+                        f'<div class="cg-lbl">Can Donate To (Plasma)</div><div>{_chips(don, "don")}</div>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                    if st.button(f"Inspect {grp}", key=f"cg_pl_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
+                        st.session_state.cg_selected_group = grp
+                        st.rerun()
+
+    with tab_wb:
+        st.info(
+            "**Whole Blood** contains *both* red blood cells and donor plasma antibodies, so its compatibility rules "
+            "are stricter than packed red blood cells (PRBC) alone. ABO-identical whole blood is strongly preferred "
+            "except in clinician-approved emergency protocols."
+        )
+
+    # Expanded Interactive Detail Panel for selected blood group
+    sel_rbc_rcv = COMPATIBLE_DONORS.get(guide_group, [guide_group])
+    sel_rbc_don = [r for r in ordered_groups if guide_group in COMPATIBLE_DONORS.get(r, [])]
+    sel_pl_rcv = PLASMA_COMPATIBLE_DONORS.get(guide_group, [guide_group])
+    sel_pl_don = [r for r in ordered_groups if guide_group in PLASMA_COMPATIBLE_DONORS.get(r, [])]
+    st.markdown(
+        f'<div class="cg-detail">'
+        f'<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">'
+        f'<div>{_blood_bag_svg(guide_group, is_plasma=False, width=88)}</div>'
+        f'<div style="flex:1;min-width:220px;">'
+        f'<div style="font-size:1.18rem;font-weight:800;color:#172554;">{names_map[guide_group]} ({html.escape(guide_group)})</div>'
+        f'<div class="cg-lbl">Red Blood Cell Compatibility — Can Receive</div><div>{_chips(sel_rbc_rcv)}</div>'
+        f'<div class="cg-lbl">Red Blood Cell Compatibility — Can Donate To</div><div>{_chips(sel_rbc_don, "don")}</div>'
+        f'<div class="cg-lbl">Plasma Compatibility — Can Receive</div><div>{_chips(sel_pl_rcv, "pl")}</div>'
+        f'<div class="cg-lbl">Plasma Compatibility — Can Donate To</div><div>{_chips(sel_pl_don, "don")}</div>'
+        f'</div></div></div>',
+        unsafe_allow_html=True,
+    )
+    st.warning(
+        "**Medical Disclaimer:** Red blood cell, plasma, and whole blood compatibility rules differ. "
+        "Final transfusion compatibility must always be confirmed by qualified hospital personnel through "
+        "laboratory blood grouping, antibody screening, and crossmatching."
+    )
+
+
 def _render_blood_bank_finder() -> None:
     """LifeLink 360 Blood Bank Finder, Live Inventory & In-App Navigation inside Request Blood."""
     st.markdown(
@@ -2254,12 +2440,7 @@ def _render_blood_bank_finder() -> None:
                 f"**Component-Specific Compatibility ({bg} · {comp}):** Compatible donors: **{', '.join(compat_groups)}** — {compat_note}"
             )
             with st.expander("🩸 Blood Group & Component Compatibility Guide (All 8 Groups)", expanded=False):
-                st.caption("Red blood cell (Whole Blood/PRBC) and Plasma/FFP compatibility follow different ABO rules. Final transfusion compatibility must always be confirmed by the hospital through blood grouping and crossmatching.")
-                for grp in BLOOD_GROUPS:
-                    rbc_d = ", ".join(COMPATIBLE_DONORS.get(grp, [grp]))
-                    pl_d = ", ".join(PLASMA_COMPATIBLE_DONORS.get(grp, [grp]))
-                    rh_lbl = "Rh-Positive" if grp.endswith("+") else "Rh-Negative"
-                    st.markdown(f"- **{grp}** ({rh_lbl}) — **RBC receive:** {rbc_d} · **Plasma/FFP receive:** {pl_d}")
+                _render_compatibility_guide_visual(bg)
 
             st.markdown("**3. Units Required**")
             u_cols = st.columns([0.8, 0.8, 0.8, 0.8, 0.8, 1.5])
