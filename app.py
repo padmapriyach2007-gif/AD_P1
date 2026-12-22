@@ -2252,74 +2252,66 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
             border: 1.5px solid #fecaca; border-left: 5px solid #c62828; border-radius: 18px;
             padding: 16px 18px; margin-top: 10px; box-shadow: 0 8px 24px rgba(139,16,28,0.09);
         }
-        /* Sleek Dark Capsule Segmented Compatibility Tabs */
-        [data-testid="stTabs"] [data-baseweb="tab-list"] {
-            display: inline-flex !important;
-            gap: 4px !important;
-            flex-wrap: nowrap !important;
-            width: fit-content !important;
-            max-width: 100% !important;
+        /* Bulletproof Dark Capsule Segmented Bar (Streamlit key="cg_capsule_bar") */
+        .st-key-cg_capsule_bar {
             background: #14080c !important;
-            border: 1px solid rgba(255, 255, 255, 0.09) !important;
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
             border-radius: 999px !important;
-            padding: 5px !important;
-            box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.5), 0 8px 22px rgba(0, 0, 0, 0.16) !important;
-            overflow-x: auto !important;
+            padding: 5px 6px !important;
+            max-width: 640px !important;
+            box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.55), 0 8px 22px rgba(0, 0, 0, 0.2) !important;
+            margin: 6px 0 12px 0 !important;
         }
-        [data-testid="stTabs"] [data-baseweb="tab-highlight"],
-        [data-testid="stTabs"] [data-baseweb="tab-border"] {
-            display: none !important;
+        .st-key-cg_capsule_bar [data-testid="stHorizontalBlock"] {
+            gap: 4px !important;
+            align-items: center !important;
         }
-        [data-testid="stTabs"] button[role="tab"] {
-            flex: 0 0 auto !important;
-            justify-content: center !important;
-            padding: 10px 22px !important;
+        .st-key-cg_capsule_bar div.stButton > button[kind="secondary"],
+        .st-key-cg_capsule_bar div.stButton > button[kind="primary"] {
+            min-height: 40px !important;
+            height: 40px !important;
+            padding: 0 18px !important;
             border-radius: 999px !important;
-            border: 1px solid transparent !important;
-            background: transparent !important;
-            color: #9ca3af !important;
-            font-weight: 700 !important;
-            font-size: 0.76rem !important;
-            letter-spacing: 0.13em !important;
-            text-transform: uppercase !important;
             box-shadow: none !important;
-            white-space: nowrap !important;
+            transform: none !important;
+            overflow: visible !important;
             transition: color 180ms ease, background 180ms ease, border-color 180ms ease !important;
         }
-        [data-testid="stTabs"] button[role="tab"] p {
-            color: inherit !important;
+        .st-key-cg_capsule_bar div.stButton > button::before {
+            display: none !important;
+        }
+        .st-key-cg_capsule_bar div.stButton > button[kind="secondary"] {
+            background: transparent !important;
+            border: 1px solid transparent !important;
+            color: #9ca3af !important;
+        }
+        .st-key-cg_capsule_bar div.stButton > button[kind="secondary"] p {
+            color: #9ca3af !important;
+            font-size: 0.74rem !important;
             font-weight: 700 !important;
-            font-size: 0.76rem !important;
             letter-spacing: 0.13em !important;
             text-transform: uppercase !important;
             margin: 0 !important;
         }
-        [data-testid="stTabs"] button[role="tab"]:hover {
-            color: #f3f4f6 !important;
-            background: rgba(255, 255, 255, 0.04) !important;
+        .st-key-cg_capsule_bar div.stButton > button[kind="secondary"]:hover {
+            background: rgba(255, 255, 255, 0.05) !important;
             border-color: transparent !important;
-            transform: none !important;
-            box-shadow: none !important;
         }
-        /* Active Pill — Subtle Translucent Wine Fill + Thin Glowing Crimson/Rose Border */
-        [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-            background: rgba(185, 28, 28, 0.28) !important;
-            border: 1px solid rgba(251, 113, 133, 0.78) !important;
+        .st-key-cg_capsule_bar div.stButton > button[kind="secondary"]:hover p {
+            color: #f3f4f6 !important;
+        }
+        .st-key-cg_capsule_bar div.stButton > button[kind="primary"] {
+            background: rgba(185, 28, 28, 0.3) !important;
+            border: 1px solid rgba(251, 113, 133, 0.82) !important;
+            box-shadow: 0 0 14px rgba(225, 29, 72, 0.24) !important;
+        }
+        .st-key-cg_capsule_bar div.stButton > button[kind="primary"] p {
             color: #fda4af !important;
-            box-shadow: 0 0 14px rgba(225, 29, 72, 0.2) !important;
-        }
-        [data-testid="stTabs"] button[role="tab"][aria-selected="true"] p {
-            color: #fda4af !important;
-        }
-        @media (max-width: 640px) {
-            [data-testid="stTabs"] [data-baseweb="tab-list"] {
-                width: 100% !important;
-            }
-            [data-testid="stTabs"] button[role="tab"] {
-                padding: 9px 14px !important;
-                font-size: 0.68rem !important;
-                letter-spacing: 0.1em !important;
-            }
+            font-size: 0.74rem !important;
+            font-weight: 700 !important;
+            letter-spacing: 0.13em !important;
+            text-transform: uppercase !important;
+            margin: 0 !important;
         }
         </style>
         """,
@@ -2336,16 +2328,23 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
     }
     ordered_groups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
-    tab_rbc, tab_pl, tab_wb = st.tabs([
-        "RED BLOOD CELL",
-        "PLASMA",
-        "WHOLE BLOOD",
-    ])
+    active_cg_tab = st.session_state.get("cg_active_tab", "rbc")
+    with st.container(key="cg_capsule_bar"):
+        tc1, tc2, tc3 = st.columns(3)
+        if tc1.button("RED BLOOD CELL", key="cg_tab_rbc", type="primary" if active_cg_tab == "rbc" else "secondary", use_container_width=True):
+            st.session_state.cg_active_tab = "rbc"
+            st.rerun()
+        if tc2.button("PLASMA", key="cg_tab_plasma", type="primary" if active_cg_tab == "plasma" else "secondary", use_container_width=True):
+            st.session_state.cg_active_tab = "plasma"
+            st.rerun()
+        if tc3.button("WHOLE BLOOD", key="cg_tab_whole", type="primary" if active_cg_tab == "whole" else "secondary", use_container_width=True):
+            st.session_state.cg_active_tab = "whole"
+            st.rerun()
 
     def _chips(groups: list[str], cls: str = "") -> str:
         return "".join(f'<span class="cg-chip {cls}">{html.escape(g)}</span>' for g in groups)
 
-    with tab_rbc:
+    if active_cg_tab == "rbc":
         st.caption("Red Blood Cell (PRBC) ABO/Rh compatibility — click any blood bag card to inspect full details below.")
         for start in (0, 4):
             cols = st.columns(4)
@@ -2373,7 +2372,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                         st.session_state.finder_component = "PRBC"
                         st.rerun()
 
-    with tab_pl:
+    elif active_cg_tab == "plasma":
         st.caption("Plasma / FFP follows reverse ABO rules (AB = universal plasma donor, O = universal plasma recipient).")
         for start in (0, 4):
             cols = st.columns(4)
@@ -2401,7 +2400,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                         st.session_state.finder_component = "Plasma"
                         st.rerun()
 
-    with tab_wb:
+    else:
         st.info(
             "**Whole Blood** contains *both* red blood cells and donor plasma antibodies, so its compatibility rules "
             "are stricter than packed red blood cells (PRBC) alone. ABO-identical whole blood is strongly preferred "
