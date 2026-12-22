@@ -21,6 +21,7 @@ import { BLOOD_GROUPS, type Coordinates } from '../../types/bloodlink';
 import type { AuthUser } from '../../types/platform';
 import { INDIA_STATES, INDIA_STATE_DISTRICTS } from '../../data/indiaLocations';
 import { haversineDistanceKm } from '../../services/geo';
+import { BloodAvailabilityTable } from './BloodAvailabilityTable';
 import '../../styles/availabilityDashboard.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -175,6 +176,7 @@ export function ERaktKoshDashboard({
   currentUser,
   onNotify,
 }: ERaktKoshDashboardProps) {
+  const [moduleTab, setModuleTab] = useState<'matrix' | 'cards'>('matrix');
   const [patientName, setPatientName] = useState<string>('');
   const [selectedState, setSelectedState] = useState<string>('');
   const [selectedDistrict, setSelectedDistrict] = useState<string>('');
@@ -504,6 +506,21 @@ export function ERaktKoshDashboard({
           <ExternalLink size={14} /> Official e-RaktKosh Portal
         </a>
       </div>
+
+      {/* Mode Switcher: Blood Availability Table & Expandable Matrix vs Cards & Map */}
+      <div className="erk-view-toggle" role="tablist" style={{ maxWidth: 440 }}>
+        <button type="button" className={`erk-view-btn ${moduleTab === 'matrix' ? 'active' : ''}`} onClick={() => setModuleTab('matrix')}>
+          <List size={14} /> Table &amp; Stock Matrix
+        </button>
+        <button type="button" className={`erk-view-btn ${moduleTab === 'cards' ? 'active' : ''}`} onClick={() => setModuleTab('cards')}>
+          <MapIcon size={14} /> Cards &amp; Map
+        </button>
+      </div>
+
+      {moduleTab === 'matrix' ? (
+        <BloodAvailabilityTable backendConnected={backendConnected} onNotify={onNotify} />
+      ) : (
+        <>
 
       {/* Filters */}
       <form className="erk-filter-card" onSubmit={handleSearchAvailabilityClick}>
@@ -915,6 +932,8 @@ export function ERaktKoshDashboard({
             <button type="submit" className="mp-glossy-btn">Update Live DB Stock</button>
           </div>
         </form>
+      )}
+        </>
       )}
     </div>
   );

@@ -2189,10 +2189,14 @@ def render_blood_request_dashboard() -> None:
 
 
 INDIA_STATE_DISTRICTS: dict[str, list[str]] = {
+    "Andaman and Nicobar Islands": ["Nicobar", "North and Middle Andaman", "South Andaman"],
     "Andhra Pradesh": ["Anantapur", "Chittoor", "East Godavari", "Guntur", "Kadapa", "Krishna", "Kurnool", "Nellore", "Prakasam", "Srikakulam", "Tirupati", "Visakhapatnam", "Vizianagaram", "West Godavari"],
+    "Arunachal Pradesh": ["Itanagar Capital Complex", "Papum Pare", "Tawang", "West Kameng"],
     "Assam": ["Cachar", "Dibrugarh", "Jorhat", "Kamrup Metropolitan", "Nagaon", "Sonitpur"],
     "Bihar": ["Bhagalpur", "Darbhanga", "Gaya", "Muzaffarpur", "Patna", "Purnia"],
+    "Chandigarh": ["Chandigarh"],
     "Chhattisgarh": ["Bilaspur", "Durg", "Korba", "Raipur", "Rajnandgaon"],
+    "Dadra and Nagar Haveli and Daman and Diu": ["Dadra and Nagar Haveli", "Daman", "Diu"],
     "Delhi": ["Central Delhi", "East Delhi", "New Delhi", "North Delhi", "South Delhi", "West Delhi"],
     "Goa": ["North Goa", "South Goa"],
     "Gujarat": ["Ahmedabad", "Bhavnagar", "Gandhinagar", "Jamnagar", "Rajkot", "Surat", "Vadodara"],
@@ -2202,17 +2206,275 @@ INDIA_STATE_DISTRICTS: dict[str, list[str]] = {
     "Jharkhand": ["Bokaro", "Dhanbad", "East Singhbhum", "Ranchi"],
     "Karnataka": ["Belagavi", "Bengaluru Rural", "Bengaluru Urban", "Dakshina Kannada", "Dharwad", "Kalaburagi", "Mysuru", "Shivamogga", "Udupi"],
     "Kerala": ["Alappuzha", "Ernakulam", "Kannur", "Kollam", "Kottayam", "Kozhikode", "Malappuram", "Palakkad", "Thiruvananthapuram", "Thrissur"],
+    "Ladakh": ["Kargil", "Leh"],
+    "Lakshadweep": ["Lakshadweep"],
     "Madhya Pradesh": ["Bhopal", "Gwalior", "Indore", "Jabalpur", "Rewa", "Sagar", "Ujjain"],
     "Maharashtra": ["Ahmednagar", "Aurangabad", "Kolhapur", "Mumbai City", "Mumbai Suburban", "Nagpur", "Nashik", "Pune", "Solapur", "Thane"],
+    "Manipur": ["Bishnupur", "Imphal East", "Imphal West", "Thoubal"],
+    "Meghalaya": ["East Khasi Hills", "Ri-Bhoi", "West Garo Hills"],
+    "Mizoram": ["Aizawl", "Lunglei"],
+    "Nagaland": ["Dimapur", "Kohima", "Mokokchung"],
     "Odisha": ["Balasore", "Cuttack", "Ganjam", "Khordha", "Puri", "Sambalpur", "Sundargarh"],
+    "Puducherry": ["Karaikal", "Mahe", "Puducherry", "Yanam"],
     "Punjab": ["Amritsar", "Bathinda", "Jalandhar", "Ludhiana", "Patiala", "SAS Nagar (Mohali)"],
     "Rajasthan": ["Ajmer", "Alwar", "Bikaner", "Jaipur", "Jodhpur", "Kota", "Udaipur"],
+    "Sikkim": ["East Sikkim", "South Sikkim"],
     "Tamil Nadu": ["Chennai", "Coimbatore", "Erode", "Kanchipuram", "Madurai", "Salem", "Thanjavur", "Tiruchirappalli", "Tirunelveli", "Vellore"],
     "Telangana": ["Adilabad", "Hyderabad", "Karimnagar", "Khammam", "Medchal-Malkajgiri", "Nalgonda", "Nizamabad", "Rangareddy", "Warangal"],
+    "Tripura": ["Gomati", "West Tripura"],
     "Uttar Pradesh": ["Agra", "Aligarh", "Bareilly", "Gautam Buddha Nagar", "Ghaziabad", "Gorakhpur", "Kanpur Nagar", "Lucknow", "Meerut", "Prayagraj", "Varanasi"],
     "Uttarakhand": ["Dehradun", "Haridwar", "Nainital", "Udham Singh Nagar"],
     "West Bengal": ["Darjeeling", "Hooghly", "Howrah", "Kolkata", "North 24 Parganas", "Paschim Bardhaman", "Siliguri"],
 }
+
+BAM_MATRIX_COLS: list[str] = [
+    "A+Ve", "A-Ve", "B+Ve", "B-Ve", "O+Ve", "O-Ve", "AB+Ve", "AB-Ve", "Oh+VE", "Oh-VE",
+]
+BAM_COMPONENTS: list[str] = [
+    "All",
+    "Whole Blood",
+    "Packed Red Blood Cells (PRBC)",
+    "Fresh Frozen Plasma (FFP)",
+    "Platelets",
+    "Plasma",
+    "Cryoprecipitate",
+]
+
+
+def _fetch_bam_results(
+    state: str,
+    district: str,
+    blood_centre: str,
+    bg: str,
+    comp: str,
+    lat: float | None,
+    lng: float | None,
+    sort_by: str,
+) -> list[dict[str, Any]]:
+    """Backend-connected Blood Availability Table & Expandable Matrix search (zero fake stock)."""
+    if API_BASE_URL:
+        try:
+            r = requests.post(
+                f"{API_BASE_URL}/api/blood-availability/search",
+                json={
+                    "service": "Blood Availability",
+                    "state": state or None,
+                    "district": district or None,
+                    "bloodCentre": blood_centre or None,
+                    "bloodGroup": bg,
+                    "component": comp,
+                    "lat": lat,
+                    "lng": lng,
+                    "sortBy": "name" if sort_by == "Name (A–Z)" else "nearest",
+                },
+                timeout=14,
+            )
+            if r.ok:
+                data = _safe_json(r) or {}
+                if isinstance(data.get("centres"), list):
+                    return data["centres"]
+        except Exception:
+            pass
+
+    origin_pair: tuple[float, float] | None = (lat, lng) if lat is not None and lng is not None else None
+    if not origin_pair and (district or state):
+        place = ", ".join([x for x in (district, state, "India") if x])
+        geo = geocode_query(place)
+        if geo:
+            origin_pair = (geo["lat"], geo["lng"])
+            st.session_state.center = origin_pair
+    if not origin_pair:
+        return []
+
+    disc = discover_facilities(origin_pair[0], origin_pair[1], 35, auto_expand=False, blood_group=None if bg == "All" else bg)
+    comps_to_show = [comp] if comp != "All" else [c for c in BAM_COMPONENTS if c != "All"]
+    q_low = blood_centre.strip().lower()
+    out: list[dict[str, Any]] = []
+    for f in disc.get("facilities", []):
+        name = str(f.get("name") or "Blood Centre")
+        addr = str(f.get("address") or "Address unavailable")
+        if q_low and q_low not in f"{name} {addr}".lower():
+            continue
+        coords = f.get("coords") or {}
+        f_lat = _safe_float(coords.get("lat"), 0.0)
+        f_lng = _safe_float(coords.get("lng"), 0.0)
+        if f_lat == 0.0 and f_lng == 0.0:
+            continue
+        empty_units = {col: None for col in BAM_MATRIX_COLS}
+        out.append(
+            {
+                "id": str(f.get("id") or f.get("placeId") or name),
+                "name": name,
+                "address": addr,
+                "state": state or None,
+                "district": district or None,
+                "city": f.get("city"),
+                "category": "Directory Listing",
+                "centreType": "Blood Storage Centre" if f.get("kind") == "hospital" else "Blood Bank",
+                "phone": f.get("phone"),
+                "distanceKm": round(haversine_km(origin_pair[0], origin_pair[1], f_lat, f_lng), 2),
+                "availabilitySummary": "Live stock unavailable",
+                "lastUpdatedAt": f.get("lastInventoryUpdatedAt"),
+                "dataSource": str(disc.get("source") or "Live Map"),
+                "verificationStatus": "Unverified Directory",
+                "stockMatrix": [{"component": c_name, "units": dict(empty_units)} for c_name in comps_to_show],
+            }
+        )
+    out.sort(key=lambda x: x["name"].lower() if sort_by == "Name (A–Z)" else (x["distanceKm"] if x["distanceKm"] is not None else 9999))
+    return out
+
+
+def _render_bam_table_module() -> None:
+    """BloodBee e-RaktKosh-style Blood Availability Search & Expandable 12-Column Matrix."""
+    st.markdown(
+        """
+        <style>
+        .bam-tbl-hdr {
+            display: grid; grid-template-columns: 0.45fr 2.1fr 0.95fr 1.25fr 1.05fr 0.9fr;
+            gap: 8px; padding: 10px 12px; border-radius: 10px 10px 0 0;
+            background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+            border: 1px solid #fecaca; color: #520812; font-weight: 800; font-size: 0.78rem;
+        }
+        .bam-mat-wrap { overflow-x: auto; border: 1px solid #fecaca; border-radius: 10px; background: #fff; }
+        .bam-mat { width: 100%; border-collapse: collapse; font-size: 0.76rem; min-width: 740px; }
+        .bam-mat th { background: #7f1d1d; color: #fff; padding: 7px 6px; text-align: center; font-weight: 700; white-space: nowrap; }
+        .bam-mat th:nth-child(2) { text-align: left; }
+        .bam-mat td { padding: 7px 6px; border-top: 1px solid #f1f5f9; text-align: center; font-weight: 700; color: #334155; }
+        .bam-mat td:nth-child(2) { text-align: left; color: #172554; white-space: nowrap; }
+        .bam-u-pos { background: #f0fdf4; color: #166534 !important; }
+        .bam-u-low { background: #fff7ed; color: #9a3412 !important; }
+        .bam-u-none { color: #94a3b8 !important; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    with st.container(border=True):
+        c1, c2, c3, c4 = st.columns([1.05, 1.15, 1.15, 1.25])
+        c1.selectbox("Select Service", ["Blood Availability"], disabled=True, key="bam_svc")
+        bam_state = c2.selectbox("Select State", [""] + list(INDIA_STATE_DISTRICTS.keys()), format_func=lambda x: "All States / UTs" if not x else x, key="bam_state")
+        bam_dists = [""] + (INDIA_STATE_DISTRICTS.get(bam_state, []) if bam_state else [])
+        bam_dist = c3.selectbox("Select District", bam_dists, format_func=lambda x: "All Districts" if not x else x, disabled=not bam_state, key="bam_dist")
+        bam_centre = c4.text_input("Select Blood Centre", placeholder="Hospital or blood bank...", key="bam_centre")
+
+        g1, g2, g3, g4 = st.columns([1, 1.35, 1.05, 1])
+        bg_list = ["All"] + list(BLOOD_GROUPS)
+        active_bg = st.session_state.get("cg_selected_group") or st.session_state.get("finder_blood_group") or "All"
+        bg_idx = bg_list.index(active_bg) if active_bg in bg_list else 0
+        bam_bg = g1.selectbox("Select Blood Group", bg_list, index=bg_idx, key="bam_bg")
+        bam_comp = g2.selectbox("Select Blood Component", BAM_COMPONENTS, key="bam_comp")
+        bam_sort = g3.selectbox("Sort Results", ["Nearest Centre", "Name (A–Z)"], key="bam_sort")
+        search_go = g4.button("SEARCH", key="bam_search_go", type="primary", use_container_width=True)
+
+        gp1, gp2 = st.columns([1.3, 3.2])
+        if gp1.button("📍 Detect GPS Location", key="bam_gps_btn", use_container_width=True):
+            qp = st.query_params
+            if "lat" in qp and "lng" in qp:
+                try:
+                    st.session_state.center = (float(qp["lat"]), float(qp["lng"]))
+                except ValueError:
+                    pass
+            st.info("Select State/District above, or pass `?lat=<LAT>&lng=<LNG>` in the URL for GPS sorting.")
+        gp2.caption("BloodBee never fabricates live stock — unavailable or untracked units display **`–`** consistently.")
+
+        if search_go:
+            lat_in = st.session_state.center[0] if st.session_state.center else None
+            lng_in = st.session_state.center[1] if st.session_state.center else None
+            with st.spinner("Searching blood centres and component-wise inventory..."):
+                st.session_state.bam_centres = _fetch_bam_results(
+                    bam_state, bam_dist, bam_centre.strip(), bam_bg, bam_comp, lat_in, lng_in, bam_sort
+                )
+            st.session_state.bam_searched = True
+            st.session_state.bam_page = 1
+            st.rerun()
+
+    if not st.session_state.get("bam_searched", False):
+        st.info("Select State, District, Blood Centre, Blood Group, and Blood Component, then click **SEARCH**.")
+        return
+
+    all_rows: list[dict[str, Any]] = st.session_state.get("bam_centres", [])
+    tf1, tf2, tf3 = st.columns([2.6, 1, 0.9])
+    tbl_q = tf1.text_input(
+        "Filter displayed records",
+        placeholder="Filter by blood centre, hospital, city, district, or address...",
+        label_visibility="collapsed",
+        key="bam_tbl_filter",
+    ).strip().lower()
+    per_page = int(tf2.selectbox("Per page", [10, 20, 50], label_visibility="collapsed", key="bam_per_page"))
+    filtered_rows = [
+        r
+        for r in all_rows
+        if not tbl_q or tbl_q in f"{r.get('name','')} {r.get('address','')} {r.get('city','')} {r.get('district','')} {r.get('state','')}".lower()
+    ]
+    tf3.caption(f"**{len(filtered_rows)}** centre(s)")
+
+    if not filtered_rows:
+        st.warning("No matching blood centres found for the selected filters.")
+        return
+
+    total_pages = max(1, (len(filtered_rows) + per_page - 1) // per_page)
+    cur_page = max(1, min(int(st.session_state.get("bam_page", 1)), total_pages))
+    st.session_state.bam_page = cur_page
+    start_i = (cur_page - 1) * per_page
+    page_rows = filtered_rows[start_i : start_i + per_page]
+
+    st.markdown(
+        '<div class="bam-tbl-hdr">'
+        '<div>S.No.</div><div>Blood Centre</div><div>Category</div>'
+        '<div>Availability</div><div>Last Updated</div><div>Type</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+    for idx, r in enumerate(page_rows):
+        serial = start_i + idx + 1
+        dist_txt = f" · {r['distanceKm']} km" if r.get("distanceKm") is not None else ""
+        upd_txt = _format_updated_at(r["lastUpdatedAt"]) if r.get("lastUpdatedAt") else "Not recently verified"
+        with st.container(border=True):
+            rc1, rc2, rc3, rc4, rc5, rc6 = st.columns([0.45, 2.1, 0.95, 1.25, 1.05, 0.9])
+            rc1.markdown(f"**{serial}**")
+            rc2.markdown(f"**{r['name']}**  \n<span style='font-size:0.75rem;color:#64748b;'>{html.escape(str(r.get('address','')))}<strong>{html.escape(dist_txt)}</strong></span>", unsafe_allow_html=True)
+            rc3.write(str(r.get("category") or "–"))
+            rc4.markdown(f"{html.escape(str(r.get('availabilitySummary') or 'Unavailable'))}  \n`{r.get('verificationStatus','Unverified Directory')}`", unsafe_allow_html=True)
+            rc5.caption(upd_txt)
+            rc6.write(str(r.get("centreType") or "Blood Bank"))
+
+            with st.expander(f"View Stock Availability — {r['name']}", expanded=False):
+                rows_html = []
+                for m_i, m_row in enumerate(r.get("stockMatrix") or [], start=1):
+                    units_map = m_row.get("units") or {}
+                    cells = []
+                    for col in BAM_MATRIX_COLS:
+                        val = units_map.get(col)
+                        if val is None or val == 0:
+                            cls = "bam-u-none"
+                            txt = "–" if val is None else "0"
+                        elif int(val) <= 4:
+                            cls = "bam-u-low"
+                            txt = str(int(val))
+                        else:
+                            cls = "bam-u-pos"
+                            txt = str(int(val))
+                        cells.append(f'<td class="{cls}">{txt}</td>')
+                    rows_html.append(
+                        f"<tr><td>{m_i}</td><td>{html.escape(str(m_row.get('component','')))}</td>{''.join(cells)}</tr>"
+                    )
+                th_cols = "".join(f"<th>{html.escape(c)}</th>" for c in BAM_MATRIX_COLS)
+                st.markdown(
+                    f'<div class="bam-mat-wrap"><table class="bam-mat">'
+                    f'<thead><tr><th>S.No.</th><th>Blood Component</th>{th_cols}</tr></thead>'
+                    f'<tbody>{"".join(rows_html)}</tbody></table></div>',
+                    unsafe_allow_html=True,
+                )
+
+    pg1, pg2, pg3 = st.columns([1.2, 2, 1.2])
+    if pg1.button("← Previous", key="bam_prev", disabled=cur_page <= 1, use_container_width=True):
+        st.session_state.bam_page = cur_page - 1
+        st.rerun()
+    pg2.markdown(f"<div style='text-align:center;font-size:0.84rem;padding-top:8px;'>Page <strong>{cur_page}</strong> of <strong>{total_pages}</strong> ({len(filtered_rows)} total)</div>", unsafe_allow_html=True)
+    if pg3.button("Next →", key="bam_next", disabled=cur_page >= total_pages, use_container_width=True):
+        st.session_state.bam_page = cur_page + 1
+        st.rerun()
 
 
 def _fetch_erk_dashboard_results(
@@ -2331,31 +2593,37 @@ def _render_availability_dashboard() -> None:
     st.markdown(
         """
         <style>
-        .st-key-erk_view_bar {
+        .st-key-erk_view_bar,
+        .st-key-bam_mode_bar {
             background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%) !important;
             border: 1.5px solid #fecaca !important;
             border-radius: 999px !important;
             padding: 5px 6px !important;
-            max-width: 360px !important;
+            max-width: 400px !important;
             width: 100% !important;
             margin: 10px auto 14px auto !important;
             box-shadow: inset 0 1px 4px rgba(153,27,27,0.08), 0 6px 18px rgba(185,28,28,0.1) !important;
         }
-        .st-key-erk_view_bar div.stButton > button {
+        .st-key-erk_view_bar div.stButton > button,
+        .st-key-bam_mode_bar div.stButton > button {
             min-height: 36px !important; height: 36px !important;
             border-radius: 999px !important; box-shadow: none !important;
         }
-        .st-key-erk_view_bar div.stButton > button[kind="secondary"] {
+        .st-key-erk_view_bar div.stButton > button[kind="secondary"],
+        .st-key-bam_mode_bar div.stButton > button[kind="secondary"] {
             background: transparent !important; border: 1px solid transparent !important;
         }
-        .st-key-erk_view_bar div.stButton > button[kind="secondary"] p {
+        .st-key-erk_view_bar div.stButton > button[kind="secondary"] p,
+        .st-key-bam_mode_bar div.stButton > button[kind="secondary"] p {
             color: rgba(127,29,29,0.82) !important; font-weight: 700 !important; font-size: 0.74rem !important;
         }
-        .st-key-erk_view_bar div.stButton > button[kind="primary"] {
+        .st-key-erk_view_bar div.stButton > button[kind="primary"],
+        .st-key-bam_mode_bar div.stButton > button[kind="primary"] {
             background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%) !important;
             border: 1px solid rgba(254,202,202,0.75) !important;
         }
-        .st-key-erk_view_bar div.stButton > button[kind="primary"] p {
+        .st-key-erk_view_bar div.stButton > button[kind="primary"] p,
+        .st-key-bam_mode_bar div.stButton > button[kind="primary"] p {
             color: #ffffff !important; font-weight: 700 !important; font-size: 0.74rem !important;
         }
         .block-container div[data-testid="stLinkButton"] > a[kind="primary"],
@@ -2374,9 +2642,23 @@ def _render_availability_dashboard() -> None:
 
     st.markdown("### 🏥 Blood Bank & Hospital Availability Dashboard")
     st.caption(
-        "e-RaktKosh-style search by State, District, City, Blood Group, Blood Component, and Facility Name. "
-        "Verified live data, manually updated records, and unverified directory listings are strictly distinguished."
+        "BloodBee Blood Availability search across Indian States & UTs, Districts, Blood Centres, Blood Groups, and Components. "
+        "Verified live data, registered manual updates, and unverified directory listings are strictly distinguished."
     )
+
+    bam_mode = st.session_state.get("bam_mode", "table")
+    with st.container(key="bam_mode_bar"):
+        mc1, mc2 = st.columns(2)
+        if mc1.button("TABLE & MATRIX", key="bam_m_table", type="primary" if bam_mode == "table" else "secondary", use_container_width=True):
+            st.session_state.bam_mode = "table"
+            st.rerun()
+        if mc2.button("CARDS & MAP", key="bam_m_cards", type="primary" if bam_mode == "cards" else "secondary", use_container_width=True):
+            st.session_state.bam_mode = "cards"
+            st.rerun()
+
+    if bam_mode == "table":
+        _render_bam_table_module()
+        return
 
     with st.container(border=True):
         f1, f2, f3 = st.columns(3)

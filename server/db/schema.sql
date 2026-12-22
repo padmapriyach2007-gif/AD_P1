@@ -37,6 +37,8 @@ ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS license_number TEXT;
 ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS operating_hours TEXT;
 ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS is_open_verified BOOLEAN;
 ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS data_tier TEXT NOT NULL DEFAULT 'directory_only';
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS category TEXT;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS centre_type TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_blood_banks_coords ON blood_banks (lat, lng);
 CREATE INDEX IF NOT EXISTS idx_blood_banks_place_id ON blood_banks (google_place_id);

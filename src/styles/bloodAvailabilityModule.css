@@ -1,0 +1,154 @@
+/* BloodBee — Blood Availability Search & Expandable Inventory Matrix Module */
+
+.bam-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bam-panel {
+  background: #ffffff;
+  border: 1.5px solid #fecaca;
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: 0 8px 24px rgba(139, 16, 28, 0.06);
+}
+
+.bam-filter-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.bam-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bam-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid #f1d4d8;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+.bam-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  min-width: 820px;
+}
+
+.bam-table thead th {
+  background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+  color: #520812;
+  font-weight: 800;
+  text-align: left;
+  padding: 11px 12px;
+  border-bottom: 1.5px solid #fecaca;
+  white-space: nowrap;
+}
+
+.bam-table tbody td {
+  padding: 11px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1f2937;
+  vertical-align: top;
+}
+
+.bam-table tbody tr:hover {
+  background: #fffafb;
+}
+
+.bam-expand-cell {
+  background: #fff8f8 !important;
+  padding: 14px 16px !important;
+  border-bottom: 2px solid #fecaca !important;
+}
+
+.bam-matrix-wrap {
+  overflow-x: auto;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.bam-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  min-width: 760px;
+}
+
+.bam-matrix th {
+  background: #7f1d1d;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: center;
+  padding: 8px 6px;
+  white-space: nowrap;
+}
+
+.bam-matrix th:nth-child(2) {
+  text-align: left;
+}
+
+.bam-matrix td {
+  padding: 7px 6px;
+  border-top: 1px solid #f1f5f9;
+  text-align: center;
+  font-weight: 700;
+}
+
+.bam-matrix td:nth-child(2) {
+  text-align: left;
+  font-weight: 700;
+  color: #172554;
+  white-space: nowrap;
+}
+
+.bam-unit-pos { color: #166534; background: #f0fdf4; }
+.bam-unit-low { color: #9a3412; background: #fff7ed; }
+.bam-unit-zero { color: #94a3b8; }
+
+.bam-src-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.bam-src-badge.live { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+.bam-src-badge.manual { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
+.bam-src-badge.unver { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+
+.bam-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: #475569;
+}
+
+@media (max-width: 1180px) {
+  .bam-filter-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .bam-filter-row {
+    grid-template-columns: 1fr;
+  }
+}

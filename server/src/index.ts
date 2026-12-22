@@ -19,6 +19,7 @@ import { createPlatformRouter } from './routes/platform.js';
 import { realBloodBanksRouter } from './routes/finder.js';
 import { createBloodbeeRouter } from './routes/bloodbee.js';
 import { createAvailabilityDashboardRouter } from './routes/availabilityDashboard.js';
+import { bloodAvailabilityModuleRouter } from './routes/bloodAvailabilityModule.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -86,6 +87,7 @@ app.use('/api/platform', createPlatformRouter(io));
 app.use('/api', googleProxyLimiter, realBloodBanksRouter);
 app.use('/api/bloodbee', createBloodbeeRouter(io));
 app.use('/api/availability-dashboard', googleProxyLimiter, createAvailabilityDashboardRouter(io));
+app.use('/api/blood-availability', googleProxyLimiter, bloodAvailabilityModuleRouter);
 
 app.use(errorHandler);
 
