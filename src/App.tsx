@@ -92,6 +92,8 @@ import { CampaignsView } from './components/platform/CampaignsView';
 import { RareBloodView } from './components/platform/RareBloodView';
 import { RoleWorkspaceView } from './components/platform/RoleWorkspaceView';
 import { BloodRequestDashboard } from './components/platform/BloodRequestDashboard';
+import { BloodbeeHub } from './components/platform/BloodbeeHub';
+import { BloodCompatibilityGuide } from './components/platform/BloodCompatibilityGuide';
 import { createPatientRecord, type PatientRequestRecord } from './types/multiPatient';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
@@ -965,6 +967,15 @@ export default function App() {
             }}
           />
         )}
+
+        {platformView === 'bloodbee_hub' && (
+          <BloodbeeHub
+            backendConnected={Boolean(backendHealth?.database.connected)}
+            onNotify={pushToast}
+          />
+        )}
+
+        {platformView === 'compat_guide' && <BloodCompatibilityGuide />}
 
         {platformView === 'inventory' && (
           <InventoryCenterView

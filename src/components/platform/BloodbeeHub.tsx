@@ -1,0 +1,513 @@
+import { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Droplets,
+  HeartHandshake,
+  ShieldAlert,
+} from 'lucide-react';
+import type { BloodGroup } from '../../types/bloodlink';
+import {
+  ALL_BLOOD_GROUPS,
+  BLOOD_GROUP_GUIDE,
+  BLOODBEE_REQUEST_STATUSES,
+  getCompatibleDonorGroupsForComponent,
+  getCompatibleRecipientGroups,
+  type BloodbeeRequestStatus,
+} from '../../services/compatibility';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
+const COMPONENTS = ['Whole Blood', 'PRBC', 'Platelets', 'Plasma', 'FFP', 'Cryoprecipitate'] as const;
+const REASONS = ['Surgery', 'Accident', 'Pregnancy-related complications', 'Cancer treatment', 'Anemia', 'Other medical conditions'] as const;
+
+interface StoredBloodbeeReq {
+  id: string;
+  requestCode: string;
+  patientName: string;
+  bloodGroup: BloodGroup;
+  componentType: string;
+  unitsRequired: number;
+  emergencyLevel: 'Critical Emergency' | 'Urgent' | 'Normal';
+  hospitalName: string;
+  city: string;
+  state: string;
+  country: string;
+  status: BloodbeeRequestStatus;
+  createdAt: string;
+  source: 'server' | 'local_session';
+}
+
+interface StoredBloodbeeDonor {
+  donorCode: string;
+  fullName: string;
+  age: number;
+  gender: string;
+  mobile: string;
+  bloodGroup: BloodGroup;
+  donatedBefore: string;
+  lastDonationDate: string;
+  country: string;
+  state: string;
+  city: string;
+  locality: string;
+  postalCode: string;
+  availabilityMode: string;
+  availableToggle: boolean;
+  active: boolean;
+  registeredAt: string;
+}
+
+interface BloodbeeHubProps {
+  backendConnected: boolean;
+  onNotify: (title: string, desc?: string, tone?: 'success' | 'info' | 'warning' | 'error') => void;
+}
+
+function genCode(prefix: 'BB-REQ' | 'BB-DNR') {
+  const d = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const r = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `${prefix}-${d}-${r}`;
+}
+
+export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
+  const [tab, setTab] = useState<'request' | 'donor'>('request');
+  const [savedRequests, setSavedRequests] = useLocalStorage<StoredBloodbeeReq[]>('bloodbee_full_requests_v1', []);
+  const [donorRecord, setDonorRecord] = useLocalStorage<StoredBloodbeeDonor | null>('bloodbee_full_donor_v1', null);
+
+  // Request Blood form state
+  const [reqBg, setReqBg] = useState<BloodGroup>('O+');
+  const [reqComp, setReqComp] = useState<(typeof COMPONENTS)[number]>('Whole Blood');
+  const [qtyMode, setQtyMode] = useState<string>('2');
+  const [customQty, setCustomQty] = useState<number>(6);
+  const [patientName, setPatientName] = useState('');
+  const [patientAge, setPatientAge] = useState('');
+  const [patientGender, setPatientGender] = useState('Prefer not to say');
+  const [contactPhone, setContactPhone] = useState('');
+  const [altPhone, setAltPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [hospitalName, setHospitalName] = useState('');
+  const [hospitalAddress, setHospitalAddress] = useState('');
+  const [country, setCountry] = useState('India');
+  const [stateName, setStateName] = useState('Telangana');
+  const [city, setCity] = useState('');
+  const [locality, setLocality] = useState('');
+  const [admissionNo, setAdmissionNo] = useState('');
+  const [wardDept, setWardDept] = useState('');
+  const [doctorName, setDoctorName] = useState('');
+  const [doctorPhone, setDoctorPhone] = useState('');
+  const [reqDate, setReqDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [reqTime, setReqTime] = useState('12:00');
+  const [emergencyLevel, setEmergencyLevel] = useState<'Critical Emergency' | 'Urgent' | 'Normal'>('Critical Emergency');
+  const [reason, setReason] = useState<(typeof REASONS)[number]>('Surgery');
+  const [notes, setNotes] = useState('');
+  const [rxDocName, setRxDocName] = useState('');
+  const [authDocName, setAuthDocName] = useState('');
+  const [reqError, setReqError] = useState<string | null>(null);
+  const [submittingReq, setSubmittingReq] = useState(false);
+
+  // Quick Donor form state
+  const [dName, setDName] = useState(donorRecord?.fullName || '');
+  const [dAge, setDAge] = useState(donorRecord ? String(donorRecord.age) : '');
+  const [dGender, setDGender] = useState(donorRecord?.gender || 'Prefer not to say');
+  const [dMobile, setDMobile] = useState(donorRecord?.mobile || '');
+  const [dAltMobile, setDAltMobile] = useState('');
+  const [dEmail, setDEmail] = useState('');
+  const [dBg, setDBg] = useState<BloodGroup>(donorRecord?.bloodGroup || 'O+');
+  const [donatedBefore, setDonatedBefore] = useState(donorRecord?.donatedBefore || 'No');
+  const [lastDonDate, setLastDonDate] = useState(donorRecord?.lastDonationDate || '');
+  const [willing, setWilling] = useState('Yes');
+  const [prefLoc, setPrefLoc] = useState('');
+  const [prefHosp, setPrefHosp] = useState('');
+  const [dCountry, setDCountry] = useState(donorRecord?.country || 'India');
+  const [dState, setDState] = useState(donorRecord?.state || 'Telangana');
+  const [dCity, setDCity] = useState(donorRecord?.city || '');
+  const [dLocality, setDLocality] = useState(donorRecord?.locality || '');
+  const [dPin, setDPin] = useState(donorRecord?.postalCode || '');
+  const [dAvailMode, setDAvailMode] = useState(donorRecord?.availabilityMode || 'Available now');
+  const [dToggle, setDToggle] = useState(donorRecord?.availableToggle ?? true);
+  const [screening, setScreening] = useState({
+    feelingHealthy: 'Yes',
+    recentDonation: 'No',
+    recentIllness: 'No',
+    takingMedication: 'No',
+    advisedNotToDonate: 'No',
+    priorComplications: 'No',
+  });
+  const [dErr, setDErr] = useState<string | null>(null);
+
+  const unitsFinal = qtyMode === 'Other' ? Math.max(1, customQty) : Number(qtyMode);
+  const compatInfo = useMemo(
+    () => getCompatibleDonorGroupsForComponent(reqBg, reqComp),
+    [reqBg, reqComp],
+  );
+  const recipInfo = useMemo(
+    () => getCompatibleRecipientGroups(reqBg, reqComp),
+    [reqBg, reqComp],
+  );
+
+  const handleSubmitRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReqError(null);
+    if (!patientName.trim() || contactPhone.replace(/\D/g, '').length < 6 || !hospitalName.trim() || !city.trim()) {
+      setReqError('Please enter patient name, valid contact number, hospital name, and city.');
+      return;
+    }
+
+    setSubmittingReq(true);
+    let requestCode = genCode('BB-REQ');
+    let source: 'server' | 'local_session' = 'local_session';
+    let id = requestCode;
+
+    if (backendConnected) {
+      try {
+        const res = await fetch(`${API_BASE}/api/bloodbee/requests`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            patientName: patientName.trim(),
+            patientAge: patientAge ? Number(patientAge) : undefined,
+            patientGender,
+            contactPhone: contactPhone.trim(),
+            altContactPhone: altPhone.trim() || undefined,
+            email: email.trim(),
+            bloodGroup: reqBg,
+            componentType: reqComp,
+            unitsRequired: unitsFinal,
+            requiredDate: reqDate,
+            requiredTime: reqTime,
+            emergencyLevel,
+            reason,
+            hospitalName: hospitalName.trim(),
+            hospitalAddress: hospitalAddress.trim() || undefined,
+            admissionNumber: admissionNo.trim() || undefined,
+            wardDepartment: wardDept.trim() || undefined,
+            doctorName: doctorName.trim() || undefined,
+            doctorContact: doctorPhone.trim() || undefined,
+            country: country.trim(),
+            state: stateName.trim(),
+            city: city.trim(),
+            locality: locality.trim() || undefined,
+            notes: notes.trim(),
+            documentFilename: rxDocName || undefined,
+            authDocFilename: authDocName || undefined,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { request?: { id: string; requestCode: string } };
+          if (data.request) {
+            id = data.request.id;
+            requestCode = data.request.requestCode;
+            source = 'server';
+          }
+        }
+      } catch {
+        // Store locally with honest source label
+      }
+    }
+
+    const newItem: StoredBloodbeeReq = {
+      id,
+      requestCode,
+      patientName: patientName.trim(),
+      bloodGroup: reqBg,
+      componentType: reqComp,
+      unitsRequired: unitsFinal,
+      emergencyLevel,
+      hospitalName: hospitalName.trim(),
+      city: city.trim(),
+      state: stateName.trim(),
+      country: country.trim(),
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+      source,
+    };
+    setSavedRequests((prev) => [newItem, ...prev]);
+    setSubmittingReq(false);
+    onNotify(
+      `Blood Request Submitted (${requestCode})`,
+      source === 'server'
+        ? 'Saved to PostgreSQL and broadcast to matching network.'
+        : 'Saved in local session (backend DB offline). Contact hospital directly for urgent care.',
+      source === 'server' ? 'success' : 'warning',
+    );
+  };
+
+  const handleUpdateReqStatus = async (reqId: string, nextStatus: BloodbeeRequestStatus) => {
+    setSavedRequests((prev) =>
+      prev.map((r) => (r.id === reqId ? { ...r, status: nextStatus } : r)),
+    );
+    if (backendConnected) {
+      try {
+        await fetch(`${API_BASE}/api/bloodbee/requests/${reqId}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+      } catch {
+        // Keep local feedback
+      }
+    }
+    onNotify(`Request updated to ${nextStatus}`, undefined, 'info');
+  };
+
+  const handleRegisterDonor = (e: React.FormEvent) => {
+    e.preventDefault();
+    setDErr(null);
+    const ageNum = Number(dAge);
+    if (!dName.trim() || dMobile.replace(/\D/g, '').length < 6 || !dCity.trim()) {
+      setDErr('Full name, valid mobile number, and city are required.');
+      return;
+    }
+    if (!Number.isFinite(ageNum) || ageNum < 16 || ageNum > 80) {
+      setDErr('Please enter a valid age.');
+      return;
+    }
+    const donorCode = donorRecord?.donorCode || genCode('BB-DNR');
+    setDonorRecord({
+      donorCode,
+      fullName: dName.trim(),
+      age: ageNum,
+      gender: dGender,
+      mobile: dMobile.trim(),
+      bloodGroup: dBg,
+      donatedBefore,
+      lastDonationDate: lastDonDate,
+      country: dCountry.trim(),
+      state: dState.trim(),
+      city: dCity.trim(),
+      locality: dLocality.trim(),
+      postalCode: dPin.trim(),
+      availabilityMode: dAvailMode,
+      availableToggle: dToggle,
+      active: true,
+      registeredAt: new Date().toISOString(),
+    });
+    onNotify(
+      `Donor Registered (${donorCode})`,
+      'Final medical eligibility must always be confirmed by blood bank clinicians.',
+      'success',
+    );
+  };
+
+  return (
+    <div className="ll-page">
+      <div className="ll-page-head">
+        <div>
+          <h2>Bloodbee — Blood Request &amp; Quick Donor Hub</h2>
+          <p className="ll-muted">
+            Component-specific blood matching, global location support, 8 request statuses, and voluntary donor registration.
+          </p>
+        </div>
+        <div className="ll-chip-row">
+          <button type="button" className={`ll-chip ${tab === 'request' ? 'active' : ''}`} onClick={() => setTab('request')}>
+            <Droplets size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} /> Request Blood
+          </button>
+          <button type="button" className={`ll-chip ${tab === 'donor' ? 'active' : ''}`} onClick={() => setTab('donor')}>
+            <HeartHandshake size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} /> Quick Donor
+          </button>
+        </div>
+      </div>
+
+      {tab === 'request' ? (
+        <>
+          <form className="ll-card ll-stack-sm" onSubmit={handleSubmitRequest}>
+            <div className="ll-field-label">A. Blood Group Selection (Component-Specific Compatibility)</div>
+            <div className="bf-bg-grid">
+              {ALL_BLOOD_GROUPS.map((bg) => {
+                const info = BLOOD_GROUP_GUIDE.find((g) => g.group === bg);
+                return (
+                  <button
+                    key={bg}
+                    type="button"
+                    className={`bf-bg-card ${reqBg === bg ? 'selected' : ''}`}
+                    onClick={() => setReqBg(bg)}
+                  >
+                    <span>{bg}</span>
+                    <small style={{ fontSize: '0.68rem', fontWeight: 600, opacity: 0.85 }}>{info?.rhType}</small>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="ll-alert-ok" style={{ fontSize: '0.78rem' }}>
+              <strong>{reqBg} ({reqComp})</strong> — Compatible donors: <strong>{compatInfo.groups.join(', ')}</strong> · Compatible recipients: <strong>{recipInfo.join(', ')}</strong>
+              <div style={{ marginTop: 3 }}>{compatInfo.ruleNote}</div>
+            </div>
+
+            <div className="ll-split-2">
+              <div>
+                <div className="ll-field-label">B. Blood Component &amp; Quantity</div>
+                <select className="ll-input" style={{ width: '100%', marginBottom: 8 }} value={reqComp} onChange={(e) => setReqComp(e.target.value as (typeof COMPONENTS)[number])}>
+                  {COMPONENTS.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <div className="ll-chip-row">
+                  {['1', '2', '3', '4', '5', 'Other'].map((q) => (
+                    <button key={q} type="button" className={`ll-chip ${qtyMode === q ? 'active' : ''}`} onClick={() => setQtyMode(q)}>
+                      {q === 'Other' ? 'Other' : `${q} Unit${q === '1' ? '' : 's'}`}
+                    </button>
+                  ))}
+                  {qtyMode === 'Other' && (
+                    <input type="number" min={1} max={50} className="ll-input" style={{ width: 84 }} value={customQty} onChange={(e) => setCustomQty(Math.max(1, Number(e.target.value) || 1))} />
+                  )}
+                </div>
+                <p className="ll-muted" style={{ fontSize: '0.73rem', marginTop: 6 }}>
+                  Selected: <strong>{reqBg} · {reqComp} · {unitsFinal} unit(s)</strong>. Blood units refer to blood components — hospital/blood bank must confirm final requirement.
+                </p>
+              </div>
+              <div className="ll-form-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                <label className="ll-field"><span>Required Date</span><input type="date" className="ll-input" value={reqDate} onChange={(e) => setReqDate(e.target.value)} /></label>
+                <label className="ll-field"><span>Required Time</span><input type="time" className="ll-input" value={reqTime} onChange={(e) => setReqTime(e.target.value)} /></label>
+                <label className="ll-field"><span>Emergency Level</span>
+                  <select className="ll-input" value={emergencyLevel} onChange={(e) => setEmergencyLevel(e.target.value as typeof emergencyLevel)}>
+                    <option value="Critical Emergency">Critical Emergency</option>
+                    <option value="Urgent">Urgent</option>
+                    <option value="Normal">Normal</option>
+                  </select>
+                </label>
+                <label className="ll-field"><span>Reason</span>
+                  <select className="ll-input" value={reason} onChange={(e) => setReason(e.target.value as typeof reason)}>
+                    {REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div className="ll-field-label" style={{ marginTop: 8 }}>C. Patient, Hospital &amp; International Location Details</div>
+            <div className="ll-form-grid">
+              <label className="ll-field"><span>Patient Full Name *</span><input className="ll-input" required value={patientName} onChange={(e) => setPatientName(e.target.value)} /></label>
+              <label className="ll-field"><span>Age</span><input type="number" min={0} max={125} className="ll-input" value={patientAge} onChange={(e) => setPatientAge(e.target.value)} /></label>
+              <label className="ll-field"><span>Gender</span><select className="ll-input" value={patientGender} onChange={(e) => setPatientGender(e.target.value)}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+              <label className="ll-field"><span>Contact Number *</span><input type="tel" className="ll-input" required value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></label>
+              <label className="ll-field"><span>Alternative Contact</span><input type="tel" className="ll-input" value={altPhone} onChange={(e) => setAltPhone(e.target.value)} /></label>
+              <label className="ll-field"><span>Email (optional)</span><input type="email" className="ll-input" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+              <label className="ll-field"><span>Hospital Name *</span><input className="ll-input" required value={hospitalName} onChange={(e) => setHospitalName(e.target.value)} /></label>
+              <label className="ll-field"><span>Hospital Address</span><input className="ll-input" value={hospitalAddress} onChange={(e) => setHospitalAddress(e.target.value)} /></label>
+              <label className="ll-field"><span>Admission # (optional)</span><input className="ll-input" value={admissionNo} onChange={(e) => setAdmissionNo(e.target.value)} /></label>
+              <label className="ll-field"><span>Ward / Department</span><input className="ll-input" value={wardDept} onChange={(e) => setWardDept(e.target.value)} /></label>
+              <label className="ll-field"><span>Doctor&apos;s Name</span><input className="ll-input" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} /></label>
+              <label className="ll-field"><span>Doctor Contact (optional)</span><input className="ll-input" value={doctorPhone} onChange={(e) => setDoctorPhone(e.target.value)} /></label>
+              <label className="ll-field"><span>Country</span><input className="ll-input" value={country} onChange={(e) => setCountry(e.target.value)} /></label>
+              <label className="ll-field"><span>State / Province</span><input className="ll-input" value={stateName} onChange={(e) => setStateName(e.target.value)} /></label>
+              <label className="ll-field"><span>City *</span><input className="ll-input" required value={city} onChange={(e) => setCity(e.target.value)} /></label>
+              <label className="ll-field"><span>Area / Locality</span><input className="ll-input" value={locality} onChange={(e) => setLocality(e.target.value)} /></label>
+              <label className="ll-field"><span>Prescription / Requisition</span><input type="file" className="ll-input" onChange={(e) => setRxDocName(e.target.files?.[0]?.name || '')} /></label>
+              <label className="ll-field"><span>Hospital Authorization Doc</span><input type="file" className="ll-input" onChange={(e) => setAuthDocName(e.target.files?.[0]?.name || '')} /></label>
+            </div>
+            <label className="ll-field"><span>Additional Medical Notes</span><textarea rows={2} className="ll-input" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+
+            {reqError && <div className="ll-validation-box">{reqError}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="submit" className="mp-glossy-btn" disabled={submittingReq}>
+                {submittingReq ? 'Submitting...' : 'Request Blood'}
+              </button>
+            </div>
+          </form>
+
+          {savedRequests.length > 0 && (
+            <div className="ll-card">
+              <h3 className="ll-card-title" style={{ marginBottom: 10 }}>Tracked Blood Requests ({savedRequests.length})</h3>
+              <div className="ll-stack-sm">
+                {savedRequests.map((r) => (
+                  <div key={r.id} className="ll-donor-row">
+                    <div>
+                      <strong>{r.requestCode}</strong> — <span className="ll-blood-pill">{r.bloodGroup}</span> {r.componentType} ({r.unitsRequired} u) · {r.hospitalName}, {r.city}
+                      <div className="ll-muted" style={{ fontSize: '0.74rem' }}>
+                        {r.emergencyLevel} · Source: {r.source === 'server' ? 'PostgreSQL Live' : 'Local Session'} · Status: <strong>{r.status}</strong>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <select className="ll-input" value={r.status} onChange={(e) => void handleUpdateReqStatus(r.id, e.target.value as BloodbeeRequestStatus)}>
+                        {BLOODBEE_REQUEST_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+                      </select>
+                      {r.status !== 'Cancelled' && (
+                        <button type="button" className="ll-btn ll-btn-outline" onClick={() => void handleUpdateReqStatus(r.id, 'Cancelled')}>
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <form className="ll-card ll-stack-sm" onSubmit={handleRegisterDonor}>
+          {donorRecord && (
+            <div className="ll-alert-ok" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span><CheckCircle2 size={14} style={{ verticalAlign: '-2px', marginRight: 4 }} /> Registered Donor ID: <strong>{donorRecord.donorCode}</strong> ({donorRecord.bloodGroup}) — Status: {donorRecord.active ? (donorRecord.availableToggle ? 'Available ON' : 'Paused OFF') : 'Deactivated'}</span>
+              <button type="button" className="ll-btn ll-btn-outline" onClick={() => setDonorRecord((prev) => prev ? { ...prev, active: !prev.active } : prev)}>
+                {donorRecord.active ? 'Deactivate Profile' : 'Reactivate Profile'}
+              </button>
+            </div>
+          )}
+
+          <div className="ll-field-label">A. Personal &amp; Blood Information</div>
+          <div className="ll-form-grid">
+            <label className="ll-field"><span>Full Name *</span><input className="ll-input" required value={dName} onChange={(e) => setDName(e.target.value)} /></label>
+            <label className="ll-field"><span>Age *</span><input type="number" min={16} max={80} className="ll-input" required value={dAge} onChange={(e) => setDAge(e.target.value)} /></label>
+            <label className="ll-field"><span>Gender</span><select className="ll-input" value={dGender} onChange={(e) => setDGender(e.target.value)}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+            <label className="ll-field"><span>Mobile Number *</span><input type="tel" className="ll-input" required value={dMobile} onChange={(e) => setDMobile(e.target.value)} /></label>
+            <label className="ll-field"><span>Alt Mobile (optional)</span><input type="tel" className="ll-input" value={dAltMobile} onChange={(e) => setDAltMobile(e.target.value)} /></label>
+            <label className="ll-field"><span>Email (optional)</span><input type="email" className="ll-input" value={dEmail} onChange={(e) => setDEmail(e.target.value)} /></label>
+            <label className="ll-field"><span>Blood Group</span><select className="ll-input" value={dBg} onChange={(e) => setDBg(e.target.value as BloodGroup)}>{ALL_BLOOD_GROUPS.map((g) => <option key={g} value={g}>{g}</option>)}</select></label>
+            <label className="ll-field"><span>Donated Before?</span><select className="ll-input" value={donatedBefore} onChange={(e) => setDonatedBefore(e.target.value)}><option>No</option><option>Yes</option></select></label>
+            <label className="ll-field"><span>Last Donation Date</span><input type="date" className="ll-input" value={lastDonDate} onChange={(e) => setLastDonDate(e.target.value)} /></label>
+            <label className="ll-field"><span>Willing to Donate?</span><select className="ll-input" value={willing} onChange={(e) => setWilling(e.target.value)}><option>Yes</option><option>No</option></select></label>
+            <label className="ll-field"><span>Preferred Location</span><input className="ll-input" value={prefLoc} onChange={(e) => setPrefLoc(e.target.value)} /></label>
+            <label className="ll-field"><span>Preferred Hospital / Bank</span><input className="ll-input" value={prefHosp} onChange={(e) => setPrefHosp(e.target.value)} /></label>
+          </div>
+
+          <div className="ll-field-label" style={{ marginTop: 8 }}>B. Location Details (International Supported)</div>
+          <div className="ll-form-grid">
+            <label className="ll-field"><span>Country</span><input className="ll-input" value={dCountry} onChange={(e) => setDCountry(e.target.value)} /></label>
+            <label className="ll-field"><span>State / Province</span><input className="ll-input" value={dState} onChange={(e) => setDState(e.target.value)} /></label>
+            <label className="ll-field"><span>City *</span><input className="ll-input" required value={dCity} onChange={(e) => setDCity(e.target.value)} /></label>
+            <label className="ll-field"><span>Area / Locality</span><input className="ll-input" value={dLocality} onChange={(e) => setDLocality(e.target.value)} /></label>
+            <label className="ll-field"><span>PIN / Postal Code</span><input className="ll-input" value={dPin} onChange={(e) => setDPin(e.target.value)} /></label>
+            <label className="ll-field"><span>Availability</span>
+              <select className="ll-input" value={dAvailMode} onChange={(e) => setDAvailMode(e.target.value)}>
+                <option>Available now</option>
+                <option>Available today</option>
+                <option>Available this week</option>
+                <option>Available on selected dates</option>
+                <option>Currently unavailable</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="ll-field-label" style={{ marginTop: 8 }}>C. Preliminary Health Eligibility Questions</div>
+          <div className="ll-alert-warn" style={{ fontSize: '0.76rem' }}>
+            <ShieldAlert size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+            These questions never automatically declare you medically eligible. Final eligibility is determined by qualified blood bank medical personnel.
+          </div>
+          <div className="ll-form-grid">
+            {[
+              ['feelingHealthy', 'Are you currently feeling healthy?'],
+              ['recentDonation', 'Have you donated blood recently?'],
+              ['recentIllness', 'Any recent illness or fever?'],
+              ['takingMedication', 'Currently taking medication?'],
+              ['advisedNotToDonate', 'Advised not to donate blood?'],
+              ['priorComplications', 'Prior donation complications?'],
+            ].map(([key, label]) => (
+              <label key={key} className="ll-field">
+                <span>{label}</span>
+                <select className="ll-input" value={screening[key as keyof typeof screening]} onChange={(e) => setScreening((s) => ({ ...s, [key]: e.target.value }))}>
+                  <option>Yes</option>
+                  <option>No</option>
+                </select>
+              </label>
+            ))}
+          </div>
+
+          <label className="ll-check-inline" style={{ marginTop: 8, fontWeight: 700, color: '#172554' }}>
+            <input type="checkbox" checked={dToggle} onChange={(e) => setDToggle(e.target.checked)} />
+            Available for Blood Donation – {dToggle ? 'ON' : 'OFF'}
+          </label>
+          {dErr && <div className="ll-validation-box">{dErr}</div>}
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="submit" className="mp-glossy-btn">Register as Donor</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}

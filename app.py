@@ -44,6 +44,36 @@ COMPATIBLE_DONORS: dict[str, list[str]] = {
     "AB+": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
 }
 
+PLASMA_COMPATIBLE_DONORS: dict[str, list[str]] = {
+    "O-": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
+    "O+": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
+    "A-": ["A-", "A+", "AB-", "AB+"],
+    "A+": ["A-", "A+", "AB-", "AB+"],
+    "B-": ["B-", "B+", "AB-", "AB+"],
+    "B+": ["B-", "B+", "AB-", "AB+"],
+    "AB-": ["AB-", "AB+"],
+    "AB+": ["AB-", "AB+"],
+}
+
+
+def get_compatible_donors_for_component(recipient_group: str, component: str) -> tuple[list[str], str]:
+    """Return component-specific compatible donor blood groups and clinical rule note."""
+    norm = component.strip().lower()
+    if norm in ("plasma", "ffp", "cryoprecipitate"):
+        return (
+            PLASMA_COMPATIBLE_DONORS.get(recipient_group, [recipient_group]),
+            "Plasma / FFP / Cryoprecipitate use reverse ABO rules (AB = universal plasma donor, O = universal plasma recipient). Final compatibility must be confirmed by hospital crossmatching.",
+        )
+    if norm == "platelets":
+        return (
+            PLASMA_COMPATIBLE_DONORS.get(recipient_group, [recipient_group]),
+            "ABO-identical platelets are preferred; plasma-compatible alternatives require clinician approval.",
+        )
+    return (
+        COMPATIBLE_DONORS.get(recipient_group, [recipient_group]),
+        "Red cell compatibility (Whole Blood / PRBC): O- is emergency universal RBC donor; AB+ is universal RBC recipient. Always confirm via laboratory grouping and crossmatching.",
+    )
+
 WHOLE_BLOOD_INTERVAL_DAYS = 90
 NOMINATIM_BASE = "https://nominatim.openstreetmap.org"
 NOMINATIM_HEADERS = {"User-Agent": "BloodLinkAI-Streamlit/1.0"}
@@ -2218,6 +2248,18 @@ def _render_blood_bank_finder() -> None:
                 ):
                     st.session_state.finder_component = cname
                     st.rerun()
+
+            compat_groups, compat_note = get_compatible_donors_for_component(bg, comp)
+            st.info(
+                f"**Component-Specific Compatibility ({bg} · {comp}):** Compatible donors: **{', '.join(compat_groups)}** — {compat_note}"
+            )
+            with st.expander("🩸 Blood Group & Component Compatibility Guide (All 8 Groups)", expanded=False):
+                st.caption("Red blood cell (Whole Blood/PRBC) and Plasma/FFP compatibility follow different ABO rules. Final transfusion compatibility must always be confirmed by the hospital through blood grouping and crossmatching.")
+                for grp in BLOOD_GROUPS:
+                    rbc_d = ", ".join(COMPATIBLE_DONORS.get(grp, [grp]))
+                    pl_d = ", ".join(PLASMA_COMPATIBLE_DONORS.get(grp, [grp]))
+                    rh_lbl = "Rh-Positive" if grp.endswith("+") else "Rh-Negative"
+                    st.markdown(f"- **{grp}** ({rh_lbl}) — **RBC receive:** {rbc_d} · **Plasma/FFP receive:** {pl_d}")
 
             st.markdown("**3. Units Required**")
             u_cols = st.columns([0.8, 0.8, 0.8, 0.8, 0.8, 1.5])

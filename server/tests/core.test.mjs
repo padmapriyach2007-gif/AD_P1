@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   BLOOD_GROUPS,
+  BLOODBEE_REQUEST_STATUSES,
+  generateBloodbeeCode,
   getCompatibleDonorGroups,
+  getCompatibleDonorGroupsForComponent,
+  getCompatibleRecipientGroups,
   haversineDistanceKm,
   isBloodGroup,
 } from '../dist/services/compatibility.js';
@@ -218,4 +222,21 @@ test('Real stock availability strictly enforces freshness, zero vs unavailable, 
   assert.equal(classifyAvailability(0, 2, true, fresh, 120, now), 'Unavailable');
   assert.equal(classifyAvailability(null, 2, false, fresh, 120, now), 'Unverified');
   assert.equal(classifyAvailability(10, 2, true, stale, 120, now), 'Unverified');
+});
+
+test('Component-specific compatibility uses reverse ABO rules for Plasma/FFP and supports all 8 Bloodbee statuses', () => {
+  const rbcONeg = getCompatibleDonorGroupsForComponent('O-', 'PRBC');
+  assert.deepEqual(rbcONeg.groups, ['O-']);
+
+  const plasmaONeg = getCompatibleDonorGroupsForComponent('O-', 'Plasma');
+  assert.equal(plasmaONeg.groups.length, 8);
+
+  const plasmaAB = getCompatibleDonorGroupsForComponent('AB+', 'FFP');
+  assert.deepEqual(plasmaAB.groups, ['AB-', 'AB+']);
+
+  assert.deepEqual(getCompatibleRecipientGroups('AB-', 'Plasma').length, 8);
+  assert.deepEqual(getCompatibleRecipientGroups('O-', 'PRBC').length, 8);
+  assert.equal(BLOODBEE_REQUEST_STATUSES.length, 8);
+  assert.ok(generateBloodbeeCode('BB-REQ').startsWith('BB-REQ-'));
+  assert.ok(generateBloodbeeCode('BB-DNR').startsWith('BB-DNR-'));
 });

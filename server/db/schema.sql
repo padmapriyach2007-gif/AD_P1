@@ -285,3 +285,116 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at DESC);
+
+-- ===========================================================================
+-- Bloodbee Complete Platform Tables (Global, Component-Specific, Enquiries)
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS bloodbee_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_code TEXT NOT NULL UNIQUE,
+  patient_name TEXT NOT NULL,
+  patient_age INTEGER CHECK (patient_age IS NULL OR (patient_age BETWEEN 0 AND 125)),
+  patient_gender TEXT,
+  contact_phone TEXT NOT NULL,
+  alt_contact_phone TEXT,
+  email TEXT,
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL CHECK (component_type IN ('Whole Blood','PRBC','Platelets','Plasma','FFP','Cryoprecipitate')),
+  units_required INTEGER NOT NULL CHECK (units_required BETWEEN 1 AND 50),
+  required_date DATE,
+  required_time TEXT,
+  emergency_level TEXT NOT NULL CHECK (emergency_level IN ('Critical Emergency','Urgent','Normal')),
+  reason TEXT,
+  hospital_name TEXT NOT NULL,
+  hospital_address TEXT,
+  admission_number TEXT,
+  ward_department TEXT,
+  doctor_name TEXT,
+  doctor_contact TEXT,
+  country TEXT,
+  state TEXT,
+  city TEXT,
+  locality TEXT,
+  lat DOUBLE PRECISION CHECK (lat IS NULL OR (lat BETWEEN -90 AND 90)),
+  lng DOUBLE PRECISION CHECK (lng IS NULL OR (lng BETWEEN -180 AND 180)),
+  notes TEXT NOT NULL DEFAULT '',
+  document_filename TEXT,
+  auth_doc_filename TEXT,
+  status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN (
+    'Pending',
+    'Under Verification',
+    'Donor Found',
+    'Hospital Stock Available',
+    'Request Accepted',
+    'Blood Arranged',
+    'Completed',
+    'Cancelled'
+  )),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_bloodbee_requests_status ON bloodbee_requests (status, blood_group, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bloodbee_requests_location ON bloodbee_requests (country, state, city);
+
+CREATE TABLE IF NOT EXISTS hospital_verifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  hospital_id UUID REFERENCES hospitals(id) ON DELETE CASCADE,
+  license_number TEXT NOT NULL,
+  document_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','verified','rejected')),
+  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS donation_appointments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  donor_id UUID REFERENCES donors(id) ON DELETE CASCADE,
+  hospital_id UUID REFERENCES hospitals(id) ON DELETE SET NULL,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  request_id UUID REFERENCES bloodbee_requests(id) ON DELETE SET NULL,
+  scheduled_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','confirmed','completed','cancelled')),
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS availability_enquiries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  enquiry_code TEXT NOT NULL UNIQUE,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  hospital_name TEXT NOT NULL,
+  requester_name TEXT NOT NULL,
+  requester_phone TEXT NOT NULL,
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL,
+  units_needed INTEGER NOT NULL CHECK (units_needed BETWEEN 1 AND 50),
+  message TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','responded','closed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS request_matches (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES bloodbee_requests(id) ON DELETE CASCADE,
+  donor_id UUID REFERENCES donors(id) ON DELETE SET NULL,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  match_type TEXT NOT NULL CHECK (match_type IN ('donor','blood_bank','hospital')),
+  distance_km DOUBLE PRECISION,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','declined','confirmed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS inventory_sync_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_name TEXT NOT NULL,
+  region_query TEXT,
+  records_synced INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK (status IN ('success','unavailable','error')),
+  message TEXT NOT NULL DEFAULT '',
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_logs_time ON inventory_sync_logs (synced_at DESC);
