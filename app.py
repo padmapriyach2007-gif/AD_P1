@@ -3037,6 +3037,39 @@ def _render_blood_bank_finder() -> None:
             transform: translateY(-2px) !important;
             filter: brightness(1.08) !important;
         }
+        /* Keep primary link_button (e.g., Check on e-RaktKosh) crisp white text */
+        .block-container div[data-testid="stLinkButton"] > a[kind="primary"],
+        .block-container div[data-testid="stLinkButton"] > a[kind="primary"] * {
+            color: #FFFFFF !important;
+            font-weight: 800 !important;
+        }
+        .block-container div[data-testid="stLinkButton"] > a[kind="primary"] {
+            border-radius: 13px !important;
+            border: 1px solid rgba(255, 205, 210, 0.44) !important;
+            background: linear-gradient(180deg, #E51B2B 0%, #A80F20 58%, #520812 100%) !important;
+            box-shadow: 0 8px 22px rgba(168,15,32,0.34) !important;
+        }
+        /* Dedicated separate flashcard shell for Find Available Blood Near You */
+        .st-key-uba_flashcard_view {
+            background: linear-gradient(180deg, #ffffff 0%, #fff5f6 100%) !important;
+            border: 1.5px solid #fecaca !important;
+            border-radius: 22px !important;
+            padding: 20px 22px !important;
+            box-shadow: 0 18px 46px rgba(139, 16, 28, 0.16), 0 0 0 1px rgba(254, 202, 202, 0.5) !important;
+            margin-top: 8px !important;
+        }
+        .uba-fc-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border-radius: 999px;
+            background: #fee2e2;
+            border: 1px solid #fecaca;
+            color: #7f1d1d;
+            font-size: 0.78rem;
+            font-weight: 700;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -3046,6 +3079,36 @@ def _render_blood_bank_finder() -> None:
     comp = str(st.session_state.get("finder_component", "Whole Blood"))
     units = int(st.session_state.get("finder_units", 2))
     st.session_state.finder_step = "select"
+
+    # Dedicated separate flashcard view opened after clicking "Finding Blood Near You"
+    if st.session_state.get("uba_open_flashcard", False):
+        fc_name = str(st.session_state.get("uba_patient_name", "")).strip()
+        fc_phone = str(st.session_state.get("uba_contact_phone", "")).strip()
+        fc_emerg = str(st.session_state.get("uba_emergency_level", "Critical Emergency"))
+        fc_hosp = str(st.session_state.get("uba_hospital_hint", "")).strip()
+        with st.container(key="uba_flashcard_view"):
+            top_l, top_r = st.columns([1.3, 2.7], vertical_alignment="center")
+            if top_l.button("← Back to Blood Request", key="uba_fc_back", use_container_width=True):
+                st.session_state.uba_open_flashcard = False
+                st.session_state.uba_selected_facility = None
+                st.rerun()
+            top_r.markdown(
+                f'<div style="text-align:right;"><span class="uba-fc-pill">'
+                f'🩸 {html.escape(bg)} · {html.escape(comp)} ({units} unit{"s" if units != 1 else ""}) · '
+                f'{html.escape(fc_emerg)} · {html.escape(fc_name or "Patient")}'
+                f'</span></div>',
+                unsafe_allow_html=True,
+            )
+            _render_unified_availability_section(
+                bg=bg,
+                comp=comp,
+                units=units,
+                patient_name=fc_name or "Patient",
+                contact_phone=fc_phone,
+                emergency_level=fc_emerg,
+                hospital_hint=fc_hosp,
+            )
+        return
 
     with st.container(border=True):
         st.markdown("### Select Blood Group & Component")
@@ -3282,16 +3345,17 @@ def _render_blood_bank_finder() -> None:
                     unsafe_allow_html=True,
                 )
 
-    if len(p_name.strip()) >= 2 and len("".join(ch for ch in p_phone_local if ch.isdigit())) >= 6:
-        _render_unified_availability_section(
-            bg=bg,
-            comp=comp,
-            units=int(custom_u),
-            patient_name=p_name.strip(),
-            contact_phone=p_phone_full,
-            emergency_level=p_emerg,
-            hospital_hint=p_hosp.strip(),
-        )
+    ready_for_flashcard = len(p_name.strip()) >= 2 and len("".join(ch for ch in p_phone_local if ch.isdigit())) >= 6
+    if st.button(
+        "🔍 Finding Blood Near You →",
+        key="uba_open_flashcard_btn",
+        type="primary",
+        disabled=not ready_for_flashcard,
+        use_container_width=True,
+    ):
+        st.session_state.uba_selected_facility = None
+        st.session_state.uba_open_flashcard = True
+        st.rerun()
 
 
 def _patient_missing_fields(p: dict[str, Any]) -> list[str]:

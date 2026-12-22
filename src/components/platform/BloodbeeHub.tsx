@@ -71,6 +71,7 @@ function genCode(prefix: 'BB-REQ' | 'BB-DNR') {
 
 export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
   const [tab, setTab] = useState<'request' | 'donor'>('request');
+  const [showFinderFlashcard, setShowFinderFlashcard] = useState(false);
   const [savedRequests, setSavedRequests] = useLocalStorage<StoredBloodbeeReq[]>('bloodbee_full_requests_v1', []);
   const [donorRecord, setDonorRecord] = useLocalStorage<StoredBloodbeeDonor | null>('bloodbee_full_donor_v1', null);
 
@@ -309,6 +310,35 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
       </div>
 
       {tab === 'request' ? (
+        showFinderFlashcard ? (
+          <div className="uba-shell" style={{ boxShadow: '0 18px 46px rgba(139,16,28,0.16)', borderRadius: 22 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ll-btn ll-btn-outline"
+                onClick={() => setShowFinderFlashcard(false)}
+              >
+                ← Back to Blood Request
+              </button>
+              <span className="bf-badge bf-badge-dist" style={{ padding: '6px 12px', fontSize: '0.78rem' }}>
+                {reqBg} · {reqComp} ({unitsFinal} unit{unitsFinal === 1 ? '' : 's'}) · {emergencyLevel} · {patientName.trim()}
+              </span>
+            </div>
+            <UnifiedBloodAvailabilitySearch
+              bloodGroup={reqBg}
+              componentType={reqComp}
+              unitsRequired={unitsFinal}
+              patientName={patientName.trim()}
+              contactPhone={contactPhone.trim()}
+              hospitalHint={hospitalName.trim()}
+              cityHint={city.trim()}
+              activeRequestCode={savedRequests[0]?.requestCode ?? null}
+              activeRequestStatus={savedRequests[0]?.status ?? null}
+              backendConnected={backendConnected}
+              onNotify={onNotify}
+            />
+          </div>
+        ) : (
         <>
           <form className="ll-card ll-stack-sm" onSubmit={handleSubmitRequest}>
             <div className="ll-field-label">A. Blood Group Selection (Component-Specific Compatibility)</div>
@@ -398,30 +428,24 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
             <label className="ll-field"><span>Additional Medical Notes</span><textarea rows={2} className="ll-input" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
 
             {reqError && <div className="ll-validation-box">{reqError}</div>}
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ll-btn ll-btn-outline"
+                disabled={!(patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6)}
+                onClick={() => setShowFinderFlashcard(true)}
+              >
+                Finding Blood Near You →
+              </button>
               <button type="submit" className="mp-glossy-btn" disabled={submittingReq}>
                 {submittingReq ? 'Submitting...' : 'Request Blood'}
               </button>
             </div>
           </form>
 
-          {patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6 ? (
-            <UnifiedBloodAvailabilitySearch
-              bloodGroup={reqBg}
-              componentType={reqComp}
-              unitsRequired={unitsFinal}
-              patientName={patientName.trim()}
-              contactPhone={contactPhone.trim()}
-              hospitalHint={hospitalName.trim()}
-              cityHint={city.trim()}
-              activeRequestCode={savedRequests[0]?.requestCode ?? null}
-              activeRequestStatus={savedRequests[0]?.status ?? null}
-              backendConnected={backendConnected}
-              onNotify={onNotify}
-            />
-          ) : (
+          {!(patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6) && (
             <div className="ll-card ll-alert-warn" style={{ fontSize: '0.84rem' }}>
-              Complete the <strong>Blood Group, Component, Units, Patient Name, and Contact Number</strong> above to unlock <strong>Find Available Blood Near You</strong>.
+              Complete the <strong>Blood Group, Component, Units, Patient Name, and Contact Number</strong> above to enable <strong>Finding Blood Near You</strong>.
             </div>
           )}
 
@@ -453,6 +477,7 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
             </div>
           )}
         </>
+        )
       ) : (
         <form className="ll-card ll-stack-sm" onSubmit={handleRegisterDonor}>
           {donorRecord && (
