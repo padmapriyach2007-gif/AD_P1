@@ -69,15 +69,19 @@ export function createAvailabilityDashboardRouter(io: SocketIOServer) {
   });
 
   const searchSchema = z.object({
+    patientName: z.string().trim().max(160).optional(),
     state: z.string().trim().max(120).optional(),
     district: z.string().trim().max(120).optional(),
     city: z.string().trim().max(120).optional(),
     bloodGroup: z.string().trim().max(10).default('ALL'),
     component: z.string().trim().max(40).default('ALL'),
+    unitsRequired: z.number().int().min(1).max(50).default(1),
+    minUnits: z.number().int().min(0).max(50).default(0),
+    sortBy: z.enum(['nearest', 'highest_stock']).default('nearest'),
     query: z.string().trim().max(180).optional(),
     lat: z.number().finite().min(-90).max(90).optional(),
     lng: z.number().finite().min(-180).max(180).optional(),
-    radiusKm: z.number().finite().min(1).max(200).default(50),
+    radiusKm: z.number().finite().min(1).max(200).default(25),
   });
 
   router.post('/search', async (req, res, next) => {
@@ -384,16 +388,34 @@ export function createAvailabilityDashboardRouter(io: SocketIOServer) {
         }
       }
 
-      // Apply State / District / City / Name filters
-      let results = Array.from(map.values()).filter((item) => {
-        if (stateLower && item.state && !item.state.toLowerCase().includes(stateLower)) return false;
-        if (districtLower && item.district && !item.district.toLowerCase().includes(districtLower)) return false;
-        if (cityLower && !(item.city || item.address).toLowerCase().includes(cityLower)) return false;
-        if (qLower && !`${item.name} ${item.organizationName || ''} ${item.address}`.toLowerCase().includes(qLower)) {
-          return false;
-        }
-        return true;
-      });
+      // Apply State / District / City / Radius / MinUnits / Name filters
+      const unitsReq = d.unitsRequired ?? 1;
+      let results = Array.from(map.values())
+        .map((item) => {
+          if (item.totalMatchingUnits !== null && item.statusColor !== 'unknown') {
+            const refined: AvailabilityColorStatus =
+              item.totalMatchingUnits <= 0
+                ? 'unavailable'
+                : item.totalMatchingUnits >= unitsReq
+                  ? 'confirmed'
+                  : 'limited';
+            return { ...item, statusColor: refined };
+          }
+          return item;
+        })
+        .filter((item) => {
+          if (stateLower && item.state && !item.state.toLowerCase().includes(stateLower)) return false;
+          if (districtLower && item.district && !item.district.toLowerCase().includes(districtLower)) return false;
+          if (cityLower && !(item.city || item.address).toLowerCase().includes(cityLower)) return false;
+          if (qLower && !`${item.name} ${item.organizationName || ''} ${item.address}`.toLowerCase().includes(qLower)) {
+            return false;
+          }
+          if (origin && item.distanceKm !== null && item.distanceKm > d.radiusKm) return false;
+          if (d.minUnits > 0 && (item.totalMatchingUnits === null || item.totalMatchingUnits < d.minUnits)) {
+            return false;
+          }
+          return true;
+        });
 
       const statusRank: Record<AvailabilityColorStatus, number> = {
         confirmed: 0,
@@ -402,6 +424,12 @@ export function createAvailabilityDashboardRouter(io: SocketIOServer) {
         unknown: 3,
       };
       results.sort((a, b) => {
+        if (d.sortBy === 'highest_stock') {
+          const ua = a.totalMatchingUnits ?? -1;
+          const ub = b.totalMatchingUnits ?? -1;
+          if (ua !== ub) return ub - ua;
+          return (a.distanceKm ?? 999999) - (b.distanceKm ?? 999999);
+        }
         const sr = statusRank[a.statusColor] - statusRank[b.statusColor];
         if (sr !== 0) return sr;
         return (a.distanceKm ?? 999999) - (b.distanceKm ?? 999999);
@@ -409,6 +437,9 @@ export function createAvailabilityDashboardRouter(io: SocketIOServer) {
 
       res.json({
         resolvedOrigin: origin,
+        unitsRequired: unitsReq,
+        radiusKm: d.radiusKm,
+        sortBy: d.sortBy,
         fetchedAt: new Date().toISOString(),
         stockProvider: getStockProviderStatus(),
         referencePortal: 'https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch',

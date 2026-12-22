@@ -175,11 +175,16 @@ export function ERaktKoshDashboard({
   currentUser,
   onNotify,
 }: ERaktKoshDashboardProps) {
+  const [patientName, setPatientName] = useState<string>('');
   const [selectedState, setSelectedState] = useState<string>('');
   const [selectedDistrict, setSelectedDistrict] = useState<string>('');
   const [cityQuery, setCityQuery] = useState<string>('');
-  const [bloodGroup, setBloodGroup] = useState<string>('ALL');
-  const [component, setComponent] = useState<string>('ALL');
+  const [bloodGroup, setBloodGroup] = useState<string>('O+');
+  const [component, setComponent] = useState<string>('PRBC');
+  const [unitsRequired, setUnitsRequired] = useState<number>(2);
+  const [radiusKm, setRadiusKm] = useState<number>(25);
+  const [minUnitsFilter, setMinUnitsFilter] = useState<number>(0);
+  const [sortBy, setSortBy] = useState<'nearest' | 'highest_stock'>('nearest');
   const [nameQuery, setNameQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
 
@@ -232,15 +237,19 @@ export function ERaktKoshDashboard({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            patientName: patientName.trim() || undefined,
             state: selectedState || undefined,
             district: selectedDistrict || undefined,
             city: cityQuery.trim() || undefined,
             bloodGroup,
             component,
+            unitsRequired,
+            minUnits: minUnitsFilter,
+            sortBy,
             query: nameQuery.trim() || undefined,
             lat: activeOrigin?.lat,
             lng: activeOrigin?.lng,
-            radiusKm: 50,
+            radiusKm,
           }),
           signal: AbortSignal.timeout(12000),
         });
@@ -353,8 +362,9 @@ export function ERaktKoshDashboard({
       };
       pushRows(bbRows, 'blood_bank');
       pushRows(hRows, 'hospital');
-      entries.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
-      setResults(entries);
+      const filtered = entries.filter((e) => e.distanceKm === null || e.distanceKm <= radiusKm);
+      filtered.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+      setResults(filtered);
       setLastSyncedAt(new Date().toISOString());
     } catch {
       onNotify('Directory lookup failed', 'Check internet connectivity and try again.', 'error');
@@ -439,6 +449,40 @@ export function ERaktKoshDashboard({
     [results, routeCoords, selectedEntry, userCoords],
   );
 
+  const handleSearchAvailabilityClick = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userCoords && !cityQuery.trim() && !selectedDistrict && !selectedState && navigator.geolocation) {
+      setLocStatus('Detecting your GPS location...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          setUserCoords(coords);
+          setLocStatus(`GPS active: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`);
+          void runSearch(coords);
+        },
+        () => {
+          setLocStatus('Location permission denied — choose a State, District, or City manually.');
+          onNotify('GPS unavailable', 'Select a State, District, or City manually to search.', 'warning');
+        },
+        { enableHighAccuracy: true, timeout: 8000 },
+      );
+      return;
+    }
+    void runSearch();
+  };
+
+  const handleRequestBloodForFacility = (bank: DashboardBankEntry) => {
+    onNotify(
+      `Blood Request Started — ${bank.name}`,
+      `${bloodGroup} · ${component} (${unitsRequired} unit${unitsRequired === 1 ? '' : 's'})` +
+        (patientName.trim() ? ` for ${patientName.trim()}` : '') +
+        '. Confirm exact availability with the facility.',
+      'info',
+    );
+    setSelectedEntry(bank);
+    void loadShortestRoute(bank);
+  };
+
   return (
     <div className="erk-page">
       <div className="erk-hero">
@@ -446,8 +490,8 @@ export function ERaktKoshDashboard({
           <h2>Blood Bank &amp; Hospital Availability Dashboard</h2>
           <p>
             e-RaktKosh-inspired directory &amp; availability monitor supporting State, District, City, Blood Group,
-            Component, and Name filtering — with strict separation between verified live feeds, manually updated
-            registered banks, and unverified directory listings.
+            Component, Units Required, Distance Radius, and Name filtering — with strict separation between verified
+            live feeds, manually updated registered banks, and unverified directory listings.
           </p>
         </div>
         <a
@@ -462,14 +506,49 @@ export function ERaktKoshDashboard({
       </div>
 
       {/* Filters */}
-      <form
-        className="erk-filter-card"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void runSearch();
-        }}
-      >
+      <form className="erk-filter-card" onSubmit={handleSearchAvailabilityClick}>
         <div className="erk-filter-grid">
+          <label className="ll-field">
+            <span>Patient Name (optional)</span>
+            <input
+              className="ll-input"
+              placeholder="e.g., Priya Sharma"
+              value={patientName}
+              onChange={(e) => setPatientName(e.target.value)}
+            />
+          </label>
+
+          <label className="ll-field">
+            <span>Required Blood Group</span>
+            <select className="ll-input" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)}>
+              <option value="ALL">All Blood Groups</option>
+              {BLOOD_GROUPS.map((bg) => (
+                <option key={bg} value={bg}>{bg}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="ll-field">
+            <span>Required Blood Component</span>
+            <select className="ll-input" value={component} onChange={(e) => setComponent(e.target.value)}>
+              {COMPONENTS.map((c) => (
+                <option key={c} value={c}>{c === 'ALL' ? 'All Components' : c}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="ll-field">
+            <span>Units Required</span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              className="ll-input"
+              value={unitsRequired}
+              onChange={(e) => setUnitsRequired(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+            />
+          </label>
+
           <label className="ll-field">
             <span>Select State</span>
             <select
@@ -513,26 +592,31 @@ export function ERaktKoshDashboard({
           </label>
 
           <label className="ll-field">
-            <span>Blood Group</span>
-            <select className="ll-input" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)}>
-              <option value="ALL">All Blood Groups</option>
-              {BLOOD_GROUPS.map((bg) => (
-                <option key={bg} value={bg}>{bg}</option>
+            <span>Distance Radius</span>
+            <select className="ll-input" value={radiusKm} onChange={(e) => setRadiusKm(Number(e.target.value))}>
+              {[5, 10, 25, 50].map((r) => (
+                <option key={r} value={r}>Within {r} km</option>
               ))}
             </select>
           </label>
 
           <label className="ll-field">
-            <span>Blood Component</span>
-            <select className="ll-input" value={component} onChange={(e) => setComponent(e.target.value)}>
-              {COMPONENTS.map((c) => (
-                <option key={c} value={c}>{c === 'ALL' ? 'All Components' : c}</option>
-              ))}
-            </select>
+            <span>Sort &amp; Stock Filter</span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <select className="ll-input" style={{ flex: 1 }} value={sortBy} onChange={(e) => setSortBy(e.target.value as 'nearest' | 'highest_stock')}>
+                <option value="nearest">Nearest First</option>
+                <option value="highest_stock">Highest Stock First</option>
+              </select>
+              <select className="ll-input" style={{ width: 112 }} value={minUnitsFilter} onChange={(e) => setMinUnitsFilter(Number(e.target.value))}>
+                <option value={0}>Any Stock</option>
+                <option value={1}>Min 1 u</option>
+                <option value={unitsRequired}>{unitsRequired}+ u</option>
+              </select>
+            </div>
           </label>
 
-          <label className="ll-field">
-            <span>Blood Bank or Hospital Name</span>
+          <label className="ll-field" style={{ gridColumn: '1 / -1' }}>
+            <span>Blood Bank or Hospital Name (optional)</span>
             <input
               className="ll-input"
               placeholder="Search facility name..."
@@ -551,11 +635,16 @@ export function ERaktKoshDashboard({
               type="button"
               className="ll-btn ll-btn-outline"
               onClick={() => {
+                setPatientName('');
                 setSelectedState('');
                 setSelectedDistrict('');
                 setCityQuery('');
-                setBloodGroup('ALL');
-                setComponent('ALL');
+                setBloodGroup('O+');
+                setComponent('PRBC');
+                setUnitsRequired(2);
+                setRadiusKm(25);
+                setMinUnitsFilter(0);
+                setSortBy('nearest');
                 setNameQuery('');
                 setResults([]);
                 setHasSearched(false);
@@ -567,7 +656,7 @@ export function ERaktKoshDashboard({
             {locStatus && <span className="ll-muted" style={{ fontSize: '0.75rem' }}>{locStatus}</span>}
           </div>
           <button type="submit" className="mp-glossy-btn" disabled={loading}>
-            <Search size={14} /> {loading ? 'Searching...' : 'Search Blood Availability'}
+            <Search size={14} /> {loading ? 'Searching...' : 'SEARCH AVAILABILITY'}
           </button>
         </div>
       </form>
@@ -760,27 +849,27 @@ export function ERaktKoshDashboard({
                   </div>
                 </div>
 
-                <div className="erk-card-actions">
+                <div className="erk-card-actions" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
                   {bank.phone ? (
-                    <a href={`tel:${bank.phone}`} className="ll-btn ll-btn-outline" style={{ textDecoration: 'none', justifyContent: 'center' }}>
-                      <Phone size={13} /> Call
+                    <a href={`tel:${bank.phone}`} className="ll-btn ll-btn-outline" style={{ textDecoration: 'none', justifyContent: 'center', fontSize: '0.72rem' }}>
+                      <Phone size={12} /> CALL NOW
                     </a>
                   ) : (
-                    <button type="button" className="ll-btn ll-btn-outline" disabled>No Phone</button>
+                    <button type="button" className="ll-btn ll-btn-outline" disabled style={{ fontSize: '0.72rem' }}>NO PHONE</button>
                   )}
                   <a
                     href={`https://www.google.com/maps/dir/?api=1&destination=${bank.lat},${bank.lng}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="ll-btn ll-btn-outline"
-                    style={{ textDecoration: 'none', justifyContent: 'center' }}
+                    style={{ textDecoration: 'none', justifyContent: 'center', fontSize: '0.72rem' }}
                   >
-                    <Navigation size={13} /> Directions
+                    <Navigation size={12} /> GET DIRECTIONS
                   </a>
                   <button
                     type="button"
-                    className="mp-glossy-btn"
-                    style={{ padding: '7px 10px', fontSize: '0.76rem' }}
+                    className="ll-btn ll-btn-outline"
+                    style={{ fontSize: '0.72rem' }}
                     onClick={() => {
                       setSelectedEntry(bank);
                       setRouteCoords([]);
@@ -788,7 +877,15 @@ export function ERaktKoshDashboard({
                       void loadShortestRoute(bank);
                     }}
                   >
-                    View Full Details
+                    VIEW DETAILS
+                  </button>
+                  <button
+                    type="button"
+                    className="mp-glossy-btn"
+                    style={{ padding: '7px 8px', fontSize: '0.72rem' }}
+                    onClick={() => handleRequestBloodForFacility(bank)}
+                  >
+                    REQUEST BLOOD
                   </button>
                 </div>
               </div>

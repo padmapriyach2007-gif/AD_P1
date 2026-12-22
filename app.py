@@ -2386,7 +2386,7 @@ def _render_availability_dashboard() -> None:
         sel_dist = f2.selectbox("Select District", dist_opts, format_func=lambda x: "All Districts" if not x else x, disabled=not sel_state, key="erk_dist")
         sel_city = f3.text_input("City / Town", placeholder="e.g., Guntur, Hyderabad, Pune", key="erk_city")
 
-        g1, g2, g3 = st.columns(3)
+        g1, g2, g3, g4 = st.columns([1.05, 1.15, 0.9, 1.1])
         bg_opts = ["ALL"] + list(BLOOD_GROUPS)
         active_req_bg = st.session_state.get("cg_selected_group") or st.session_state.get("finder_blood_group") or "ALL"
         default_bg_idx = bg_opts.index(active_req_bg) if active_req_bg in bg_opts else 0
@@ -2399,7 +2399,13 @@ def _render_availability_dashboard() -> None:
         )
         comp_list = ["ALL", "Whole Blood", "PRBC", "Platelets", "Plasma", "FFP", "Cryoprecipitate"]
         sel_comp = g2.selectbox("Blood Component", comp_list, format_func=lambda x: "All Components" if x == "ALL" else x, key="erk_comp")
-        sel_name = g3.text_input("Blood Bank / Hospital Name", placeholder="Search facility name...", key="erk_name")
+        sel_units = g3.number_input("Units Required", min_value=1, max_value=50, value=int(st.session_state.get("finder_units", 2)), key="erk_units")
+        sel_rad = g4.selectbox("Distance", [5, 10, 25, 50], index=2, format_func=lambda r: f"Within {r} km", key="erk_radius")
+
+        s1, s2, s3 = st.columns([1.4, 1, 1])
+        sel_name = s1.text_input("Blood Bank / Hospital Name (or Patient)", placeholder="Search facility name...", key="erk_name")
+        sel_sort = s2.selectbox("Sort Results", ["Nearest First", "Highest Stock First"], key="erk_sort")
+        sel_min_u = s3.selectbox("Available Units", [0, 1, int(sel_units)], format_func=lambda u: "Any (incl. unverified)" if u == 0 else f"{u}+ verified units", key="erk_min_units")
 
         b1, b2, b3 = st.columns([1.4, 1.1, 1.5])
         if b1.button("📍 Use Current GPS", key="erk_gps", use_container_width=True):
@@ -2415,14 +2421,32 @@ def _render_availability_dashboard() -> None:
             st.session_state.erk_selected = None
             st.session_state.erk_searched = False
             st.rerun()
-        if b3.button("🔍 Search Blood Availability", key="erk_search", type="primary", use_container_width=True):
+        if b3.button("🔍 SEARCH AVAILABILITY", key="erk_search", type="primary", use_container_width=True):
             lat_in = st.session_state.center[0] if st.session_state.center else None
             lng_in = st.session_state.center[1] if st.session_state.center else None
-            with st.spinner("Searching registered blood banks and hospitals..."):
+            with st.spinner("Detecting location & checking matching hospitals and blood banks..."):
                 rows, origin_pair = _fetch_erk_dashboard_results(
                     sel_state, sel_dist, sel_city.strip(), sel_bg, sel_comp, sel_name.strip(), lat_in, lng_in
                 )
-            st.session_state.erk_results = rows
+            # Strict distance, units, and sort filtering
+            u_req = int(sel_units)
+            min_u = int(sel_min_u)
+            filtered_rows: list[dict[str, Any]] = []
+            for rr in rows:
+                if rr.get("distanceKm") is not None and float(rr["distanceKm"]) > float(sel_rad):
+                    continue
+                if rr.get("totalMatchingUnits") is not None and rr.get("statusColor") != "unknown":
+                    u_val = int(rr["totalMatchingUnits"])
+                    rr["statusColor"] = "unavailable" if u_val <= 0 else ("confirmed" if u_val >= u_req else "limited")
+                if min_u > 0 and (rr.get("totalMatchingUnits") is None or int(rr["totalMatchingUnits"]) < min_u):
+                    continue
+                filtered_rows.append(rr)
+            if sel_sort == "Highest Stock First":
+                filtered_rows.sort(key=lambda x: (-(int(x["totalMatchingUnits"]) if x.get("totalMatchingUnits") is not None else -1), x.get("distanceKm") if x.get("distanceKm") is not None else 9999))
+            else:
+                r_map = {"confirmed": 0, "limited": 1, "unavailable": 2, "unknown": 3}
+                filtered_rows.sort(key=lambda x: (r_map.get(x["statusColor"], 3), x.get("distanceKm") if x.get("distanceKm") is not None else 9999))
+            st.session_state.erk_results = filtered_rows
             st.session_state.erk_origin = origin_pair
             st.session_state.erk_selected = None
             st.session_state.erk_searched = True
@@ -2518,7 +2542,7 @@ def _render_availability_dashboard() -> None:
             st.rerun()
 
     if not st.session_state.get("erk_searched", False):
-        st.info("Choose a **State, District, City, Blood Group, or Component** and press **Search Blood Availability**.")
+        st.info("Choose a **State, District, City, Blood Group, Component, or Units** and press **SEARCH AVAILABILITY**.")
         return
 
     if not rows:
@@ -2563,15 +2587,24 @@ def _render_availability_dashboard() -> None:
                 f"📍 {r.get('address') or 'Address unavailable'} (**{dist_txt}**) · "
                 f"🩸 Units: **{units_txt}** · 📞 {r.get('phone') or 'Contact unavailable'} · 🕒 {upd_txt}"
             )
-            c1, c2, c3 = st.columns(3)
+            c1, c2, c3, c4 = st.columns(4)
             if r.get("phone"):
-                c1.link_button("📞 Call Blood Bank", f"tel:{r['phone']}", use_container_width=True)
+                c1.link_button("📞 CALL NOW", f"tel:{r['phone']}", use_container_width=True)
             else:
-                c1.button("No Phone", key=f"erk_noph_{r['id']}", disabled=True, use_container_width=True)
+                c1.button("NO PHONE", key=f"erk_noph_{r['id']}", disabled=True, use_container_width=True)
             ext_dir = directions_url(float(r["lat"]), float(r["lng"]), origin_pair[0] if origin_pair else None, origin_pair[1] if origin_pair else None)
-            c2.link_button("🧭 Get Directions", ext_dir, use_container_width=True)
-            if c3.button("View Full Details", key=f"erk_det_{r['id']}", type="primary", use_container_width=True):
+            c2.link_button("🧭 GET DIRECTIONS", ext_dir, use_container_width=True)
+            if c3.button("VIEW DETAILS", key=f"erk_det_{r['id']}", use_container_width=True):
                 st.session_state.erk_selected = r
+                st.rerun()
+            if c4.button("REQUEST BLOOD", key=f"erk_req_{r['id']}", type="primary", use_container_width=True):
+                st.session_state.finder_blood_group = sel_bg if sel_bg != "ALL" else "O+"
+                st.session_state.cg_selected_group = st.session_state.finder_blood_group
+                st.session_state.finder_component = sel_comp if sel_comp != "ALL" else "Whole Blood"
+                st.session_state.finder_units = int(sel_units)
+                st.session_state.uba_hospital_hint = r["name"]
+                st.session_state.intake_workspace = "request"
+                st.session_state.uba_open_flashcard = False
                 st.rerun()
 
 
