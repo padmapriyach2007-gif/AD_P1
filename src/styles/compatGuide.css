@@ -11,10 +11,10 @@
 
 .cg-header {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
 }
 
 .cg-header h2 {
@@ -34,14 +34,16 @@
 .cg-seg-bar {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   width: fit-content;
   max-width: 100%;
-  padding: 5px;
+  margin: 0 auto;
+  padding: 5px 6px;
   border-radius: 999px;
-  background: #14080c;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.5), 0 8px 22px rgba(0, 0, 0, 0.16);
+  background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+  border: 1.5px solid #fecaca;
+  box-shadow: inset 0 1px 4px rgba(153, 27, 27, 0.08), 0 8px 22px rgba(185, 28, 28, 0.12);
   overflow-x: auto;
 }
 
@@ -51,28 +53,29 @@
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
-  color: #9ca3af;
-  font-size: 0.76rem;
+  color: rgba(127, 29, 29, 0.78);
+  font-size: 0.74rem;
   font-weight: 700;
   letter-spacing: 0.13em;
   text-transform: uppercase;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
 .cg-seg-btn:hover {
-  color: #f3f4f6;
-  background: rgba(255, 255, 255, 0.04);
+  color: #991b1b;
+  background: rgba(220, 38, 38, 0.09);
+  border-color: rgba(252, 165, 165, 0.6);
 }
 
 .cg-seg-btn.active,
 .cg-seg-btn.plasma.active,
 .cg-seg-btn.whole.active {
-  background: rgba(185, 28, 28, 0.28);
-  border-color: rgba(251, 113, 133, 0.78);
-  color: #fda4af;
-  box-shadow: 0 0 14px rgba(225, 29, 72, 0.2);
+  background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%);
+  border-color: rgba(254, 202, 202, 0.75);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 14px rgba(185, 28, 28, 0.36);
 }
 
 @media (max-width: 640px) {

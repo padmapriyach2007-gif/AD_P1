@@ -2252,15 +2252,16 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
             border: 1.5px solid #fecaca; border-left: 5px solid #c62828; border-radius: 18px;
             padding: 16px 18px; margin-top: 10px; box-shadow: 0 8px 24px rgba(139,16,28,0.09);
         }
-        /* Bulletproof Dark Capsule Segmented Bar (Streamlit key="cg_capsule_bar") */
+        /* Centered Bloodbee-Themed Capsule Segmented Bar (Streamlit key="cg_capsule_bar") */
         .st-key-cg_capsule_bar {
-            background: #14080c !important;
-            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%) !important;
+            border: 1.5px solid #fecaca !important;
             border-radius: 999px !important;
             padding: 5px 6px !important;
             max-width: 640px !important;
-            box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.55), 0 8px 22px rgba(0, 0, 0, 0.2) !important;
-            margin: 6px 0 12px 0 !important;
+            width: 100% !important;
+            box-shadow: inset 0 1px 4px rgba(153, 27, 27, 0.08), 0 8px 22px rgba(185, 28, 28, 0.12) !important;
+            margin: 8px auto 16px auto !important;
         }
         .st-key-cg_capsule_bar [data-testid="stHorizontalBlock"] {
             gap: 4px !important;
@@ -2275,7 +2276,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
             box-shadow: none !important;
             transform: none !important;
             overflow: visible !important;
-            transition: color 180ms ease, background 180ms ease, border-color 180ms ease !important;
+            transition: color 180ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease !important;
         }
         .st-key-cg_capsule_bar div.stButton > button::before {
             display: none !important;
@@ -2283,10 +2284,10 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
         .st-key-cg_capsule_bar div.stButton > button[kind="secondary"] {
             background: transparent !important;
             border: 1px solid transparent !important;
-            color: #9ca3af !important;
+            color: #7f1d1d !important;
         }
         .st-key-cg_capsule_bar div.stButton > button[kind="secondary"] p {
-            color: #9ca3af !important;
+            color: rgba(127, 29, 29, 0.78) !important;
             font-size: 0.74rem !important;
             font-weight: 700 !important;
             letter-spacing: 0.13em !important;
@@ -2294,19 +2295,19 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
             margin: 0 !important;
         }
         .st-key-cg_capsule_bar div.stButton > button[kind="secondary"]:hover {
-            background: rgba(255, 255, 255, 0.05) !important;
-            border-color: transparent !important;
+            background: rgba(220, 38, 38, 0.09) !important;
+            border-color: rgba(252, 165, 165, 0.6) !important;
         }
         .st-key-cg_capsule_bar div.stButton > button[kind="secondary"]:hover p {
-            color: #f3f4f6 !important;
+            color: #991b1b !important;
         }
         .st-key-cg_capsule_bar div.stButton > button[kind="primary"] {
-            background: rgba(185, 28, 28, 0.3) !important;
-            border: 1px solid rgba(251, 113, 133, 0.82) !important;
-            box-shadow: 0 0 14px rgba(225, 29, 72, 0.24) !important;
+            background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%) !important;
+            border: 1px solid rgba(254, 202, 202, 0.75) !important;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 14px rgba(185, 28, 28, 0.36) !important;
         }
         .st-key-cg_capsule_bar div.stButton > button[kind="primary"] p {
-            color: #fda4af !important;
+            color: #ffffff !important;
             font-size: 0.74rem !important;
             font-weight: 700 !important;
             letter-spacing: 0.13em !important;
