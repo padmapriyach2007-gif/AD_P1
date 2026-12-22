@@ -2467,18 +2467,6 @@ def _render_availability_dashboard() -> None:
     if low_alerts:
         st.warning(f"**Low-Stock Alert:** {', '.join(low_alerts)} reported with limited units (1–4).")
 
-    with st.container(border=True):
-        ec1, ec2 = st.columns([2.6, 1.4], vertical_alignment="center")
-        ec1.markdown(
-            "**Official e-RaktKosh Portal Integration Status**  \n"
-            "<span style='font-size:0.82rem;color:#475569;'>"
-            "e-RaktKosh does not provide an open public JSON API; BloodBee never scrapes restricted endpoints or fabricates stock. "
-            "Set authorized credentials (<code>ERAKTKOSH_API_URL</code> + <code>ERAKTKOSH_API_KEY</code>) to enable live verified sync."
-            "</span>",
-            unsafe_allow_html=True,
-        )
-        ec2.link_button("Check on e-RaktKosh ↗", erk_url, type="primary", use_container_width=True)
-
     # Full Details Panel
     sel_item = st.session_state.get("erk_selected")
     if isinstance(sel_item, dict):
