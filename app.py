@@ -2261,6 +2261,73 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
             border: 1.5px solid #fecaca; border-left: 5px solid #c62828; border-radius: 18px;
             padding: 16px 18px; margin-top: 10px; box-shadow: 0 8px 24px rgba(139,16,28,0.09);
         }
+        /* Creative, Glossy, Color-Coded Segmented Compatibility Tabs */
+        [data-testid="stTabs"] [data-baseweb="tab-list"] {
+            display: flex !important;
+            gap: 10px !important;
+            flex-wrap: wrap !important;
+            background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%) !important;
+            border: 1.5px solid #e2e8f0 !important;
+            border-radius: 18px !important;
+            padding: 8px !important;
+            box-shadow: inset 0 2px 6px rgba(15, 23, 42, 0.05), 0 4px 16px rgba(15, 23, 42, 0.04) !important;
+        }
+        [data-testid="stTabs"] [data-baseweb="tab-highlight"],
+        [data-testid="stTabs"] [data-baseweb="tab-border"] {
+            display: none !important;
+        }
+        [data-testid="stTabs"] button[role="tab"] {
+            flex: 1 1 200px !important;
+            justify-content: center !important;
+            padding: 12px 18px !important;
+            border-radius: 13px !important;
+            border: 1.5px solid #e2e8f0 !important;
+            background: #ffffff !important;
+            color: #334155 !important;
+            font-weight: 800 !important;
+            font-size: 0.88rem !important;
+            letter-spacing: 0.01em !important;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05) !important;
+            transition: transform 220ms ease, box-shadow 220ms ease, border-color 220ms ease, background 220ms ease !important;
+        }
+        [data-testid="stTabs"] button[role="tab"] p {
+            color: inherit !important;
+            font-weight: 800 !important;
+            margin: 0 !important;
+        }
+        [data-testid="stTabs"] button[role="tab"]:hover {
+            transform: translateY(-2px) !important;
+            border-color: #fda4af !important;
+            color: #991b1b !important;
+            box-shadow: 0 8px 18px rgba(198, 40, 40, 0.14) !important;
+        }
+        /* Active Tab 1: Red Blood Cell Compatibility (Crimson Gloss) */
+        [data-testid="stTabs"] button[role="tab"]:nth-of-type(1)[aria-selected="true"] {
+            background: linear-gradient(180deg, #ef233c 0%, #b91c1c 56%, #7f1d1d 100%) !important;
+            border-color: rgba(255, 205, 210, 0.65) !important;
+            color: #ffffff !important;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), 0 10px 24px rgba(185, 28, 28, 0.36) !important;
+        }
+        /* Active Tab 2: Plasma Compatibility (Amber-Gold Gloss) */
+        [data-testid="stTabs"] button[role="tab"]:nth-of-type(2)[aria-selected="true"] {
+            background: linear-gradient(180deg, #f59e0b 0%, #d97706 58%, #92400e 100%) !important;
+            border-color: rgba(254, 243, 199, 0.65) !important;
+            color: #ffffff !important;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.42), 0 10px 24px rgba(217, 119, 6, 0.36) !important;
+        }
+        /* Active Tab 3: Whole Blood Considerations (Deep Medical Navy Gloss) */
+        [data-testid="stTabs"] button[role="tab"]:nth-of-type(3)[aria-selected="true"] {
+            background: linear-gradient(180deg, #1e3a8a 0%, #172554 60%, #0f172a 100%) !important;
+            border-color: rgba(191, 219, 254, 0.55) !important;
+            color: #ffffff !important;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.3), 0 10px 24px rgba(23, 37, 84, 0.34) !important;
+        }
+        @media (max-width: 640px) {
+            [data-testid="stTabs"] button[role="tab"] {
+                flex: 1 1 100% !important;
+                padding: 11px 14px !important;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -2277,9 +2344,9 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
     ordered_groups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
     tab_rbc, tab_pl, tab_wb = st.tabs([
-        "Red Blood Cell Compatibility",
-        "Plasma Compatibility",
-        "Whole Blood Considerations",
+        "🩸 Red Blood Cell Compatibility",
+        "🟡 Plasma Compatibility",
+        "🏥 Whole Blood Considerations",
     ])
 
     def _chips(groups: list[str], cls: str = "") -> str:
