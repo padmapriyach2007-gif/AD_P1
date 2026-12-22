@@ -133,8 +133,7 @@ export function BloodCompatibilityGuide() {
             className={`cg-seg-btn ${activeTab === 'rbc' ? 'active' : ''}`}
             onClick={() => setActiveTab('rbc')}
           >
-            <span>🩸 Red Blood Cell Compatibility</span>
-            <small>PRBC receive &amp; donate rules</small>
+            RED BLOOD CELL
           </button>
           <button
             type="button"
@@ -143,8 +142,7 @@ export function BloodCompatibilityGuide() {
             className={`cg-seg-btn plasma ${activeTab === 'plasma' ? 'active' : ''}`}
             onClick={() => setActiveTab('plasma')}
           >
-            <span>🟡 Plasma Compatibility</span>
-            <small>Reverse ABO rules (FFP / Plasma)</small>
+            PLASMA
           </button>
           <button
             type="button"
@@ -153,8 +151,7 @@ export function BloodCompatibilityGuide() {
             className={`cg-seg-btn whole ${activeTab === 'whole' ? 'active' : ''}`}
             onClick={() => setActiveTab('whole')}
           >
-            <span>🏥 Whole Blood Notes</span>
-            <small>Stricter ABO-identical matching</small>
+            WHOLE BLOOD
           </button>
         </div>
       </div>
