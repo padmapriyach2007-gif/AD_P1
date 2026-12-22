@@ -2282,26 +2282,6 @@ def _render_blood_bank_finder() -> None:
             )
             st.session_state.finder_units = int(custom_u)
 
-            st.markdown("**4. Starting Location**")
-            if center:
-                st.success(f"📍 Verified coordinates: **{st.session_state.location_label or f'{center[0]:.5f}, {center[1]:.5f}'}** ({center[0]:.5f}, {center[1]:.5f})")
-            else:
-                l_in, l_btn = st.columns([3, 1.2])
-                loc_q = l_in.text_input(
-                    "Search starting hospital, address, area, city, or PIN code",
-                    placeholder="Enter hospital name, address, locality, city, or PIN code...",
-                    label_visibility="collapsed",
-                    key="bf_start_query",
-                )
-                if l_btn.button("Set Location", key="bf_set_loc", use_container_width=True) and loc_q.strip():
-                    geo = geocode_query(loc_q.strip())
-                    if geo:
-                        st.session_state.center = (geo["lat"], geo["lng"])
-                        st.session_state.location_label = geo["label"]
-                        st.rerun()
-                    else:
-                        st.error("Location coordinates could not be verified. Try adding a city or PIN code.")
-
             if st.button("🔍 Find Nearby Blood Banks", key="bf_find_banks", type="primary", use_container_width=True):
                 if st.session_state.center:
                     lat, lng = st.session_state.center
