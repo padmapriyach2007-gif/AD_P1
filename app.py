@@ -3249,38 +3249,6 @@ def _render_blood_bank_finder() -> None:
                 help="Optional — also helps pre-fill your nearby location search below.",
                 key="uba_hospital_hint_in",
             )
-            with st.expander("➕ Add optional details (age, bed/admission #, doctor, note)", expanded=False):
-                op1, op2, op3 = st.columns(3)
-                op_age = op1.number_input(
-                    "Patient Age",
-                    min_value=0,
-                    max_value=125,
-                    value=int(st.session_state.get("uba_patient_age", 0)),
-                    help="Leave 0 if not needed.",
-                    key="uba_patient_age_in",
-                )
-                op_adm = op2.text_input(
-                    "Admission # / Bed",
-                    value=str(st.session_state.get("uba_admission_no", "")),
-                    placeholder="e.g., ADM-402 / Bed 7",
-                    key="uba_admission_no_in",
-                )
-                op_doc = op3.text_input(
-                    "Doctor's Name",
-                    value=str(st.session_state.get("uba_doctor_name", "")),
-                    placeholder="e.g., Dr. Rao",
-                    key="uba_doctor_name_in",
-                )
-                op_note = st.text_input(
-                    "Short Note for Blood Bank",
-                    value=str(st.session_state.get("uba_patient_note", "")),
-                    placeholder="e.g., Needed before morning surgery",
-                    key="uba_patient_note_in",
-                )
-                st.session_state.uba_patient_age = int(op_age)
-                st.session_state.uba_admission_no = op_adm
-                st.session_state.uba_doctor_name = op_doc
-                st.session_state.uba_patient_note = op_note
 
             p_phone_full = (
                 p_phone_local.strip()
