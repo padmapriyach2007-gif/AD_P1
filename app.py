@@ -1,12 +1,3 @@
-"""BloodLink AI â€” Smart Blood Bank & Emergency Donor Network (Streamlit App).
-
-Worldwide deployment-ready Streamlit entrypoint supporting:
-1. Optional BloodLink Express + PostgreSQL backend (via API_BASE_URL secret/env)
-2. Real Google Places API (New), Routes API & Geocoding (via GOOGLE_MAPS_SERVER_API_KEY)
-3. Automatic real OpenStreetMap Nominatim bounded fallback when Google key is unset
-   â€” NO hardcoded city defaults, NO fabricated blood banks, NO fake stock counts.
-"""
-
 from __future__ import annotations
 
 import datetime as dt
