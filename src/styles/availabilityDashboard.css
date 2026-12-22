@@ -1,0 +1,258 @@
+/* BloodBee e-RaktKosh-Inspired Blood Bank & Hospital Availability Dashboard */
+
+.erk-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.erk-hero {
+  background: linear-gradient(135deg, #fff5f6 0%, #ffe4e6 52%, #ffffff 100%);
+  border: 1.5px solid #fecaca;
+  border-radius: 20px;
+  padding: 20px 22px;
+  box-shadow: 0 10px 28px rgba(139, 16, 28, 0.08);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.erk-hero h2 {
+  margin: 0;
+  font-size: 1.38rem;
+  font-weight: 800;
+  color: #520812;
+}
+
+.erk-hero p {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: #475569;
+  max-width: 720px;
+}
+
+.erk-filter-card {
+  background: #ffffff;
+  border: 1.5px solid #fecaca;
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: 0 8px 22px rgba(139, 16, 28, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.erk-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.erk-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.erk-kpi {
+  background: #ffffff;
+  border: 1px solid #f1d4d8;
+  border-left: 4px solid #64748b;
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+
+.erk-kpi.confirmed { border-left-color: #16a34a; }
+.erk-kpi.limited { border-left-color: #f59e0b; }
+.erk-kpi.unavailable { border-left-color: #dc2626; }
+.erk-kpi.unknown { border-left-color: #94a3b8; }
+.erk-kpi.total { border-left-color: #991b1b; }
+
+.erk-kpi span {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.erk-kpi strong {
+  display: block;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #172554;
+  margin-top: 2px;
+}
+
+.erk-tier-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #fffafb;
+  border: 1px solid #fecaca;
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.erk-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.erk-tier-pill.verified_live { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+.erk-tier-pill.manual_updated { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
+.erk-tier-pill.directory_only { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+
+.erk-view-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 340px;
+  margin: 0 auto;
+  padding: 5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+  border: 1.5px solid #fecaca;
+  box-shadow: inset 0 1px 4px rgba(153, 27, 27, 0.08), 0 6px 18px rgba(185, 28, 28, 0.1);
+}
+
+.erk-view-btn {
+  flex: 1;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(127, 29, 29, 0.8);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 180ms ease;
+}
+
+.erk-view-btn.active {
+  background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%);
+  color: #ffffff;
+  border-color: rgba(254, 202, 202, 0.75);
+  box-shadow: 0 4px 12px rgba(185, 28, 28, 0.34);
+}
+
+.erk-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.erk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-left: 5px solid #94a3b8;
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.erk-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(139, 16, 28, 0.11);
+}
+
+.erk-card.confirmed { border-left-color: #16a34a; background: linear-gradient(160deg, #f0fdf4 0%, #ffffff 42%); }
+.erk-card.limited { border-left-color: #f59e0b; background: linear-gradient(160deg, #fffbeb 0%, #ffffff 42%); }
+.erk-card.unavailable { border-left-color: #dc2626; background: linear-gradient(160deg, #fef2f2 0%, #ffffff 42%); }
+.erk-card.unknown { border-left-color: #94a3b8; }
+
+.erk-status-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 800;
+}
+
+.erk-status-dot.confirmed { background: #dcfce7; color: #166534; }
+.erk-status-dot.limited { background: #fef3c7; color: #92400e; }
+.erk-status-dot.unavailable { background: #fee2e2; color: #991b1b; }
+.erk-status-dot.unknown { background: #f1f5f9; color: #475569; }
+
+.erk-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.erk-bg-chip {
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+.erk-bg-chip.confirmed { background: #dcfce7; border-color: #bbf7d0; color: #166534; }
+.erk-bg-chip.limited { background: #fef3c7; border-color: #fde68a; color: #92400e; }
+.erk-bg-chip.unavailable { background: #fee2e2; border-color: #fecaca; color: #991b1b; }
+
+.erk-card-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.erk-map-frame {
+  border: 1.5px solid #fecaca;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #fff5f6;
+  box-shadow: 0 10px 26px rgba(139, 16, 28, 0.08);
+}
+
+.erk-detail-modal {
+  background: #ffffff;
+  border: 1.5px solid #fecaca;
+  border-radius: 20px;
+  padding: 20px 22px;
+  box-shadow: 0 18px 46px rgba(139, 16, 28, 0.14);
+}
+
+@media (max-width: 980px) {
+  .erk-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .erk-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 720px) {
+  .erk-filter-grid { grid-template-columns: 1fr; }
+  .erk-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erk-card-actions { grid-template-columns: 1fr; }
+}

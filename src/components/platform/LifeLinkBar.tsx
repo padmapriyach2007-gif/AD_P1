@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   BookOpen,
   Boxes,
+  Building2,
   ClipboardCheck,
   Dna,
   LayoutDashboard,
@@ -26,6 +27,7 @@ interface LifeLinkBarProps {
 
 const ITEMS: Array<{ id: PlatformView; labelKey: string; fallback?: string; icon: typeof MapPin }> = [
   { id: 'blood_request', labelKey: 'bloodRequest', fallback: 'Blood Request', icon: ClipboardPlus },
+  { id: 'availability_dashboard', labelKey: 'availabilityDashboard', fallback: 'Availability Dashboard', icon: Building2 },
   { id: 'bloodbee_hub', labelKey: 'bloodbeeHub', fallback: 'Bloodbee Form', icon: ClipboardCheck },
   { id: 'compat_guide', labelKey: 'compatGuide', fallback: 'Blood Guide', icon: BookOpen },
   { id: 'home', labelKey: 'commandMap', icon: MapPin },

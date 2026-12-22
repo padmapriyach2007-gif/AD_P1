@@ -174,6 +174,7 @@ export interface AuditLogEntry {
 export type PlatformView =
   | 'blood_request'
   | 'bloodbee_hub'
+  | 'availability_dashboard'
   | 'compat_guide'
   | 'home'
   | 'inventory'

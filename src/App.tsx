@@ -94,6 +94,7 @@ import { RoleWorkspaceView } from './components/platform/RoleWorkspaceView';
 import { BloodRequestDashboard } from './components/platform/BloodRequestDashboard';
 import { BloodbeeHub } from './components/platform/BloodbeeHub';
 import { BloodCompatibilityGuide } from './components/platform/BloodCompatibilityGuide';
+import { ERaktKoshDashboard } from './components/platform/ERaktKoshDashboard';
 import { createPatientRecord, type PatientRequestRecord } from './types/multiPatient';
 
 const DEFAULT_USER_PROFILE: UserProfile = {
@@ -965,6 +966,14 @@ export default function App() {
               appendAudit('QUICK_DONOR_REGISTERED', 'donor', d.fullName, `${d.bloodGroup} (${d.preferredContactMethod})`);
               pushToast('Quick donor saved', `${d.fullName} (${d.bloodGroup})`, 'success');
             }}
+          />
+        )}
+
+        {platformView === 'availability_dashboard' && (
+          <ERaktKoshDashboard
+            backendConnected={Boolean(backendHealth?.database.connected)}
+            currentUser={currentUser}
+            onNotify={pushToast}
           />
         )}
 

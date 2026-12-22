@@ -2154,6 +2154,14 @@ def render_blood_request_dashboard() -> None:
                 f"Saved request: **{saved.get('bloodGroup')}** · **{saved.get('unitsNeeded')} unit(s)** · "
                 f"**{saved.get('urgency')}** · **{saved.get('hospitalName')}** · {saved.get('contactPhone')}"
             )
+        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+        if st.button(
+            "🏥 Open Blood Bank & Hospital Availability Dashboard →",
+            key="enter_ws_availability_dashboard",
+            use_container_width=True,
+        ):
+            st.session_state.intake_workspace = "availability_dashboard"
+            st.rerun()
         return
 
     top_b1, top_b2 = st.columns([1.2, 3], vertical_alignment="center")
@@ -2162,16 +2170,400 @@ def render_blood_request_dashboard() -> None:
             st.session_state.intake_workspace = "none"
             st.rerun()
     with top_b2:
-        ws_label = "BLOOD BANK FINDER & NAVIGATION" if ws == "request" else "QUICK DONOR WORKSPACE"
+        ws_label = (
+            "BLOOD BANK AVAILABILITY DASHBOARD"
+            if ws == "availability_dashboard"
+            else ("BLOOD BANK FINDER & NAVIGATION" if ws == "request" else "QUICK DONOR WORKSPACE")
+        )
         st.markdown(
             f'<div style="text-align:right;"><span class="bl-badge blood" style="letter-spacing:0.08em;">{ws_label}</span></div>',
             unsafe_allow_html=True,
         )
 
-    if ws == "request":
+    if ws == "availability_dashboard":
+        _render_availability_dashboard()
+    elif ws == "request":
         _render_blood_bank_finder()
     else:
         _render_multi_patient_request_workspace(facilities)
+
+
+INDIA_STATE_DISTRICTS: dict[str, list[str]] = {
+    "Andhra Pradesh": ["Anantapur", "Chittoor", "East Godavari", "Guntur", "Kadapa", "Krishna", "Kurnool", "Nellore", "Prakasam", "Srikakulam", "Tirupati", "Visakhapatnam", "Vizianagaram", "West Godavari"],
+    "Assam": ["Cachar", "Dibrugarh", "Jorhat", "Kamrup Metropolitan", "Nagaon", "Sonitpur"],
+    "Bihar": ["Bhagalpur", "Darbhanga", "Gaya", "Muzaffarpur", "Patna", "Purnia"],
+    "Chhattisgarh": ["Bilaspur", "Durg", "Korba", "Raipur", "Rajnandgaon"],
+    "Delhi": ["Central Delhi", "East Delhi", "New Delhi", "North Delhi", "South Delhi", "West Delhi"],
+    "Goa": ["North Goa", "South Goa"],
+    "Gujarat": ["Ahmedabad", "Bhavnagar", "Gandhinagar", "Jamnagar", "Rajkot", "Surat", "Vadodara"],
+    "Haryana": ["Ambala", "Faridabad", "Gurugram", "Hisar", "Karnal", "Panipat", "Rohtak"],
+    "Himachal Pradesh": ["Kangra", "Kullu", "Mandi", "Shimla", "Solan"],
+    "Jammu and Kashmir": ["Anantnag", "Baramulla", "Jammu", "Srinagar"],
+    "Jharkhand": ["Bokaro", "Dhanbad", "East Singhbhum", "Ranchi"],
+    "Karnataka": ["Belagavi", "Bengaluru Rural", "Bengaluru Urban", "Dakshina Kannada", "Dharwad", "Kalaburagi", "Mysuru", "Shivamogga", "Udupi"],
+    "Kerala": ["Alappuzha", "Ernakulam", "Kannur", "Kollam", "Kottayam", "Kozhikode", "Malappuram", "Palakkad", "Thiruvananthapuram", "Thrissur"],
+    "Madhya Pradesh": ["Bhopal", "Gwalior", "Indore", "Jabalpur", "Rewa", "Sagar", "Ujjain"],
+    "Maharashtra": ["Ahmednagar", "Aurangabad", "Kolhapur", "Mumbai City", "Mumbai Suburban", "Nagpur", "Nashik", "Pune", "Solapur", "Thane"],
+    "Odisha": ["Balasore", "Cuttack", "Ganjam", "Khordha", "Puri", "Sambalpur", "Sundargarh"],
+    "Punjab": ["Amritsar", "Bathinda", "Jalandhar", "Ludhiana", "Patiala", "SAS Nagar (Mohali)"],
+    "Rajasthan": ["Ajmer", "Alwar", "Bikaner", "Jaipur", "Jodhpur", "Kota", "Udaipur"],
+    "Tamil Nadu": ["Chennai", "Coimbatore", "Erode", "Kanchipuram", "Madurai", "Salem", "Thanjavur", "Tiruchirappalli", "Tirunelveli", "Vellore"],
+    "Telangana": ["Adilabad", "Hyderabad", "Karimnagar", "Khammam", "Medchal-Malkajgiri", "Nalgonda", "Nizamabad", "Rangareddy", "Warangal"],
+    "Uttar Pradesh": ["Agra", "Aligarh", "Bareilly", "Gautam Buddha Nagar", "Ghaziabad", "Gorakhpur", "Kanpur Nagar", "Lucknow", "Meerut", "Prayagraj", "Varanasi"],
+    "Uttarakhand": ["Dehradun", "Haridwar", "Nainital", "Udham Singh Nagar"],
+    "West Bengal": ["Darjeeling", "Hooghly", "Howrah", "Kolkata", "North 24 Parganas", "Paschim Bardhaman", "Siliguri"],
+}
+
+
+def _fetch_erk_dashboard_results(
+    state: str,
+    district: str,
+    city: str,
+    bg: str,
+    comp: str,
+    name_q: str,
+    lat: float | None,
+    lng: float | None,
+) -> tuple[list[dict[str, Any]], tuple[float, float] | None]:
+    """Query backend e-RaktKosh-style dashboard API or live discovery (zero fake stock)."""
+    if API_BASE_URL:
+        try:
+            r = requests.post(
+                f"{API_BASE_URL}/api/availability-dashboard/search",
+                json={
+                    "state": state or None,
+                    "district": district or None,
+                    "city": city or None,
+                    "bloodGroup": bg,
+                    "component": comp,
+                    "query": name_q or None,
+                    "lat": lat,
+                    "lng": lng,
+                    "radiusKm": 50,
+                },
+                timeout=14,
+            )
+            if r.ok:
+                data = _safe_json(r) or {}
+                ro = data.get("resolvedOrigin")
+                origin_pair = (float(ro["lat"]), float(ro["lng"])) if isinstance(ro, dict) and ro.get("lat") is not None else (
+                    (lat, lng) if lat is not None and lng is not None else None
+                )
+                return list(data.get("bloodBanks") or []), origin_pair
+        except Exception:
+            pass
+
+    origin_pair: tuple[float, float] | None = (lat, lng) if lat is not None and lng is not None else None
+    if not origin_pair and (city or district or state):
+        q_place = ", ".join([x for x in (city, district, state, "India") if x])
+        geo = geocode_query(q_place)
+        if geo:
+            origin_pair = (geo["lat"], geo["lng"])
+
+    if not origin_pair:
+        return [], None
+
+    disc = discover_facilities(
+        origin_pair[0],
+        origin_pair[1],
+        35,
+        auto_expand=False,
+        blood_group=None if bg == "ALL" else bg,
+    )
+    items: list[dict[str, Any]] = []
+    q_low = name_q.strip().lower()
+    for f in disc.get("facilities", []):
+        name = str(f.get("name") or "Medical Facility")
+        addr = str(f.get("address") or "Address unavailable")
+        if q_low and q_low not in f"{name} {addr}".lower():
+            continue
+        coords = f.get("coords") or {}
+        f_lat = _safe_float(coords.get("lat"), 0.0)
+        f_lng = _safe_float(coords.get("lng"), 0.0)
+        if f_lat == 0.0 and f_lng == 0.0:
+            continue
+        has_ver = bool(f.get("inventoryState") == "verified")
+        units_val = int(f.get("compatibleUnitsAvailable") or 0) if has_ver else None
+        if not has_ver or units_val is None:
+            s_color = "unknown"
+        elif units_val <= 0:
+            s_color = "unavailable"
+        elif units_val <= 4:
+            s_color = "limited"
+        else:
+            s_color = "confirmed"
+        items.append(
+            {
+                "id": str(f.get("id") or f.get("placeId") or name),
+                "name": name,
+                "organizationName": None,
+                "facilityType": "hospital" if f.get("kind") == "hospital" else "blood_bank",
+                "address": addr,
+                "state": state or None,
+                "district": district or None,
+                "city": city or f.get("city"),
+                "phone": f.get("phone"),
+                "email": None,
+                "licenseNumber": None,
+                "operatingHours": None,
+                "isOpenVerified": f.get("openNow") if isinstance(f.get("openNow"), bool) else None,
+                "lat": f_lat,
+                "lng": f_lng,
+                "distanceKm": round(haversine_km(origin_pair[0], origin_pair[1], f_lat, f_lng), 2),
+                "dataTier": "verified_live" if has_ver else "directory_only",
+                "dataSource": str(disc.get("source") or "Live Map"),
+                "verified": has_ver,
+                "statusColor": s_color,
+                "totalMatchingUnits": units_val,
+                "availableBloodGroups": [],
+                "lowStockGroups": [bg] if (s_color == "limited" and bg != "ALL") else [],
+                "lastUpdatedAt": f.get("lastInventoryUpdatedAt"),
+            }
+        )
+    rank = {"confirmed": 0, "limited": 1, "unavailable": 2, "unknown": 3}
+    items.sort(key=lambda x: (rank.get(x["statusColor"], 3), x["distanceKm"] if x["distanceKm"] is not None else 9999))
+    return items, origin_pair
+
+
+def _render_availability_dashboard() -> None:
+    """Dedicated e-RaktKosh-inspired Blood Bank & Hospital Availability Dashboard."""
+    erk_url = "https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch"
+    st.markdown(
+        """
+        <style>
+        .st-key-erk_view_bar {
+            background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%) !important;
+            border: 1.5px solid #fecaca !important;
+            border-radius: 999px !important;
+            padding: 5px 6px !important;
+            max-width: 360px !important;
+            width: 100% !important;
+            margin: 10px auto 14px auto !important;
+            box-shadow: inset 0 1px 4px rgba(153,27,27,0.08), 0 6px 18px rgba(185,28,28,0.1) !important;
+        }
+        .st-key-erk_view_bar div.stButton > button {
+            min-height: 36px !important; height: 36px !important;
+            border-radius: 999px !important; box-shadow: none !important;
+        }
+        .st-key-erk_view_bar div.stButton > button[kind="secondary"] {
+            background: transparent !important; border: 1px solid transparent !important;
+        }
+        .st-key-erk_view_bar div.stButton > button[kind="secondary"] p {
+            color: rgba(127,29,29,0.82) !important; font-weight: 700 !important; font-size: 0.74rem !important;
+        }
+        .st-key-erk_view_bar div.stButton > button[kind="primary"] {
+            background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%) !important;
+            border: 1px solid rgba(254,202,202,0.75) !important;
+        }
+        .st-key-erk_view_bar div.stButton > button[kind="primary"] p {
+            color: #ffffff !important; font-weight: 700 !important; font-size: 0.74rem !important;
+        }
+        .block-container div[data-testid="stLinkButton"] > a[kind="primary"],
+        .block-container div[data-testid="stLinkButton"] > a[kind="primary"] * {
+            color: #ffffff !important; font-weight: 800 !important;
+        }
+        .block-container div[data-testid="stLinkButton"] > a[kind="primary"] {
+            border-radius: 12px !important;
+            background: linear-gradient(180deg, #e51b2b 0%, #a80f20 60%, #520812 100%) !important;
+            border: 1px solid rgba(255,205,210,0.45) !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("### 🏥 Blood Bank & Hospital Availability Dashboard")
+    st.caption(
+        "e-RaktKosh-style search by State, District, City, Blood Group, Blood Component, and Facility Name. "
+        "Verified live data, manually updated records, and unverified directory listings are strictly distinguished."
+    )
+
+    with st.container(border=True):
+        f1, f2, f3 = st.columns(3)
+        st_opts = [""] + list(INDIA_STATE_DISTRICTS.keys())
+        sel_state = f1.selectbox("Select State", st_opts, format_func=lambda x: "All States" if not x else x, key="erk_state")
+        dist_opts = [""] + (INDIA_STATE_DISTRICTS.get(sel_state, []) if sel_state else [])
+        sel_dist = f2.selectbox("Select District", dist_opts, format_func=lambda x: "All Districts" if not x else x, disabled=not sel_state, key="erk_dist")
+        sel_city = f3.text_input("City / Town", placeholder="e.g., Guntur, Hyderabad, Pune", key="erk_city")
+
+        g1, g2, g3 = st.columns(3)
+        sel_bg = g1.selectbox("Blood Group", ["ALL"] + list(BLOOD_GROUPS), format_func=lambda x: "All Blood Groups" if x == "ALL" else x, key="erk_bg")
+        comp_list = ["ALL", "Whole Blood", "PRBC", "Platelets", "Plasma", "FFP", "Cryoprecipitate"]
+        sel_comp = g2.selectbox("Blood Component", comp_list, format_func=lambda x: "All Components" if x == "ALL" else x, key="erk_comp")
+        sel_name = g3.text_input("Blood Bank / Hospital Name", placeholder="Search facility name...", key="erk_name")
+
+        b1, b2, b3 = st.columns([1.4, 1.1, 1.5])
+        if b1.button("📍 Use Current GPS", key="erk_gps", use_container_width=True):
+            qp = st.query_params
+            if "lat" in qp and "lng" in qp:
+                try:
+                    st.session_state.center = (float(qp["lat"]), float(qp["lng"]))
+                except ValueError:
+                    pass
+            st.info("Select State/District/City above, or pass `?lat=<LAT>&lng=<LNG>` in the URL for GPS filtering.")
+        if b2.button("Reset Filters", key="erk_reset", use_container_width=True):
+            st.session_state.erk_results = []
+            st.session_state.erk_selected = None
+            st.session_state.erk_searched = False
+            st.rerun()
+        if b3.button("🔍 Search Blood Availability", key="erk_search", type="primary", use_container_width=True):
+            lat_in = st.session_state.center[0] if st.session_state.center else None
+            lng_in = st.session_state.center[1] if st.session_state.center else None
+            with st.spinner("Searching registered blood banks and hospitals..."):
+                rows, origin_pair = _fetch_erk_dashboard_results(
+                    sel_state, sel_dist, sel_city.strip(), sel_bg, sel_comp, sel_name.strip(), lat_in, lng_in
+                )
+            st.session_state.erk_results = rows
+            st.session_state.erk_origin = origin_pair
+            st.session_state.erk_selected = None
+            st.session_state.erk_searched = True
+            st.rerun()
+
+    rows: list[dict[str, Any]] = st.session_state.get("erk_results", [])
+    origin_pair = st.session_state.get("erk_origin") or st.session_state.center
+
+    # KPI Summary
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Matching", str(len(rows)))
+    k2.metric("🟢 Confirmed", str(sum(1 for r in rows if r["statusColor"] == "confirmed")))
+    k3.metric("🟠 Limited (1–4u)", str(sum(1 for r in rows if r["statusColor"] == "limited")))
+    k4.metric("🔴 Unavailable", str(sum(1 for r in rows if r["statusColor"] == "unavailable")))
+    k5.metric("⚪ Not Verified", str(sum(1 for r in rows if r["statusColor"] == "unknown")))
+
+    low_alerts = sorted({g for r in rows for g in (r.get("lowStockGroups") or [])})
+    if low_alerts:
+        st.warning(f"**Low-Stock Alert:** {', '.join(low_alerts)} reported with limited units (1–4).")
+
+    with st.container(border=True):
+        ec1, ec2 = st.columns([2.6, 1.4], vertical_alignment="center")
+        ec1.markdown(
+            "**Official e-RaktKosh Portal Integration Status**  \n"
+            "<span style='font-size:0.82rem;color:#475569;'>"
+            "e-RaktKosh does not provide an open public JSON API; BloodBee never scrapes restricted endpoints or fabricates stock. "
+            "Set authorized credentials (<code>ERAKTKOSH_API_URL</code> + <code>ERAKTKOSH_API_KEY</code>) to enable live verified sync."
+            "</span>",
+            unsafe_allow_html=True,
+        )
+        ec2.link_button("Check on e-RaktKosh ↗", erk_url, type="primary", use_container_width=True)
+
+    # Full Details Panel
+    sel_item = st.session_state.get("erk_selected")
+    if isinstance(sel_item, dict):
+        with st.container(border=True):
+            dh1, dh2 = st.columns([3, 1.2], vertical_alignment="center")
+            dh1.markdown(f"### {sel_item['name']}")
+            if dh2.button("← Back to Results", key="erk_det_back", use_container_width=True):
+                st.session_state.erk_selected = None
+                st.rerun()
+            st.caption(f"📍 {sel_item.get('address') or 'Address unavailable'}")
+            st.write(
+                f"**Affiliation:** {sel_item.get('organizationName') or 'Not specified'} · "
+                f"**Region:** {' · '.join([x for x in (sel_item.get('state'), sel_item.get('district'), sel_item.get('city')) if x]) or 'Unavailable'}"
+            )
+            st.write(
+                f"**Phone:** {sel_item.get('phone') or 'Unavailable'} · "
+                f"**Email:** {sel_item.get('email') or 'Unavailable'} · "
+                f"**License #:** {sel_item.get('licenseNumber') or 'Not publicly listed'}"
+            )
+            op_txt = "Unverified" if sel_item.get("isOpenVerified") is None else ("Open (Verified)" if sel_item["isOpenVerified"] else "Closed (Verified)")
+            upd_txt = _format_updated_at(sel_item.get("lastUpdatedAt")) if sel_item.get("lastUpdatedAt") else "Not recently verified"
+            st.write(f"**Operating Status:** {op_txt} · **Data Tier:** `{sel_item.get('dataTier')}` · **Last Updated:** {upd_txt}")
+
+            if origin_pair:
+                bundle = fetch_osrm_routes(origin_pair[0], origin_pair[1], float(sel_item["lat"]), float(sel_item["lng"]), profile="driving")
+            else:
+                bundle = None
+            map_fac = {
+                "id": sel_item["id"],
+                "placeId": sel_item["id"],
+                "name": sel_item["name"],
+                "kind": sel_item.get("facilityType", "blood_bank"),
+                "coords": {"lat": float(sel_item["lat"]), "lng": float(sel_item["lng"])},
+                "address": sel_item.get("address") or "Address unavailable",
+                "phone": sel_item.get("phone"),
+                "inventoryState": "verified" if sel_item.get("verified") else "unavailable",
+                "compatibleUnitsAvailable": int(sel_item.get("totalMatchingUnits") or 0),
+                "distanceKm": sel_item.get("distanceKm") or 0.0,
+            }
+            fmap = build_folium_map(origin_pair, [map_fac], route_bundle=bundle, route_mode="shortest", nearest_ids={sel_item["id"]}, map_view=st.session_state.map_view)
+            st_folium(fmap, key=f"erk_det_map_{sel_item['id']}", height=420, use_container_width=True, returned_objects=[])
+            if bundle and bundle.get("routes"):
+                rt = bundle["routes"][bundle["shortestIndex"]]
+                st.success(f"Shortest route: **{format_distance(rt['distanceKm'])}** · Estimated time: **{rt['durationText']}**")
+            ext_dir = directions_url(float(sel_item["lat"]), float(sel_item["lng"]), origin_pair[0] if origin_pair else None, origin_pair[1] if origin_pair else None)
+            da1, da2 = st.columns(2)
+            if sel_item.get("phone"):
+                da1.link_button("📞 Call Blood Bank", f"tel:{sel_item['phone']}", use_container_width=True)
+            da2.link_button("Navigate in Google Maps ↗", ext_dir, use_container_width=True)
+        return
+
+    # List View / Map View toggle
+    v_mode = st.session_state.get("erk_view_mode", "list")
+    with st.container(key="erk_view_bar"):
+        vc1, vc2 = st.columns(2)
+        if vc1.button("LIST VIEW", key="erk_v_list", type="primary" if v_mode == "list" else "secondary", use_container_width=True):
+            st.session_state.erk_view_mode = "list"
+            st.rerun()
+        if vc2.button("MAP VIEW", key="erk_v_map", type="primary" if v_mode == "map" else "secondary", use_container_width=True):
+            st.session_state.erk_view_mode = "map"
+            st.rerun()
+
+    if not st.session_state.get("erk_searched", False):
+        st.info("Choose a **State, District, City, Blood Group, or Component** and press **Search Blood Availability**.")
+        return
+
+    if not rows:
+        st.info("No matching blood banks or hospitals found for the selected filters.")
+        return
+
+    if v_mode == "map":
+        map_items = [
+            {
+                "id": r["id"],
+                "placeId": r["id"],
+                "name": r["name"],
+                "kind": r.get("facilityType", "blood_bank"),
+                "coords": {"lat": float(r["lat"]), "lng": float(r["lng"])},
+                "address": r.get("address") or "Address unavailable",
+                "phone": r.get("phone"),
+                "inventoryState": "verified" if r.get("verified") else "unavailable",
+                "compatibleUnitsAvailable": int(r.get("totalMatchingUnits") or 0),
+                "distanceKm": r.get("distanceKm") or 0.0,
+            }
+            for r in rows
+        ]
+        fmap = build_folium_map(origin_pair, map_items, map_view=st.session_state.map_view)
+        st_folium(fmap, key="erk_multi_map", height=520, use_container_width=True, returned_objects=[])
+        return
+
+    status_badge_map = {
+        "confirmed": "🟢 Confirmed",
+        "limited": "🟠 Limited Stock",
+        "unavailable": "🔴 Unavailable",
+        "unknown": "⚪ Not Verified",
+    }
+    for r in rows:
+        with st.container(border=True):
+            st.markdown(
+                f"**{r['name']}** · `{status_badge_map.get(r['statusColor'], '⚪ Not Verified')}` · `{r.get('dataTier')}`"
+            )
+            units_txt = f"{r['totalMatchingUnits']} unit(s)" if r.get("totalMatchingUnits") is not None else "Unavailable / Not verified"
+            dist_txt = f"{r['distanceKm']} km" if r.get("distanceKm") is not None else "Distance unavailable"
+            upd_txt = _format_updated_at(r.get("lastUpdatedAt")) if r.get("lastUpdatedAt") else "Unavailable"
+            st.caption(
+                f"📍 {r.get('address') or 'Address unavailable'} (**{dist_txt}**) · "
+                f"🩸 Units: **{units_txt}** · 📞 {r.get('phone') or 'Contact unavailable'} · 🕒 {upd_txt}"
+            )
+            c1, c2, c3 = st.columns(3)
+            if r.get("phone"):
+                c1.link_button("📞 Call Blood Bank", f"tel:{r['phone']}", use_container_width=True)
+            else:
+                c1.button("No Phone", key=f"erk_noph_{r['id']}", disabled=True, use_container_width=True)
+            ext_dir = directions_url(float(r["lat"]), float(r["lng"]), origin_pair[0] if origin_pair else None, origin_pair[1] if origin_pair else None)
+            c2.link_button("🧭 Get Directions", ext_dir, use_container_width=True)
+            if c3.button("View Full Details", key=f"erk_det_{r['id']}", type="primary", use_container_width=True):
+                st.session_state.erk_selected = r
+                st.rerun()
 
 
 def _blood_bag_svg(group: str, is_plasma: bool = False, width: int = 86) -> str:

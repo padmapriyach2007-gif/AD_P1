@@ -10,18 +10,33 @@ CREATE TABLE IF NOT EXISTS blood_banks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   google_place_id TEXT UNIQUE,
   name TEXT NOT NULL,
+  organization_name TEXT,
   address TEXT NOT NULL,
+  state TEXT,
+  district TEXT,
   city TEXT,
   country TEXT,
   lat DOUBLE PRECISION NOT NULL CHECK (lat BETWEEN -90 AND 90),
   lng DOUBLE PRECISION NOT NULL CHECK (lng BETWEEN -180 AND 180),
   phone TEXT,
   email TEXT,
+  license_number TEXT,
+  operating_hours TEXT,
+  is_open_verified BOOLEAN,
+  data_tier TEXT NOT NULL DEFAULT 'directory_only' CHECK (data_tier IN ('verified_live','manual_updated','directory_only')),
   api_key_hash TEXT NOT NULL,
   verified BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS organization_name TEXT;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS state TEXT;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS district TEXT;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS license_number TEXT;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS operating_hours TEXT;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS is_open_verified BOOLEAN;
+ALTER TABLE blood_banks ADD COLUMN IF NOT EXISTS data_tier TEXT NOT NULL DEFAULT 'directory_only';
 
 CREATE INDEX IF NOT EXISTS idx_blood_banks_coords ON blood_banks (lat, lng);
 CREATE INDEX IF NOT EXISTS idx_blood_banks_place_id ON blood_banks (google_place_id);

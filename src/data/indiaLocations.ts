@@ -1,0 +1,27 @@
+export const INDIA_STATE_DISTRICTS: Record<string, string[]> = {
+  'Andhra Pradesh': ['Anantapur', 'Chittoor', 'East Godavari', 'Guntur', 'Kadapa', 'Krishna', 'Kurnool', 'Nellore', 'Prakasam', 'Srikakulam', 'Tirupati', 'Visakhapatnam', 'Vizianagaram', 'West Godavari'],
+  'Assam': ['Cachar', 'Dibrugarh', 'Jorhat', 'Kamrup Metropolitan', 'Nagaon', 'Sonitpur'],
+  'Bihar': ['Bhagalpur', 'Darbhanga', 'Gaya', 'Muzaffarpur', 'Patna', 'Purnia'],
+  'Chhattisgarh': ['Bilaspur', 'Durg', 'Korba', 'Raipur', 'Rajnandgaon'],
+  'Delhi': ['Central Delhi', 'East Delhi', 'New Delhi', 'North Delhi', 'South Delhi', 'West Delhi'],
+  'Goa': ['North Goa', 'South Goa'],
+  'Gujarat': ['Ahmedabad', 'Bhavnagar', 'Gandhinagar', 'Jamnagar', 'Rajkot', 'Surat', 'Vadodara'],
+  'Haryana': ['Ambala', 'Faridabad', 'Gurugram', 'Hisar', 'Karnal', 'Panipat', 'Rohtak'],
+  'Himachal Pradesh': ['Kangra', 'Kullu', 'Mandi', 'Shimla', 'Solan'],
+  'Jammu and Kashmir': ['Anantnag', 'Baramulla', 'Jammu', 'Srinagar'],
+  'Jharkhand': ['Bokaro', 'Dhanbad', 'East Singhbhum', 'Ranchi'],
+  'Karnataka': ['Belagavi', 'Bengaluru Rural', 'Bengaluru Urban', 'Dakshina Kannada', 'Dharwad', 'Kalaburagi', 'Mysuru', 'Shivamogga', 'Udupi'],
+  'Kerala': ['Alappuzha', 'Ernakulam', 'Kannur', 'Kollam', 'Kottayam', 'Kozhikode', 'Malappuram', 'Palakkad', 'Thiruvananthapuram', 'Thrissur'],
+  'Madhya Pradesh': ['Bhopal', 'Gwalior', 'Indore', 'Jabalpur', 'Rewa', 'Sagar', 'Ujjain'],
+  'Maharashtra': ['Ahmednagar', 'Aurangabad', 'Kolhapur', 'Mumbai City', 'Mumbai Suburban', 'Nagpur', 'Nashik', 'Pune', 'Solapur', 'Thane'],
+  'Odisha': ['Balasore', 'Cuttack', 'Ganjam', 'Khordha', 'Puri', 'Sambalpur', 'Sundargarh'],
+  'Punjab': ['Amritsar', 'Bathinda', 'Jalandhar', 'Ludhiana', 'Patiala', 'SAS Nagar (Mohali)'],
+  'Rajasthan': ['Ajmer', 'Alwar', 'Bikaner', 'Jaipur', 'Jodhpur', 'Kota', 'Udaipur'],
+  'Tamil Nadu': ['Chennai', 'Coimbatore', 'Erode', 'Kanchipuram', 'Madurai', 'Salem', 'Thanjavur', 'Tiruchirappalli', 'Tirunelveli', 'Vellore'],
+  'Telangana': ['Adilabad', 'Hyderabad', 'Karimnagar', 'Khammam', 'Medchal-Malkajgiri', 'Nalgonda', 'Nizamabad', 'Rangareddy', 'Warangal'],
+  'Uttar Pradesh': ['Agra', 'Aligarh', 'Bareilly', 'Gautam Buddha Nagar', 'Ghaziabad', 'Gorakhpur', 'Kanpur Nagar', 'Lucknow', 'Meerut', 'Prayagraj', 'Varanasi'],
+  'Uttarakhand': ['Dehradun', 'Haridwar', 'Nainital', 'Udham Singh Nagar'],
+  'West Bengal': ['Darjeeling', 'Hooghly', 'Howrah', 'Kolkata', 'North 24 Parganas', 'Paschim Bardhaman', 'Siliguri'],
+};
+
+export const INDIA_STATES = Object.keys(INDIA_STATE_DISTRICTS);
