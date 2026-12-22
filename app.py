@@ -2387,7 +2387,16 @@ def _render_availability_dashboard() -> None:
         sel_city = f3.text_input("City / Town", placeholder="e.g., Guntur, Hyderabad, Pune", key="erk_city")
 
         g1, g2, g3 = st.columns(3)
-        sel_bg = g1.selectbox("Blood Group", ["ALL"] + list(BLOOD_GROUPS), format_func=lambda x: "All Blood Groups" if x == "ALL" else x, key="erk_bg")
+        bg_opts = ["ALL"] + list(BLOOD_GROUPS)
+        active_req_bg = st.session_state.get("cg_selected_group") or st.session_state.get("finder_blood_group") or "ALL"
+        default_bg_idx = bg_opts.index(active_req_bg) if active_req_bg in bg_opts else 0
+        sel_bg = g1.selectbox(
+            "Blood Group",
+            bg_opts,
+            index=default_bg_idx,
+            format_func=lambda x: "All Blood Groups" if x == "ALL" else x,
+            key="erk_bg",
+        )
         comp_list = ["ALL", "Whole Blood", "PRBC", "Platelets", "Plasma", "FFP", "Cryoprecipitate"]
         sel_comp = g2.selectbox("Blood Component", comp_list, format_func=lambda x: "All Components" if x == "ALL" else x, key="erk_comp")
         sel_name = g3.text_input("Blood Bank / Hospital Name", placeholder="Search facility name...", key="erk_name")
@@ -2566,9 +2575,9 @@ def _render_availability_dashboard() -> None:
                 st.rerun()
 
 
-def _blood_bag_svg(group: str, is_plasma: bool = False, width: int = 86) -> str:
+def _blood_bag_svg(group: str, is_plasma: bool = False, width: int = 86, suffix: str = "") -> str:
     """Realistic medical PVC blood collection bag inline SVG with label and barcode."""
-    gid = f"bag_{group.replace('+', 'p').replace('-', 'n')}_{'pl' if is_plasma else 'rbc'}"
+    gid = f"bag_{group.replace('+', 'p').replace('-', 'n')}_{'pl' if is_plasma else 'rbc'}{('_' + suffix) if suffix else ''}"
     top_c = "#f59e0b" if is_plasma else "#dc2626"
     mid_c = "#d97706" if is_plasma else "#991b1b"
     bot_c = "#92400e" if is_plasma else "#580812"
@@ -2711,9 +2720,12 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
         unsafe_allow_html=True,
     )
 
-    guide_group = st.session_state.get("cg_selected_group") or selected_default
+    guide_group = st.session_state.get("cg_selected_group") or st.session_state.get("finder_blood_group") or selected_default
     if guide_group not in BLOOD_GROUPS:
         guide_group = "O+"
+    # Keep state keys automatically aligned across tabs & dashboards
+    st.session_state.cg_selected_group = guide_group
+    st.session_state.finder_blood_group = guide_group
 
     names_map = {
         "A+": "A Positive", "A-": "A Negative", "B+": "B Positive", "B-": "B Negative",
@@ -2726,16 +2738,26 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
         tc1, tc2, tc3 = st.columns(3)
         if tc1.button("RED BLOOD CELL", key="cg_tab_rbc", type="primary" if active_cg_tab == "rbc" else "secondary", use_container_width=True):
             st.session_state.cg_active_tab = "rbc"
+            st.session_state.finder_component = "PRBC"
             st.rerun()
         if tc2.button("PLASMA", key="cg_tab_plasma", type="primary" if active_cg_tab == "plasma" else "secondary", use_container_width=True):
             st.session_state.cg_active_tab = "plasma"
+            st.session_state.finder_component = "Plasma"
             st.rerun()
         if tc3.button("WHOLE BLOOD", key="cg_tab_whole", type="primary" if active_cg_tab == "whole" else "secondary", use_container_width=True):
             st.session_state.cg_active_tab = "whole"
+            st.session_state.finder_component = "Whole Blood"
             st.rerun()
 
     def _chips(groups: list[str], cls: str = "") -> str:
         return "".join(f'<span class="cg-chip {cls}">{html.escape(g)}</span>' for g in groups)
+
+    def _select_group(grp: str, comp_name: str) -> None:
+        st.session_state.cg_selected_group = grp
+        st.session_state.finder_blood_group = grp
+        st.session_state.finder_component = comp_name
+        st.session_state.erk_bg = grp
+        st.rerun()
 
     if active_cg_tab == "rbc":
         st.caption("Red Blood Cell (PRBC) ABO/Rh compatibility — click any blood bag card to inspect full details below.")
@@ -2751,7 +2773,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                 with cols[idx]:
                     st.markdown(
                         f'<div class="cg-card {act_cls}">'
-                        f'{_blood_bag_svg(grp, is_plasma=False, width=76)}'
+                        f'{_blood_bag_svg(grp, is_plasma=False, width=76, suffix="grid_rbc")}'
                         f'<div><span class="cg-rh {rh_cls}">{rh_lbl}</span></div>'
                         f'<div style="font-weight:800;font-size:0.95rem;color:#172554;">{names_map[grp]} ({grp})</div>'
                         f'<div class="cg-lbl">Can Receive</div><div>{_chips(rcv)}</div>'
@@ -2760,10 +2782,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                         unsafe_allow_html=True,
                     )
                     if st.button(f"Inspect {grp}", key=f"cg_rbc_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
-                        st.session_state.cg_selected_group = grp
-                        st.session_state.finder_blood_group = grp
-                        st.session_state.finder_component = "PRBC"
-                        st.rerun()
+                        _select_group(grp, "PRBC")
 
     elif active_cg_tab == "plasma":
         st.caption("Plasma / FFP follows reverse ABO rules (AB = universal plasma donor, O = universal plasma recipient).")
@@ -2779,7 +2798,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                 with cols[idx]:
                     st.markdown(
                         f'<div class="cg-card {act_cls}">'
-                        f'{_blood_bag_svg(grp, is_plasma=True, width=76)}'
+                        f'{_blood_bag_svg(grp, is_plasma=True, width=76, suffix="grid_pl")}'
                         f'<div><span class="cg-rh {rh_cls}">{rh_lbl}</span></div>'
                         f'<div style="font-weight:800;font-size:0.95rem;color:#172554;">{names_map[grp]} ({grp})</div>'
                         f'<div class="cg-lbl">Can Receive (Plasma)</div><div>{_chips(rcv, "pl")}</div>'
@@ -2788,10 +2807,7 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
                         unsafe_allow_html=True,
                     )
                     if st.button(f"Inspect {grp}", key=f"cg_pl_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
-                        st.session_state.cg_selected_group = grp
-                        st.session_state.finder_blood_group = grp
-                        st.session_state.finder_component = "Plasma"
-                        st.rerun()
+                        _select_group(grp, "Plasma")
 
     else:
         st.info(
@@ -2799,18 +2815,41 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
             "are stricter than packed red blood cells (PRBC) alone. ABO-identical whole blood is strongly preferred "
             "except in clinician-approved emergency protocols."
         )
+        for start in (0, 4):
+            cols = st.columns(4)
+            for idx, grp in enumerate(ordered_groups[start : start + 4]):
+                is_neg = grp.endswith("-")
+                rh_cls = "neg" if is_neg else ""
+                rh_lbl = "Rh-Negative" if is_neg else "Rh-Positive"
+                act_cls = "active" if guide_group == grp else ""
+                with cols[idx]:
+                    st.markdown(
+                        f'<div class="cg-card {act_cls}">'
+                        f'{_blood_bag_svg(grp, is_plasma=False, width=76, suffix="grid_wb")}'
+                        f'<div><span class="cg-rh {rh_cls}">{rh_lbl}</span></div>'
+                        f'<div style="font-weight:800;font-size:0.95rem;color:#172554;">{names_map[grp]} ({grp})</div>'
+                        f'<div class="cg-lbl">Preferred Match</div><div>{_chips([grp])}</div>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                    if st.button(f"Inspect {grp}", key=f"cg_wb_{grp}", type="primary" if guide_group == grp else "secondary", use_container_width=True):
+                        _select_group(grp, "Whole Blood")
 
-    # Expanded Interactive Detail Panel for selected blood group
+    # Expanded Interactive Detail Panel — automatically updates to match the selected blood group & component
     sel_rbc_rcv = COMPATIBLE_DONORS.get(guide_group, [guide_group])
     sel_rbc_don = [r for r in ordered_groups if guide_group in COMPATIBLE_DONORS.get(r, [])]
     sel_pl_rcv = PLASMA_COMPATIBLE_DONORS.get(guide_group, [guide_group])
     sel_pl_don = [r for r in ordered_groups if guide_group in PLASMA_COMPATIBLE_DONORS.get(r, [])]
+    active_comp_lbl = "PLASMA / FFP" if active_cg_tab == "plasma" else ("WHOLE BLOOD" if active_cg_tab == "whole" else "RED BLOOD CELL (PRBC)")
     st.markdown(
         f'<div class="cg-detail">'
         f'<div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">'
-        f'<div>{_blood_bag_svg(guide_group, is_plasma=False, width=88)}</div>'
+        f'<div>{_blood_bag_svg(guide_group, is_plasma=(active_cg_tab == "plasma"), width=88, suffix="detail")}</div>'
         f'<div style="flex:1;min-width:220px;">'
+        f'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
         f'<div style="font-size:1.18rem;font-weight:800;color:#172554;">{names_map[guide_group]} ({html.escape(guide_group)})</div>'
+        f'<span style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;padding:3px 10px;border-radius:999px;font-size:0.7rem;font-weight:800;letter-spacing:0.06em;">SELECTED: {html.escape(guide_group)} · {active_comp_lbl}</span>'
+        f'</div>'
         f'<div class="cg-lbl">Red Blood Cell Compatibility — Can Receive</div><div>{_chips(sel_rbc_rcv)}</div>'
         f'<div class="cg-lbl">Red Blood Cell Compatibility — Can Donate To</div><div>{_chips(sel_rbc_don, "don")}</div>'
         f'<div class="cg-lbl">Plasma Compatibility — Can Receive</div><div>{_chips(sel_pl_rcv, "pl")}</div>'
