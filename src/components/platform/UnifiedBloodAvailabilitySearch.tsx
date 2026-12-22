@@ -20,6 +20,8 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { haversineDistanceKm } from '../../services/geo';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
+const ERAKTKOSH_PORTAL_URL =
+  'https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch';
 
 export type FacilityFilter = 'all' | 'hospital' | 'blood_bank';
 export type QuantityMatch = 'Full Match' | 'Partial Match' | 'No Stock' | 'Unverified';
@@ -419,7 +421,7 @@ export function UnifiedBloodAvailabilitySearch({
       setDedupedAssoc(0);
       setLastSyncedAt(new Date().toISOString());
       setSourceNote(
-        'Authorized e-RaktKosh / UHI live inventory backend is not connected. Showing real nearby hospitals & blood banks via OpenStreetMap with actual OSRM road distances — no fabricated blood quantities.',
+        'e-RaktKosh does not expose an open public JSON API for automatic background sync. Use the official e-RaktKosh portal link below to check verified government blood stock — no fabricated quantities are shown.',
       );
     } catch {
       setSearchError('Unable to reach live facility discovery services right now.');
@@ -950,9 +952,32 @@ export function UnifiedBloodAvailabilitySearch({
       )}
 
       {sourceNote && (
-        <div className="ll-alert-warn" style={{ fontSize: '0.78rem' }}>
-          <ShieldAlert size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-          {sourceNote}
+        <div
+          className="ll-alert-warn"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            fontSize: '0.78rem',
+          }}
+        >
+          <span>
+            <ShieldAlert size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+            <strong>Official e-RaktKosh Live Stock:</strong> Check <strong>{locationLabel || 'your district'}</strong> ·{' '}
+            <strong>{bloodGroup}</strong> · <strong>{componentType}</strong> directly on the government portal.{' '}
+            {sourceNote}
+          </span>
+          <a
+            href={ERAKTKOSH_PORTAL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mp-glossy-btn"
+            style={{ textDecoration: 'none', padding: '7px 14px', fontSize: '0.76rem', whiteSpace: 'nowrap' }}
+          >
+            <ExternalLink size={13} /> Check on e-RaktKosh
+          </a>
         </div>
       )}
       {dedupedAssoc > 0 && (
@@ -1042,6 +1067,15 @@ export function UnifiedBloodAvailabilitySearch({
                   <button type="button" className="ll-btn ll-btn-outline" onClick={() => openFacility(item, true)}>
                     <Navigation size={13} /> Directions
                   </button>
+                  <a
+                    href={ERAKTKOSH_PORTAL_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ll-btn ll-btn-outline"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <ExternalLink size={13} /> e-RaktKosh
+                  </a>
                   <button type="button" className="mp-glossy-btn" style={{ padding: '7px 12px', fontSize: '0.78rem' }} onClick={() => openFacility(item, false)}>
                     Select Facility
                   </button>

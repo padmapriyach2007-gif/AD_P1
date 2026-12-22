@@ -2553,7 +2553,7 @@ def _fetch_unified_availability(
             None
             if (get_secret("ERAKTKOSH_API_URL") and get_secret("ERAKTKOSH_API_KEY"))
             or (get_secret("UHI_GATEWAY_URL") and get_secret("UHI_API_KEY"))
-            else "Authorized e-RaktKosh / UHI API credentials are not configured. Showing real nearby hospitals and blood banks only (never fabricated blood quantities)."
+            else "Official e-RaktKosh portal does not provide an open public JSON API for automatic background sync. Use the live portal link below to check verified government stock — no fabricated quantities are ever shown."
         ),
         "dedupedAssociatedCount": 0,
         "counts": {
@@ -2941,7 +2941,20 @@ def _render_unified_availability_section(
             return
 
         if res_bundle.get("stockSourceMessage"):
-            st.warning(res_bundle["stockSourceMessage"])
+            erk_url = "https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch"
+            with st.container(border=True):
+                ek1, ek2 = st.columns([2.6, 1.3], vertical_alignment="center")
+                ek1.markdown(
+                    f"**Official e-RaktKosh Live Blood Stock**  \n"
+                    f"<span style='font-size:0.82rem;color:#475569;'>"
+                    f"Filter on e-RaktKosh for <strong>{html.escape(st.session_state.location_label or 'your district')}</strong> · "
+                    f"<strong>{html.escape(bg)}</strong> · <strong>{html.escape(comp)}</strong>. "
+                    f"e-RaktKosh has no open public JSON API, so live counts cannot be scraped automatically — "
+                    f"automatic sync activates once authorized credentials are issued via <code>eraktkosh@cdac.in</code>."
+                    f"</span>",
+                    unsafe_allow_html=True,
+                )
+                ek2.link_button("Check on e-RaktKosh ↗", erk_url, type="primary", use_container_width=True)
         if res_bundle.get("dedupedAssociatedCount", 0) > 0:
             st.success(
                 f"Duplicate inventory prevention active: {res_bundle['dedupedAssociatedCount']} hospital link(s) "
@@ -2976,7 +2989,8 @@ def _render_unified_availability_section(
                 assoc = item.get("associatedBloodBank")
                 if isinstance(assoc, dict):
                     st.caption(f"↳ Stock source via verified blood bank: **{assoc.get('name')}** ({assoc.get('dataSource')})")
-                ac1, ac2 = st.columns(2)
+                erk_url = "https://eraktkosh.mohfw.gov.in/eraktkoshPortal/#/publicPages/bloodAvailabilitySearch"
+                ac1, ac2, ac3 = st.columns([1.05, 1.05, 1.2])
                 if ac1.button("🧭 Directions", key=f"uba_dir_{item['id']}", use_container_width=True):
                     st.session_state.uba_selected_facility = item
                     if st.session_state.center:
@@ -2988,7 +3002,8 @@ def _render_unified_availability_section(
                             profile=st.session_state.get("uba_travel_mode", "driving"),
                         )
                     st.rerun()
-                if ac2.button("Select Facility", key=f"uba_sel_{item['id']}", type="primary", use_container_width=True):
+                ac2.link_button("e-RaktKosh ↗", erk_url, use_container_width=True)
+                if ac3.button("Select Facility", key=f"uba_sel_{item['id']}", type="primary", use_container_width=True):
                     st.session_state.uba_selected_facility = item
                     st.session_state.uba_route_bundle = None
                     st.rerun()
