@@ -319,10 +319,47 @@ export function createBloodbeeRouter(io: SocketIOServer) {
     },
   );
 
-  // Availability Enquiries
+  // Availability Enquiries (create, list & track status)
+  router.get('/hospitals/enquiries', async (req, res, next) => {
+    try {
+      const requestCode = typeof req.query.requestCode === 'string' ? req.query.requestCode.trim() : '';
+      const phone = typeof req.query.phone === 'string' ? req.query.phone.trim() : '';
+      const params: string[] = [];
+      const clauses: string[] = [];
+      if (requestCode) {
+        params.push(requestCode);
+        clauses.push(`request_code = $${params.length}`);
+      }
+      if (phone) {
+        params.push(phone);
+        clauses.push(`requester_phone = $${params.length}`);
+      }
+      const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' OR ')}` : '';
+      const rows = await query(
+        `SELECT id, enquiry_code AS "enquiryCode", facility_id AS "facilityId",
+                facility_type AS "facilityType", request_code AS "requestCode",
+                hospital_name AS "hospitalName", requester_name AS "requesterName",
+                requester_phone AS "requesterPhone", blood_group AS "bloodGroup",
+                component_type AS "componentType", units_needed AS "unitsNeeded",
+                message, status, created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM availability_enquiries
+         ${whereSql}
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        params,
+      );
+      res.json({ enquiries: rows.rows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/hospitals/enquiries', async (req, res, next) => {
     try {
       const schema = z.object({
+        facilityId: z.string().trim().max(180).optional(),
+        facilityType: z.enum(['hospital', 'blood_bank']).optional(),
+        requestCode: z.string().trim().max(80).optional(),
         hospitalName: z.string().trim().min(2).max(200),
         requesterName: z.string().trim().min(2).max(120),
         requesterPhone: z.string().trim().min(6).max(40),
@@ -340,12 +377,53 @@ export function createBloodbeeRouter(io: SocketIOServer) {
       const enquiryCode = generateBloodbeeCode('BB-ENQ');
       const inserted = await query(
         `INSERT INTO availability_enquiries
-          (enquiry_code, hospital_name, requester_name, requester_phone, blood_group, component_type, units_needed, message)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         RETURNING id, enquiry_code AS "enquiryCode", status, created_at AS "createdAt"`,
-        [enquiryCode, d.hospitalName, d.requesterName, d.requesterPhone, d.bloodGroup, d.componentType, d.unitsNeeded, d.message],
+          (enquiry_code, facility_id, facility_type, request_code, hospital_name, requester_name, requester_phone, blood_group, component_type, units_needed, message)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         RETURNING id, enquiry_code AS "enquiryCode", facility_id AS "facilityId",
+                   facility_type AS "facilityType", request_code AS "requestCode",
+                   hospital_name AS "hospitalName", blood_group AS "bloodGroup",
+                   component_type AS "componentType", units_needed AS "unitsNeeded",
+                   status, created_at AS "createdAt"`,
+        [
+          enquiryCode,
+          d.facilityId ?? null,
+          d.facilityType ?? null,
+          d.requestCode ?? null,
+          d.hospitalName,
+          d.requesterName,
+          d.requesterPhone,
+          d.bloodGroup,
+          d.componentType,
+          d.unitsNeeded,
+          d.message,
+        ],
       );
+      io.emit('bloodbee:enquiry_created', inserted.rows[0]);
       res.status(201).json({ enquiry: inserted.rows[0] });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/hospitals/enquiries/:id/status', async (req, res, next) => {
+    try {
+      const parsed = z.object({ status: z.enum(['open', 'responded', 'closed']) }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid enquiry status.' });
+        return;
+      }
+      const updated = await query(
+        `UPDATE availability_enquiries
+         SET status = $2, updated_at = NOW()
+         WHERE id = $1
+         RETURNING id, enquiry_code AS "enquiryCode", status, updated_at AS "updatedAt"`,
+        [req.params.id, parsed.data.status],
+      );
+      if (updated.rows.length === 0) {
+        res.status(404).json({ error: 'Enquiry not found.' });
+        return;
+      }
+      res.json({ enquiry: updated.rows[0] });
     } catch (err) {
       next(err);
     }

@@ -285,3 +285,141 @@
   .bf-bg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bf-bank-actions, .bf-bank-stats, .bf-detail-grid { grid-template-columns: 1fr; }
 }
+
+/* Unified Blood Availability Search ("Find Available Blood Near You") */
+.uba-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #ffffff;
+  border: 1.5px solid #fecaca;
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 10px 28px rgba(139, 16, 28, 0.08);
+}
+
+.uba-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.uba-header h3 {
+  margin: 0;
+  font-size: 1.24rem;
+  font-weight: 800;
+  color: #520812;
+}
+
+.uba-filter-capsule {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+  border: 1.5px solid #fecaca;
+  box-shadow: inset 0 1px 4px rgba(153, 27, 27, 0.08), 0 8px 22px rgba(185, 28, 28, 0.12);
+  flex-wrap: wrap;
+}
+
+.uba-filter-btn {
+  flex: 1 1 auto;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(127, 29, 29, 0.8);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.uba-filter-btn:hover {
+  color: #991b1b;
+  background: rgba(220, 38, 38, 0.09);
+  border-color: rgba(252, 165, 165, 0.6);
+}
+
+.uba-filter-btn.active {
+  background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%);
+  border-color: rgba(254, 202, 202, 0.75);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 14px rgba(185, 28, 28, 0.36);
+}
+
+.uba-type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.uba-type-pill.hospital {
+  background: #dbeafe;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+}
+
+.uba-type-pill.blood_bank {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.uba-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.uba-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uba-map-layout {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.uba-map-frame {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid #fecaca;
+  background: #fff5f6;
+}
+
+.uba-side-panel,
+.uba-enquiry-box,
+.uba-tracker-box {
+  background: #fffafb;
+  border: 1px solid #f1d4d8;
+  border-radius: 14px;
+  padding: 14px;
+}
+
+@media (max-width: 900px) {
+  .uba-detail-grid,
+  .uba-map-layout {
+    grid-template-columns: 1fr;
+  }
+}

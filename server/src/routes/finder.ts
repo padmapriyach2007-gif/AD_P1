@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { env, hasGoogleMapsServerKey } from '../config/env.js';
-import { BLOOD_GROUPS, haversineDistanceKm } from '../services/compatibility.js';
+import { BLOODBEE_COMPONENTS, BLOOD_GROUPS, haversineDistanceKm } from '../services/compatibility.js';
 import { discoverNearbyFacilities } from '../services/googlePlaces.js';
 import { computeDrivingRoutes, enrichWithDrivingRoutes } from '../services/googleRoutes.js';
 import {
@@ -414,4 +414,514 @@ realBloodBanksRouter.post('/bloodbanks/refresh', async (req, res) => {
     records: stockRes.records,
     error: stockRes.error || stockRes.message || null,
   });
+});
+
+// 6. POST /api/availability/search — Unified Hospital + Blood Bank discovery
+// Strictly zero fake stock, exact component matching, deduplicated associated blood banks.
+const unifiedSearchSchema = z.object({
+  lat: z.number().finite().min(-90).max(90),
+  lng: z.number().finite().min(-180).max(180),
+  radiusKm: z.number().finite().min(1).max(100).default(25),
+  bloodGroup: z.enum(BLOOD_GROUPS),
+  component: z.enum(BLOODBEE_COMPONENTS).default('Whole Blood'),
+  unitsRequested: z.number().int().min(1).max(50).default(1),
+  facilityFilter: z.enum(['all', 'hospital', 'blood_bank']).default('all'),
+  verifiedOnly: z.boolean().default(false),
+});
+
+interface UnifiedFacilityRecord {
+  id: string;
+  facilityType: 'hospital' | 'blood_bank';
+  name: string;
+  address: string;
+  phone: string | null;
+  lat: number;
+  lng: number;
+  bloodGroup: string;
+  component: string;
+  availableUnits: number | null;
+  requestedUnits: number;
+  quantityMatch: 'Full Match' | 'Partial Match' | 'No Stock' | 'Unverified';
+  availabilityStatus: string;
+  lastStockUpdatedAt: string | null;
+  isFresh: boolean;
+  verified: boolean;
+  verificationLabel: string;
+  dataSource: string;
+  inventoryOwnerKey: string | null;
+  associatedBloodBank: {
+    id: string;
+    name: string;
+    address: string;
+    phone: string | null;
+    availableUnits: number | null;
+    lastStockUpdatedAt: string | null;
+    verified: boolean;
+    dataSource: string;
+  } | null;
+  straightLineKm: number;
+  roadDistanceKm: number | null;
+  durationSeconds: number | null;
+  durationText: string | null;
+  routeStatus: 'available' | 'unavailable';
+}
+
+function normalizeFacilityKey(name: string, lat: number, lng: number): string {
+  return `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '')}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
+}
+
+function toQuantityMatch(
+  status: string,
+): 'Full Match' | 'Partial Match' | 'No Stock' | 'Unverified' {
+  if (status === 'Available') return 'Full Match';
+  if (status === 'Partially Available') return 'Partial Match';
+  if (status === 'Unavailable') return 'No Stock';
+  return 'Unverified';
+}
+
+function mapComponentForEraktkosh(
+  comp: (typeof BLOODBEE_COMPONENTS)[number],
+): (typeof SUPPORTED_COMPONENTS)[number] | null {
+  if (comp === 'Plasma') return 'FFP';
+  if ((SUPPORTED_COMPONENTS as readonly string[]).includes(comp)) {
+    return comp as (typeof SUPPORTED_COMPONENTS)[number];
+  }
+  return null;
+}
+
+function classifyFacilityKind(name: string, types: string[] = []): 'hospital' | 'blood_bank' {
+  const n = name.toLowerCase();
+  if (
+    n.includes('blood bank') ||
+    n.includes('blood center') ||
+    n.includes('blood centre') ||
+    n.includes('blood donation') ||
+    n.includes('transfusion') ||
+    types.includes('blood_bank')
+  ) {
+    return 'blood_bank';
+  }
+  return 'hospital';
+}
+
+realBloodBanksRouter.post('/availability/search', async (req, res, next) => {
+  try {
+    const parsed = unifiedSearchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid unified search parameters.', details: parsed.error.flatten() });
+      return;
+    }
+    const {
+      lat,
+      lng,
+      radiusKm,
+      bloodGroup,
+      component,
+      unitsRequested,
+      facilityFilter,
+      verifiedOnly,
+    } = parsed.data;
+    const origin = { lat, lng };
+    const fetchedAt = new Date().toISOString();
+    const mappedExtComp = mapComponentForEraktkosh(component);
+
+    const [stockRes, placesRes] = await Promise.all([
+      mappedExtComp
+        ? fetchAuthorizedBloodStock({ lat, lng, radiusKm, bloodGroup, component: mappedExtComp })
+        : Promise.resolve({
+            configured: getStockProviderStatus().anyConfigured,
+            source: 'none' as const,
+            records: [],
+            error: undefined,
+            message: `Component "${component}" requires exact hospital/blood-bank feed verification.`,
+            fetchedAt,
+          }),
+      hasGoogleMapsServerKey()
+        ? discoverNearbyFacilities(lat, lng, radiusKm, false).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const byKey = new Map<string, UnifiedFacilityRecord>();
+    const bankIndexById = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        address: string;
+        phone: string | null;
+        lat: number;
+        lng: number;
+        availableUnits: number | null;
+        lastStockUpdatedAt: string | null;
+        verified: boolean;
+        dataSource: string;
+      }
+    >();
+
+    // 1. Authorized e-RaktKosh / UHI live stock (never fabricated)
+    for (const r of stockRes.records) {
+      const sDist = haversineDistanceKm(origin, { lat: r.lat, lng: r.lng });
+      if (sDist > radiusKm) continue;
+      const fresh = isStockFresh(r.lastStockUpdatedAt);
+      const status = classifyAvailability(
+        r.availableUnits,
+        unitsRequested,
+        r.verified,
+        r.lastStockUpdatedAt,
+      );
+      const fType = classifyFacilityKind(r.name);
+      const verified = r.verified && fresh;
+      const key = `ext:${r.source}:${r.externalId}`;
+      const rec: UnifiedFacilityRecord = {
+        id: key,
+        facilityType: fType,
+        name: r.name,
+        address: r.address,
+        phone: r.phone,
+        lat: r.lat,
+        lng: r.lng,
+        bloodGroup,
+        component,
+        availableUnits: r.availableUnits,
+        requestedUnits: unitsRequested,
+        quantityMatch: toQuantityMatch(status),
+        availabilityStatus: status,
+        lastStockUpdatedAt: r.lastStockUpdatedAt,
+        isFresh: fresh,
+        verified,
+        verificationLabel: verified ? `Verified (${r.source.toUpperCase()})` : `Stale / Unverified (${r.source.toUpperCase()})`,
+        dataSource: r.source,
+        inventoryOwnerKey: key,
+        associatedBloodBank: null,
+        straightLineKm: Number(sDist.toFixed(2)),
+        roadDistanceKm: null,
+        durationSeconds: null,
+        durationText: null,
+        routeStatus: 'unavailable',
+      };
+      byKey.set(key, rec);
+    }
+
+    // 2. Registered PostgreSQL blood_banks + exact component batches
+    try {
+      const bankRows = await query<{
+        id: string;
+        google_place_id: string | null;
+        name: string;
+        address: string;
+        phone: string | null;
+        lat: number;
+        lng: number;
+        verified: boolean;
+        units: string;
+        lastUpdated: string | null;
+      }>(
+        `SELECT bb.id, bb.google_place_id, bb.name, bb.address, bb.phone, bb.lat, bb.lng, bb.verified,
+                COALESCE(SUM(CASE WHEN b.expiry_date > CURRENT_DATE AND b.status = 'available' THEN b.units_available ELSE 0 END), 0)::text AS units,
+                MAX(b.updated_at)::text AS "lastUpdated"
+         FROM blood_banks bb
+         LEFT JOIN blood_inventory_batches b
+           ON b.blood_bank_id = bb.id AND b.blood_group = $1 AND b.component_type = $2
+         GROUP BY bb.id`,
+        [bloodGroup, component],
+      );
+      for (const row of bankRows.rows) {
+        const units = row.lastUpdated ? Number(row.units) : null;
+        const fresh = isStockFresh(row.lastUpdated);
+        const verified = Boolean(row.verified && row.lastUpdated && fresh);
+        bankIndexById.set(row.id, {
+          id: row.id,
+          name: row.name,
+          address: row.address,
+          phone: row.phone,
+          lat: row.lat,
+          lng: row.lng,
+          availableUnits: units,
+          lastStockUpdatedAt: row.lastUpdated,
+          verified,
+          dataSource: 'lifelink_db',
+        });
+
+        const sDist = haversineDistanceKm(origin, { lat: row.lat, lng: row.lng });
+        if (sDist > radiusKm) continue;
+        const status = classifyAvailability(
+          units,
+          unitsRequested,
+          Boolean(row.verified && row.lastUpdated),
+          row.lastUpdated,
+        );
+        const key = row.google_place_id ? `place:${row.google_place_id}` : `bank:${row.id}`;
+        byKey.set(key, {
+          id: row.id,
+          facilityType: 'blood_bank',
+          name: row.name,
+          address: row.address,
+          phone: row.phone,
+          lat: row.lat,
+          lng: row.lng,
+          bloodGroup,
+          component,
+          availableUnits: units,
+          requestedUnits: unitsRequested,
+          quantityMatch: toQuantityMatch(status),
+          availabilityStatus: status,
+          lastStockUpdatedAt: row.lastUpdated,
+          isFresh: fresh,
+          verified,
+          verificationLabel: verified
+            ? 'Licensed & Verified (DB)'
+            : row.lastUpdated
+              ? 'Inventory Outdated / Unverified'
+              : 'Registered Bank (No Live Stock)',
+          dataSource: 'lifelink_db',
+          inventoryOwnerKey: `bank:${row.id}`,
+          associatedBloodBank: null,
+          straightLineKm: Number(sDist.toFixed(2)),
+          roadDistanceKm: null,
+          durationSeconds: null,
+          durationText: null,
+          routeStatus: 'unavailable',
+        });
+      }
+
+      // 3. Registered PostgreSQL hospitals + verified associated blood bank relationship
+      const hospRows = await query<{
+        id: string;
+        name: string;
+        address: string;
+        phone: string | null;
+        lat: number | null;
+        lng: number | null;
+        verified: boolean;
+        associated_blood_bank_id: string | null;
+        inventory_verified: boolean;
+        source_system: string | null;
+      }>(
+        `SELECT id, name, address, phone, lat, lng, verified,
+                associated_blood_bank_id, inventory_verified, source_system
+         FROM hospitals
+         WHERE lat IS NOT NULL AND lng IS NOT NULL`,
+      );
+      for (const h of hospRows.rows) {
+        if (h.lat === null || h.lng === null) continue;
+        const sDist = haversineDistanceKm(origin, { lat: h.lat, lng: h.lng });
+        if (sDist > radiusKm) continue;
+        const assocBank =
+          h.associated_blood_bank_id && bankIndexById.has(h.associated_blood_bank_id)
+            ? bankIndexById.get(h.associated_blood_bank_id)!
+            : null;
+        const hasVerifiedAssoc = Boolean(h.verified && assocBank && assocBank.verified);
+        const effUnits = hasVerifiedAssoc ? assocBank!.availableUnits : null;
+        const effUpdated = hasVerifiedAssoc ? assocBank!.lastStockUpdatedAt : null;
+        const effStatus = hasVerifiedAssoc
+          ? classifyAvailability(effUnits, unitsRequested, true, effUpdated)
+          : 'Unverified';
+        const key = `hosp:${h.id}`;
+        byKey.set(key, {
+          id: h.id,
+          facilityType: 'hospital',
+          name: h.name,
+          address: h.address,
+          phone: h.phone,
+          lat: h.lat,
+          lng: h.lng,
+          bloodGroup,
+          component,
+          availableUnits: hasVerifiedAssoc ? effUnits : null,
+          requestedUnits: unitsRequested,
+          quantityMatch: toQuantityMatch(effStatus),
+          availabilityStatus: effStatus,
+          lastStockUpdatedAt: effUpdated,
+          isFresh: hasVerifiedAssoc,
+          verified: hasVerifiedAssoc,
+          verificationLabel: hasVerifiedAssoc
+            ? `Verified Hospital (via ${assocBank!.name})`
+            : h.verified
+              ? 'Verified Hospital (Inventory Unavailable)'
+              : 'Unverified Hospital',
+          dataSource: hasVerifiedAssoc ? `${h.source_system || 'lifelink_db'}→${assocBank!.dataSource}` : (h.source_system || 'lifelink_db'),
+          // Share the canonical owner key so All Facilities can avoid duplicating inventory listings!
+          inventoryOwnerKey: hasVerifiedAssoc ? `bank:${assocBank!.id}` : null,
+          associatedBloodBank: hasVerifiedAssoc
+            ? {
+                id: assocBank!.id,
+                name: assocBank!.name,
+                address: assocBank!.address,
+                phone: assocBank!.phone,
+                availableUnits: assocBank!.availableUnits,
+                lastStockUpdatedAt: assocBank!.lastStockUpdatedAt,
+                verified: assocBank!.verified,
+                dataSource: assocBank!.dataSource,
+              }
+            : null,
+          straightLineKm: Number(sDist.toFixed(2)),
+          roadDistanceKm: null,
+          durationSeconds: null,
+          durationText: null,
+          routeStatus: 'unavailable',
+        });
+      }
+    } catch {
+      // DB offline — never fabricate records
+    }
+
+    // 4. Google Places real discovery (BOTH hospitals & blood banks — unverified if no stock feed)
+    const seenNormKeys = new Set<string>();
+    for (const item of byKey.values()) {
+      seenNormKeys.add(normalizeFacilityKey(item.name, item.lat, item.lng));
+    }
+
+    if (placesRes?.facilities) {
+      for (const f of placesRes.facilities) {
+        const sDist = haversineDistanceKm(origin, f.coords);
+        if (sDist > radiusKm) continue;
+        const placeKey = `place:${f.placeId}`;
+        const normKey = normalizeFacilityKey(f.name, f.coords.lat, f.coords.lng);
+        if (byKey.has(placeKey) || seenNormKeys.has(normKey)) continue;
+        seenNormKeys.add(normKey);
+        const fType: 'hospital' | 'blood_bank' =
+          f.kind === 'hospital' ? 'hospital' : 'blood_bank';
+        byKey.set(placeKey, {
+          id: f.placeId,
+          facilityType: fType,
+          name: f.name,
+          address: f.address || 'Address unavailable',
+          phone: f.phone || null,
+          lat: f.coords.lat,
+          lng: f.coords.lng,
+          bloodGroup,
+          component,
+          availableUnits: null,
+          requestedUnits: unitsRequested,
+          quantityMatch: 'Unverified',
+          availabilityStatus: 'Unverified',
+          lastStockUpdatedAt: null,
+          isFresh: false,
+          verified: false,
+          verificationLabel:
+            fType === 'hospital'
+              ? 'Hospital (No Verified Inventory Feed)'
+              : 'Blood Bank (No Verified Inventory Feed)',
+          dataSource: 'google_places',
+          inventoryOwnerKey: null,
+          associatedBloodBank: null,
+          straightLineKm: Number(sDist.toFixed(2)),
+          roadDistanceKm: null,
+          durationSeconds: null,
+          durationText: null,
+          routeStatus: 'unavailable',
+        });
+      }
+    }
+
+    const allRaw = Array.from(byKey.values());
+
+    // Prevent duplicate inventory listings in "All Facilities":
+    // if a standalone blood bank is already present, hide its duplicate inventory units inside hospital rows
+    const standaloneBankKeys = new Set(
+      allRaw
+        .filter((item) => item.facilityType === 'blood_bank' && item.inventoryOwnerKey)
+        .map((item) => item.inventoryOwnerKey as string),
+    );
+    let dedupedAssociatedCount = 0;
+
+    let items = allRaw.filter((item) => {
+      if (facilityFilter !== 'all' && item.facilityType !== facilityFilter) return false;
+      if (verifiedOnly && !item.verified) return false;
+      if (
+        facilityFilter === 'all' &&
+        item.facilityType === 'hospital' &&
+        item.associatedBloodBank &&
+        item.inventoryOwnerKey &&
+        standaloneBankKeys.has(item.inventoryOwnerKey)
+      ) {
+        // Keep the hospital ONLY if it has its own directly managed inventory; otherwise suppress duplicate stock listing
+        dedupedAssociatedCount += 1;
+        return false;
+      }
+      return true;
+    });
+
+    // Enrich with real Google Routes Matrix when server key is configured
+    if (hasGoogleMapsServerKey() && items.length > 0) {
+      const dummyFacilities = items.slice(0, 25).map((i) => ({
+        id: i.id,
+        placeId: i.id,
+        name: i.name,
+        kind: i.facilityType === 'hospital' ? ('hospital' as const) : ('blood_bank' as const),
+        coords: { lat: i.lat, lng: i.lng },
+        address: i.address,
+        city: null,
+        country: null,
+        phone: i.phone,
+        website: null,
+        googleMapsUri: null,
+        openingHours: [],
+        openNow: null,
+        businessStatus: null,
+        types: [],
+        distanceKm: i.straightLineKm,
+        distanceSource: 'haversine' as const,
+        durationSeconds: null,
+        durationText: null,
+        isRegistered: i.verified,
+        registeredBankId: null,
+        inventoryState: i.verified ? ('verified' as const) : ('unavailable' as const),
+        inventory: [],
+        lastInventoryUpdatedAt: i.lastStockUpdatedAt,
+        hasCompatibleVerifiedStock: false,
+        compatibleUnitsAvailable: 0,
+      }));
+      const routed = await enrichWithDrivingRoutes(origin, dummyFacilities);
+      routed.facilities.forEach((rf, idx) => {
+        if (rf.distanceSource === 'routes_api') {
+          items[idx].roadDistanceKm = Number(rf.distanceKm.toFixed(2));
+          items[idx].durationSeconds = rf.durationSeconds;
+          items[idx].durationText = rf.durationText;
+          items[idx].routeStatus = 'available';
+        }
+      });
+    }
+
+    // Smart prioritization: Sufficient verified stock -> Partial verified stock -> No Stock / Unverified
+    const matchRank = (q: UnifiedFacilityRecord['quantityMatch']): number => {
+      if (q === 'Full Match') return 0;
+      if (q === 'Partial Match') return 1;
+      if (q === 'No Stock') return 2;
+      return 3;
+    };
+    items.sort((a, b) => {
+      const ra = matchRank(a.quantityMatch);
+      const rb = matchRank(b.quantityMatch);
+      if (ra !== rb) return ra - rb;
+      const da = a.roadDistanceKm ?? a.straightLineKm;
+      const db = b.roadDistanceKm ?? b.straightLineKm;
+      if (da !== db) return da - db;
+      return (a.durationSeconds ?? Number.MAX_SAFE_INTEGER) - (b.durationSeconds ?? Number.MAX_SAFE_INTEGER);
+    });
+
+    res.json({
+      origin,
+      radiusKm,
+      bloodGroup,
+      component,
+      unitsRequested,
+      facilityFilter,
+      lastSyncedAt: fetchedAt,
+      stockProvider: getStockProviderStatus(),
+      stockSourceMessage: stockRes.error || stockRes.message || null,
+      routingConfigured: hasGoogleMapsServerKey(),
+      dedupedAssociatedCount,
+      counts: {
+        all: allRaw.length - dedupedAssociatedCount,
+        hospitals: allRaw.filter((i) => i.facilityType === 'hospital').length,
+        bloodBanks: allRaw.filter((i) => i.facilityType === 'blood_bank').length,
+        sufficient: items.filter((i) => i.quantityMatch === 'Full Match').length,
+        partial: items.filter((i) => i.quantityMatch === 'Partial Match').length,
+      },
+      facilities: items,
+    });
+  } catch (err) {
+    next(err);
+  }
 });

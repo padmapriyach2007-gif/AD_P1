@@ -2433,6 +2433,575 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
     )
 
 
+def _fetch_unified_availability(
+    lat: float,
+    lng: float,
+    radius_km: int,
+    blood_group: str,
+    component: str,
+    units_req: int,
+    facility_filter: str = "all",
+    verified_only: bool = False,
+) -> dict[str, Any]:
+    """Query unified hospitals + blood banks via authorized backend API or live discovery (zero fake stock)."""
+    if API_BASE_URL:
+        try:
+            r = requests.post(
+                f"{API_BASE_URL}/api/availability/search",
+                json={
+                    "lat": lat,
+                    "lng": lng,
+                    "radiusKm": radius_km,
+                    "bloodGroup": blood_group,
+                    "component": component,
+                    "unitsRequested": units_req,
+                    "facilityFilter": facility_filter,
+                    "verifiedOnly": verified_only,
+                },
+                timeout=16,
+            )
+            if r.ok:
+                data = _safe_json(r)
+                if isinstance(data, dict) and isinstance(data.get("facilities"), list):
+                    return data
+        except Exception:
+            pass
+
+    disc = discover_facilities(lat, lng, radius_km, auto_expand=False, blood_group=blood_group)
+    raw_items: list[dict[str, Any]] = []
+    seen_norm: set[str] = set()
+    for f in disc.get("facilities", []):
+        coords = f.get("coords") or {}
+        f_lat = _safe_float(coords.get("lat"), 0.0)
+        f_lng = _safe_float(coords.get("lng"), 0.0)
+        if f_lat == 0.0 and f_lng == 0.0:
+            continue
+        name = str(f.get("name") or "Medical Facility").strip()
+        norm_key = f"{''.join(ch for ch in name.lower() if ch.isalnum())}:{f_lat:.3f}:{f_lng:.3f}"
+        if norm_key in seen_norm:
+            continue
+        seen_norm.add(norm_key)
+        f_type = "hospital" if f.get("kind") == "hospital" else "blood_bank"
+        has_verified = bool(f.get("inventoryState") == "verified")
+        avail_u: int | None = int(f.get("compatibleUnitsAvailable") or 0) if has_verified else None
+        if not has_verified or avail_u is None:
+            q_match, avail_status = "Unverified", "Unverified"
+        elif avail_u <= 0:
+            q_match, avail_status = "No Stock", "Unavailable"
+        elif avail_u >= units_req:
+            q_match, avail_status = "Full Match", "Available"
+        else:
+            q_match, avail_status = "Partial Match", "Partially Available"
+        is_routed = f.get("distanceSource") in ("osrm_road", "routes_api")
+        dist_val = _safe_float(f.get("distanceKm"), haversine_km(lat, lng, f_lat, f_lng))
+        raw_items.append(
+            {
+                "id": str(f.get("id") or f.get("placeId") or norm_key),
+                "placeId": f.get("placeId"),
+                "facilityType": f_type,
+                "name": name,
+                "address": str(f.get("address") or "Address unavailable"),
+                "phone": f.get("phone"),
+                "lat": f_lat,
+                "lng": f_lng,
+                "bloodGroup": blood_group,
+                "component": component,
+                "availableUnits": avail_u,
+                "requestedUnits": units_req,
+                "quantityMatch": q_match,
+                "availabilityStatus": avail_status,
+                "lastStockUpdatedAt": f.get("lastInventoryUpdatedAt"),
+                "isFresh": has_verified,
+                "verified": has_verified,
+                "verificationLabel": (
+                    "Verified Source"
+                    if has_verified
+                    else ("Hospital (No Verified Inventory Feed)" if f_type == "hospital" else "Blood Bank (No Verified Inventory Feed)")
+                ),
+                "dataSource": str(disc.get("source") or "Live Map"),
+                "associatedBloodBank": None,
+                "straightLineKm": round(haversine_km(lat, lng, f_lat, f_lng), 2),
+                "roadDistanceKm": round(dist_val, 2) if is_routed else None,
+                "durationSeconds": f.get("durationSeconds") if is_routed else None,
+                "durationText": f.get("durationText") if is_routed else None,
+                "routeStatus": "available" if is_routed else "unavailable",
+            }
+        )
+
+    filtered = [
+        i
+        for i in raw_items
+        if (facility_filter == "all" or i["facilityType"] == facility_filter)
+        and (not verified_only or i["verified"])
+    ]
+    rank_map = {"Full Match": 0, "Partial Match": 1, "No Stock": 2, "Unverified": 3}
+    filtered.sort(
+        key=lambda i: (
+            rank_map.get(i["quantityMatch"], 3),
+            i["roadDistanceKm"] if i["roadDistanceKm"] is not None else i["straightLineKm"],
+        )
+    )
+    return {
+        "origin": {"lat": lat, "lng": lng},
+        "radiusKm": radius_km,
+        "bloodGroup": blood_group,
+        "component": component,
+        "unitsRequested": units_req,
+        "facilityFilter": facility_filter,
+        "lastSyncedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "stockSourceMessage": (
+            None
+            if (get_secret("ERAKTKOSH_API_URL") and get_secret("ERAKTKOSH_API_KEY"))
+            or (get_secret("UHI_GATEWAY_URL") and get_secret("UHI_API_KEY"))
+            else "Authorized e-RaktKosh / UHI API credentials are not configured. Showing real nearby hospitals and blood banks only (never fabricated blood quantities)."
+        ),
+        "dedupedAssociatedCount": 0,
+        "counts": {
+            "all": len(raw_items),
+            "hospitals": sum(1 for i in raw_items if i["facilityType"] == "hospital"),
+            "bloodBanks": sum(1 for i in raw_items if i["facilityType"] == "blood_bank"),
+            "sufficient": sum(1 for i in filtered if i["quantityMatch"] == "Full Match"),
+            "partial": sum(1 for i in filtered if i["quantityMatch"] == "Partial Match"),
+        },
+        "facilities": filtered,
+    }
+
+
+def _render_unified_availability_section(
+    bg: str,
+    comp: str,
+    units: int,
+    patient_name: str,
+    contact_phone: str,
+    emergency_level: str,
+    hospital_hint: str,
+) -> None:
+    """Unified 'Find Available Blood Near You' section inside the Request Blood tab."""
+    st.markdown(
+        """
+        <style>
+        /* Centered Bloodbee-Themed 3-Filter Capsule Bar (key="uba_filter_bar") */
+        .st-key-uba_filter_bar {
+            background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%) !important;
+            border: 1.5px solid #fecaca !important;
+            border-radius: 999px !important;
+            padding: 5px 6px !important;
+            max-width: 640px !important;
+            width: 100% !important;
+            box-shadow: inset 0 1px 4px rgba(153, 27, 27, 0.08), 0 8px 22px rgba(185, 28, 28, 0.12) !important;
+            margin: 8px auto 14px auto !important;
+        }
+        .st-key-uba_filter_bar [data-testid="stHorizontalBlock"] {
+            gap: 4px !important;
+            align-items: center !important;
+        }
+        .st-key-uba_filter_bar div.stButton > button {
+            min-height: 38px !important;
+            height: 38px !important;
+            border-radius: 999px !important;
+            box-shadow: none !important;
+            transform: none !important;
+        }
+        .st-key-uba_filter_bar div.stButton > button[kind="secondary"] {
+            background: transparent !important;
+            border: 1px solid transparent !important;
+        }
+        .st-key-uba_filter_bar div.stButton > button[kind="secondary"] p {
+            color: rgba(127, 29, 29, 0.8) !important;
+            font-size: 0.72rem !important;
+            font-weight: 700 !important;
+            letter-spacing: 0.08em !important;
+            text-transform: uppercase !important;
+            margin: 0 !important;
+        }
+        .st-key-uba_filter_bar div.stButton > button[kind="primary"] {
+            background: linear-gradient(135deg, #e51b2b 0%, #a80f20 62%, #6d0b17 100%) !important;
+            border: 1px solid rgba(254, 202, 202, 0.75) !important;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 14px rgba(185, 28, 28, 0.36) !important;
+        }
+        .st-key-uba_filter_bar div.stButton > button[kind="primary"] p {
+            color: #ffffff !important;
+            font-size: 0.72rem !important;
+            font-weight: 700 !important;
+            letter-spacing: 0.08em !important;
+            text-transform: uppercase !important;
+            margin: 0 !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if "uba_enquiries" not in st.session_state:
+        st.session_state.uba_enquiries = []
+    if "uba_filter" not in st.session_state:
+        st.session_state.uba_filter = "all"
+    if "uba_results_bundle" not in st.session_state:
+        st.session_state.uba_results_bundle = None
+    if "uba_selected_facility" not in st.session_state:
+        st.session_state.uba_selected_facility = None
+
+    # Selected Facility Details + Interactive Map + Enquiry + Tracker View
+    selected_fac = st.session_state.uba_selected_facility
+    if selected_fac:
+        with st.container(border=True):
+            sh1, sh2 = st.columns([3, 1.2], vertical_alignment="center")
+            ftype_lbl = "Hospital" if selected_fac.get("facilityType") == "hospital" else "Blood Bank"
+            sh1.markdown(f"### {selected_fac['name']} · `{ftype_lbl}`")
+            if sh2.button("← Back to Results", key="uba_back_to_list", use_container_width=True):
+                st.session_state.uba_selected_facility = None
+                st.rerun()
+
+            st.caption(f"📍 {selected_fac.get('address') or 'Address unavailable'}")
+            d1, d2, d3 = st.columns(3)
+            avail_txt = (
+                f"{selected_fac['availableUnits']} / {selected_fac['requestedUnits']} unit(s)"
+                if selected_fac.get("availableUnits") is not None
+                else "Blood stock unavailable"
+            )
+            d1.metric(f"{bg} · {comp}", avail_txt, selected_fac.get("quantityMatch"))
+            d2.metric(
+                "Distance",
+                f"{selected_fac['roadDistanceKm']} km road"
+                if selected_fac.get("roadDistanceKm") is not None
+                else f"{selected_fac.get('straightLineKm', 0)} km (straight-line)",
+                selected_fac.get("durationText") or "Route ETA unavailable",
+            )
+            d3.metric(
+                "Verification",
+                "Verified" if selected_fac.get("verified") else "Unverified",
+                selected_fac.get("dataSource") or "Live Map",
+            )
+            upd_raw = selected_fac.get("lastStockUpdatedAt")
+            upd_txt = _format_updated_at(upd_raw) if upd_raw else "Last inventory update unavailable."
+            st.write(f"**Contact:** {selected_fac.get('phone') or 'Contact unavailable'} · **Last Update:** {upd_txt}")
+
+            assoc = selected_fac.get("associatedBloodBank")
+            if isinstance(assoc, dict):
+                st.success(
+                    f"Verified Associated Blood Bank: **{assoc.get('name')}** ({assoc.get('dataSource')}) — "
+                    f"{assoc.get('address') or ''} {('· ' + str(assoc.get('phone'))) if assoc.get('phone') else ''}"
+                )
+
+            mc1, mc2, mc3, mc4 = st.columns([1.4, 1.1, 1.1, 1.2])
+            travel_mode = mc1.radio(
+                "Travel Mode",
+                ["driving", "walking"],
+                horizontal=True,
+                index=0 if st.session_state.get("uba_travel_mode", "driving") == "driving" else 1,
+                key="uba_mode_radio",
+            )
+            st.session_state.uba_travel_mode = travel_mode
+            if mc2.button("Calculate Route", key="uba_calc_route", type="primary", use_container_width=True):
+                if st.session_state.center:
+                    st.session_state.uba_route_bundle = fetch_osrm_routes(
+                        st.session_state.center[0],
+                        st.session_state.center[1],
+                        float(selected_fac["lat"]),
+                        float(selected_fac["lng"]),
+                        profile=travel_mode,
+                    )
+                    st.rerun()
+            if selected_fac.get("phone"):
+                mc3.link_button("📞 Call Facility", f"tel:{selected_fac['phone']}", use_container_width=True)
+            else:
+                mc3.button("No Phone", key="uba_no_phone", disabled=True, use_container_width=True)
+            ext_dir = directions_url(
+                float(selected_fac["lat"]),
+                float(selected_fac["lng"]),
+                st.session_state.center[0] if st.session_state.center else None,
+                st.session_state.center[1] if st.session_state.center else None,
+                selected_fac.get("placeId"),
+            )
+            mc4.link_button("Google Maps ↗", ext_dir, use_container_width=True)
+
+            bundle = st.session_state.get("uba_route_bundle")
+            map_fac = {
+                "id": selected_fac["id"],
+                "placeId": selected_fac.get("placeId") or selected_fac["id"],
+                "name": selected_fac["name"],
+                "kind": "hospital" if selected_fac.get("facilityType") == "hospital" else "blood_bank",
+                "coords": {"lat": float(selected_fac["lat"]), "lng": float(selected_fac["lng"])},
+                "address": selected_fac.get("address") or "Address unavailable",
+                "phone": selected_fac.get("phone"),
+                "inventoryState": "verified" if selected_fac.get("verified") else "unavailable",
+                "compatibleUnitsAvailable": int(selected_fac.get("availableUnits") or 0),
+                "distanceKm": selected_fac.get("roadDistanceKm") or selected_fac.get("straightLineKm") or 0.0,
+            }
+            fmap = build_folium_map(
+                st.session_state.center,
+                [map_fac],
+                route_bundle=bundle,
+                route_mode="shortest",
+                nearest_ids={selected_fac["id"]},
+                map_view=st.session_state.map_view,
+            )
+            st_folium(
+                fmap,
+                key=f"uba_map_{selected_fac['id']}_{travel_mode}",
+                height=440,
+                use_container_width=True,
+                returned_objects=[],
+            )
+
+            if bundle and bundle.get("routes"):
+                rt = bundle["routes"][bundle["shortestIndex"]]
+                rm1, rm2 = st.columns(2)
+                rm1.metric("Calculated Road Distance", format_distance(rt["distanceKm"]))
+                rm2.metric("Estimated Travel Time", rt["durationText"], "Live OSRM route")
+                if rt.get("steps"):
+                    with st.expander("Turn-by-Turn Directions", expanded=False):
+                        for s_i, s_txt in enumerate(rt["steps"], start=1):
+                            st.write(f"{s_i}. {s_txt}")
+
+            st.markdown("#### Submit Availability Enquiry")
+            with st.form(key=f"uba_enq_form_{selected_fac['id']}"):
+                eq1, eq2 = st.columns(2)
+                enq_name = eq1.text_input("Your Name *", value=patient_name)
+                enq_phone = eq2.text_input("Contact Number *", value=contact_phone)
+                enq_msg = st.text_area(
+                    "Message (optional)",
+                    value=f"Requesting {units} unit(s) of {bg} ({comp}) — {emergency_level}. Please confirm stock.",
+                    height=80,
+                )
+                if st.form_submit_button("📩 Submit Availability Enquiry", type="primary", use_container_width=True):
+                    if len(enq_name.strip()) < 2 or sum(c.isdigit() for c in enq_phone) < 6:
+                        st.error("Enter a valid name and contact number (6+ digits).")
+                    else:
+                        enq_code = f"BB-ENQ-{dt.datetime.now().strftime('%Y%m%d')}-{str(abs(hash((selected_fac['id'], dt.datetime.now().timestamp()))))[:4]}"
+                        source_lbl = "Local Session"
+                        if API_BASE_URL:
+                            try:
+                                er = requests.post(
+                                    f"{API_BASE_URL}/api/bloodbee/hospitals/enquiries",
+                                    json={
+                                        "facilityId": selected_fac["id"],
+                                        "facilityType": selected_fac.get("facilityType", "blood_bank"),
+                                        "requestCode": st.session_state.get("uba_active_req_code"),
+                                        "hospitalName": selected_fac["name"],
+                                        "requesterName": enq_name.strip(),
+                                        "requesterPhone": enq_phone.strip(),
+                                        "bloodGroup": bg,
+                                        "componentType": comp,
+                                        "unitsNeeded": units,
+                                        "message": enq_msg.strip(),
+                                    },
+                                    timeout=8,
+                                )
+                                if er.ok:
+                                    edata = _safe_json(er) or {}
+                                    enq_code = (edata.get("enquiry") or {}).get("enquiryCode") or enq_code
+                                    source_lbl = "PostgreSQL Live"
+                            except Exception:
+                                pass
+                        st.session_state.uba_enquiries.insert(
+                            0,
+                            {
+                                "enquiryCode": enq_code,
+                                "facilityName": selected_fac["name"],
+                                "bloodGroup": bg,
+                                "component": comp,
+                                "units": units,
+                                "status": "open",
+                                "source": source_lbl,
+                                "createdAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                            },
+                        )
+                        st.success(f"Enquiry submitted (**{enq_code}**) via {source_lbl}.")
+                        st.rerun()
+
+            if st.session_state.uba_enquiries:
+                st.markdown("#### Track Request & Enquiry Status")
+                for enq in st.session_state.uba_enquiries[:6]:
+                    st.caption(
+                        f"**{enq['enquiryCode']}** · {enq['facilityName']} · {enq['bloodGroup']} {enq['component']} "
+                        f"({enq['units']} u) · Status: `{enq['status'].upper()}` · {enq['source']} · {enq['createdAt']}"
+                    )
+        return
+
+    # Main "Find Available Blood Near You" Search Card
+    with st.container(border=True):
+        st.markdown("### Find Available Blood Near You")
+        st.caption(
+            f"Unified search across verified hospitals with blood inventory and licensed blood banks for "
+            f"**{bg} · {comp} ({units} unit(s))** — Patient: **{patient_name}** ({emergency_level})."
+        )
+
+        # Check URL query params for GPS coordinates shared from browser
+        qp = st.query_params
+        if "lat" in qp and "lng" in qp and not st.session_state.center:
+            try:
+                qlat, qlng = float(qp["lat"]), float(qp["lng"])
+                if -90 <= qlat <= 90 and -180 <= qlng <= 180:
+                    st.session_state.center = (qlat, qlng)
+                    st.session_state.location_label = f"{qlat:.5f}, {qlng:.5f} (GPS)"
+            except ValueError:
+                pass
+
+        loc_c1, loc_c2, loc_c3, loc_c4 = st.columns([2.4, 1.1, 0.9, 1.1])
+        loc_q = loc_c1.text_input(
+            "Location search",
+            value=st.session_state.location_label or hospital_hint or "",
+            placeholder="Hospital name, address, area, city, or PIN code...",
+            label_visibility="collapsed",
+            key="uba_loc_query",
+        )
+        radius_sel = loc_c2.selectbox(
+            "Radius",
+            [5, 10, 25, 50, 100],
+            index=2,
+            format_func=lambda r: f"{r} km",
+            label_visibility="collapsed",
+            key="uba_radius_sel",
+        )
+        ver_only = loc_c3.checkbox("Verified", value=False, key="uba_ver_only")
+        search_clicked = loc_c4.button("Search", key="uba_search_btn", type="primary", use_container_width=True)
+
+        gps_col1, gps_col2 = st.columns([1.4, 3])
+        if gps_col1.button("📍 Use Current GPS", key="uba_gps_btn", use_container_width=True):
+            st.info(
+                "In Streamlit Cloud, allow location in your browser or enter your hospital/area/PIN above, "
+                "or pass `?lat=<LAT>&lng=<LNG>` in the app URL."
+            )
+        if st.session_state.center:
+            gps_col2.caption(
+                f"Active location: **{st.session_state.location_label or 'Coordinates set'}** "
+                f"({st.session_state.center[0]:.5f}, {st.session_state.center[1]:.5f})"
+            )
+
+        if search_clicked:
+            q_trim = loc_q.strip()
+            if q_trim:
+                geo = geocode_query(q_trim)
+                if geo:
+                    st.session_state.center = (geo["lat"], geo["lng"])
+                    st.session_state.location_label = geo["label"]
+                else:
+                    st.error("Location coordinates could not be verified — try adding city or PIN code.")
+            if st.session_state.center:
+                with st.spinner("Searching verified hospitals & licensed blood banks..."):
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        st.session_state.center[0],
+                        st.session_state.center[1],
+                        int(radius_sel),
+                        bg,
+                        comp,
+                        units,
+                        facility_filter=st.session_state.uba_filter,
+                        verified_only=ver_only,
+                    )
+                st.rerun()
+
+        res_bundle = st.session_state.uba_results_bundle
+        counts = (res_bundle or {}).get("counts") or {"all": 0, "hospitals": 0, "bloodBanks": 0}
+
+        # 3 Centered Bloodbee Filter Tabs
+        with st.container(key="uba_filter_bar"):
+            fc1, fc2, fc3 = st.columns(3)
+            active_f = st.session_state.uba_filter
+            if fc1.button(
+                f"All Facilities ({counts['all']})",
+                key="uba_f_all",
+                type="primary" if active_f == "all" else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.uba_filter = "all"
+                if st.session_state.center:
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), bg, comp, units, "all", ver_only
+                    )
+                st.rerun()
+            if fc2.button(
+                f"Hospitals ({counts['hospitals']})",
+                key="uba_f_hosp",
+                type="primary" if active_f == "hospital" else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.uba_filter = "hospital"
+                if st.session_state.center:
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), bg, comp, units, "hospital", ver_only
+                    )
+                st.rerun()
+            if fc3.button(
+                f"Blood Banks ({counts['bloodBanks']})",
+                key="uba_f_bank",
+                type="primary" if active_f == "blood_bank" else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state.uba_filter = "blood_bank"
+                if st.session_state.center:
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), bg, comp, units, "blood_bank", ver_only
+                    )
+                st.rerun()
+
+        if not res_bundle:
+            st.info("Enter your location (or hospital/city/PIN) and click **Search** to find verified hospitals and licensed blood banks near you.")
+            return
+
+        if res_bundle.get("stockSourceMessage"):
+            st.warning(res_bundle["stockSourceMessage"])
+        if res_bundle.get("dedupedAssociatedCount", 0) > 0:
+            st.success(
+                f"Duplicate inventory prevention active: {res_bundle['dedupedAssociatedCount']} hospital link(s) "
+                "consolidated with their standalone verified blood bank."
+            )
+
+        items = res_bundle.get("facilities") or []
+        if not items:
+            st.info(f"No matching facilities found within {radius_sel} km. Try expanding the radius or unchecking Verified.")
+            return
+
+        for item in items:
+            ftype_lbl = "Hospital" if item.get("facilityType") == "hospital" else "Blood Bank"
+            avail_txt = (
+                f"{item['availableUnits']} unit(s)" if item.get("availableUnits") is not None else "Unavailable"
+            )
+            dist_txt = (
+                f"{item['roadDistanceKm']} km road"
+                + (f" · {item['durationText']}" if item.get("durationText") else "")
+                if item.get("roadDistanceKm") is not None
+                else f"{item.get('straightLineKm', 0)} km (straight-line)"
+            )
+            upd_txt = _format_updated_at(item.get("lastStockUpdatedAt")) if item.get("lastStockUpdatedAt") else "Unavailable"
+            with st.container(border=True):
+                st.markdown(f"**{item['name']}** · `{ftype_lbl}` · `{item['quantityMatch']}`")
+                st.caption(
+                    f"🩸 **{item['bloodGroup']} · {item['component']}**: **{avail_txt}** (Req: {item['requestedUnits']} u) · "
+                    f"📍 {item.get('address') or 'Address unavailable'} · "
+                    f"🛣️ **{dist_txt}** · 📞 {item.get('phone') or 'Contact unavailable'} · "
+                    f"✅ {item.get('verificationLabel')} · 🕒 {upd_txt}"
+                )
+                assoc = item.get("associatedBloodBank")
+                if isinstance(assoc, dict):
+                    st.caption(f"↳ Stock source via verified blood bank: **{assoc.get('name')}** ({assoc.get('dataSource')})")
+                ac1, ac2 = st.columns(2)
+                if ac1.button("🧭 Directions", key=f"uba_dir_{item['id']}", use_container_width=True):
+                    st.session_state.uba_selected_facility = item
+                    if st.session_state.center:
+                        st.session_state.uba_route_bundle = fetch_osrm_routes(
+                            st.session_state.center[0],
+                            st.session_state.center[1],
+                            float(item["lat"]),
+                            float(item["lng"]),
+                            profile=st.session_state.get("uba_travel_mode", "driving"),
+                        )
+                    st.rerun()
+                if ac2.button("Select Facility", key=f"uba_sel_{item['id']}", type="primary", use_container_width=True):
+                    st.session_state.uba_selected_facility = item
+                    st.session_state.uba_route_bundle = None
+                    st.rerun()
+
+        if st.session_state.uba_enquiries:
+            st.markdown("#### Tracked Availability Enquiries")
+            for enq in st.session_state.uba_enquiries[:5]:
+                st.caption(
+                    f"**{enq['enquiryCode']}** · {enq['facilityName']} · {enq['bloodGroup']} {enq['component']} "
+                    f"({enq['units']} u) · Status: `{enq['status'].upper()}` ({enq['source']})"
+                )
+
+
 def _render_blood_bank_finder() -> None:
     """LifeLink 360 Blood Bank Finder, Live Inventory & In-App Navigation inside Request Blood."""
     st.markdown(
@@ -2493,6 +3062,36 @@ def _render_blood_bank_finder() -> None:
             )
             st.session_state.finder_units = int(custom_u)
 
+            st.markdown("**4. Patient Information**")
+            pi1, pi2 = st.columns(2)
+            p_name = pi1.text_input(
+                "Patient Full Name *",
+                value=str(st.session_state.get("uba_patient_name", "")),
+                placeholder="Enter patient name",
+                key="uba_patient_name_in",
+            )
+            p_phone = pi2.text_input(
+                "Contact Number *",
+                value=str(st.session_state.get("uba_contact_phone", "")),
+                placeholder="+91 / +1 / +44 ...",
+                key="uba_contact_phone_in",
+            )
+            pi3, pi4 = st.columns(2)
+            p_emerg = pi3.selectbox(
+                "Emergency Level",
+                ["Critical Emergency", "Urgent", "Normal"],
+                key="uba_emergency_in",
+            )
+            p_hosp = pi4.text_input(
+                "Admitted Hospital / Ward (optional)",
+                value=str(st.session_state.get("uba_hospital_hint", "")),
+                placeholder="Hospital name or area",
+                key="uba_hospital_hint_in",
+            )
+            st.session_state.uba_patient_name = p_name
+            st.session_state.uba_contact_phone = p_phone
+            st.session_state.uba_hospital_hint = p_hosp
+
             if st.button("🔍 Find Nearby Blood Banks", key="bf_find_banks", type="primary", use_container_width=True):
                 if st.session_state.center:
                     lat, lng = st.session_state.center
@@ -2504,6 +3103,22 @@ def _render_blood_bank_finder() -> None:
                     st.session_state.finder_last_synced_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 st.session_state.finder_step = "results"
                 st.rerun()
+
+        if len(p_name.strip()) >= 2 and sum(c.isdigit() for c in p_phone) >= 6:
+            _render_unified_availability_section(
+                bg=bg,
+                comp=comp,
+                units=int(custom_u),
+                patient_name=p_name.strip(),
+                contact_phone=p_phone.strip(),
+                emergency_level=p_emerg,
+                hospital_hint=p_hosp.strip(),
+            )
+        else:
+            st.info(
+                "Complete **Blood Group, Component, Units Required, Patient Name, and Contact Number (6+ digits)** "
+                "above to unlock **Find Available Blood Near You**."
+            )
         return
 
     # Build strictly honest blood bank list — NO fake stock, NO fabricated driving times!

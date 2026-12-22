@@ -15,6 +15,7 @@ import {
   type BloodbeeRequestStatus,
 } from '../../services/compatibility';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { UnifiedBloodAvailabilitySearch } from './UnifiedBloodAvailabilitySearch';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
 const COMPONENTS = ['Whole Blood', 'PRBC', 'Platelets', 'Plasma', 'FFP', 'Cryoprecipitate'] as const;
@@ -400,6 +401,26 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               </button>
             </div>
           </form>
+
+          {patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6 ? (
+            <UnifiedBloodAvailabilitySearch
+              bloodGroup={reqBg}
+              componentType={reqComp}
+              unitsRequired={unitsFinal}
+              patientName={patientName.trim()}
+              contactPhone={contactPhone.trim()}
+              hospitalHint={hospitalName.trim()}
+              cityHint={city.trim()}
+              activeRequestCode={savedRequests[0]?.requestCode ?? null}
+              activeRequestStatus={savedRequests[0]?.status ?? null}
+              backendConnected={backendConnected}
+              onNotify={onNotify}
+            />
+          ) : (
+            <div className="ll-card ll-alert-warn" style={{ fontSize: '0.84rem' }}>
+              Complete the <strong>Blood Group, Component, Units, Patient Name, and Contact Number</strong> above to unlock <strong>Find Available Blood Near You</strong>.
+            </div>
+          )}
 
           {savedRequests.length > 0 && (
             <div className="ll-card">

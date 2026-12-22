@@ -152,9 +152,19 @@ CREATE TABLE IF NOT EXISTS hospitals (
   phone TEXT,
   email TEXT,
   verified BOOLEAN NOT NULL DEFAULT FALSE,
+  associated_blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  inventory_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  source_system TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE hospitals
+  ADD COLUMN IF NOT EXISTS associated_blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL;
+ALTER TABLE hospitals
+  ADD COLUMN IF NOT EXISTS inventory_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE hospitals
+  ADD COLUMN IF NOT EXISTS source_system TEXT;
 
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -365,6 +375,9 @@ CREATE TABLE IF NOT EXISTS availability_enquiries (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   enquiry_code TEXT NOT NULL UNIQUE,
   blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  facility_id TEXT,
+  facility_type TEXT CHECK (facility_type IS NULL OR facility_type IN ('hospital','blood_bank')),
+  request_code TEXT,
   hospital_name TEXT NOT NULL,
   requester_name TEXT NOT NULL,
   requester_phone TEXT NOT NULL,
@@ -373,8 +386,14 @@ CREATE TABLE IF NOT EXISTS availability_enquiries (
   units_needed INTEGER NOT NULL CHECK (units_needed BETWEEN 1 AND 50),
   message TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','responded','closed')),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE availability_enquiries ADD COLUMN IF NOT EXISTS facility_id TEXT;
+ALTER TABLE availability_enquiries ADD COLUMN IF NOT EXISTS facility_type TEXT;
+ALTER TABLE availability_enquiries ADD COLUMN IF NOT EXISTS request_code TEXT;
+ALTER TABLE availability_enquiries ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS request_matches (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
