@@ -2439,8 +2439,7 @@ def _render_blood_bank_finder() -> None:
             st.info(
                 f"**Component-Specific Compatibility ({bg} · {comp}):** Compatible donors: **{', '.join(compat_groups)}** — {compat_note}"
             )
-            with st.expander("🩸 Blood Group & Component Compatibility Guide (All 8 Groups)", expanded=False):
-                _render_compatibility_guide_visual(bg)
+            _render_compatibility_guide_visual(bg)
 
             st.markdown("**3. Units Required**")
             u_cols = st.columns([0.8, 0.8, 0.8, 0.8, 0.8, 1.5])
