@@ -372,23 +372,26 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
             </div>
 
             <div className="ll-field-label" style={{ marginTop: 8 }}>C. Patient, Hospital &amp; International Location Details</div>
+            <p className="ll-muted" style={{ fontSize: '0.77rem', margin: '-4px 0 8px' }}>
+              Enter clear, accurate details so hospitals and blood banks can verify stock and call back quickly.
+            </p>
             <div className="ll-form-grid">
-              <label className="ll-field"><span>Patient Full Name *</span><input className="ll-input" required value={patientName} onChange={(e) => setPatientName(e.target.value)} /></label>
-              <label className="ll-field"><span>Age</span><input type="number" min={0} max={125} className="ll-input" value={patientAge} onChange={(e) => setPatientAge(e.target.value)} /></label>
+              <label className="ll-field"><span>Patient Full Name *</span><input className="ll-input" required placeholder="e.g., Priya Sharma" value={patientName} onChange={(e) => setPatientName(e.target.value)} /></label>
+              <label className="ll-field"><span>Age</span><input type="number" min={0} max={125} className="ll-input" placeholder="Optional" value={patientAge} onChange={(e) => setPatientAge(e.target.value)} /></label>
               <label className="ll-field"><span>Gender</span><select className="ll-input" value={patientGender} onChange={(e) => setPatientGender(e.target.value)}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Other</option></select></label>
-              <label className="ll-field"><span>Contact Number *</span><input type="tel" className="ll-input" required value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></label>
-              <label className="ll-field"><span>Alternative Contact</span><input type="tel" className="ll-input" value={altPhone} onChange={(e) => setAltPhone(e.target.value)} /></label>
-              <label className="ll-field"><span>Email (optional)</span><input type="email" className="ll-input" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-              <label className="ll-field"><span>Hospital Name *</span><input className="ll-input" required value={hospitalName} onChange={(e) => setHospitalName(e.target.value)} /></label>
-              <label className="ll-field"><span>Hospital Address</span><input className="ll-input" value={hospitalAddress} onChange={(e) => setHospitalAddress(e.target.value)} /></label>
-              <label className="ll-field"><span>Admission # (optional)</span><input className="ll-input" value={admissionNo} onChange={(e) => setAdmissionNo(e.target.value)} /></label>
-              <label className="ll-field"><span>Ward / Department</span><input className="ll-input" value={wardDept} onChange={(e) => setWardDept(e.target.value)} /></label>
-              <label className="ll-field"><span>Doctor&apos;s Name</span><input className="ll-input" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} /></label>
-              <label className="ll-field"><span>Doctor Contact (optional)</span><input className="ll-input" value={doctorPhone} onChange={(e) => setDoctorPhone(e.target.value)} /></label>
+              <label className="ll-field"><span>Contact Number *</span><input type="tel" className="ll-input" required placeholder="e.g., +91 98765 43210" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} /></label>
+              <label className="ll-field"><span>Alternative Contact</span><input type="tel" className="ll-input" placeholder="Family / attendant phone" value={altPhone} onChange={(e) => setAltPhone(e.target.value)} /></label>
+              <label className="ll-field"><span>Email (optional)</span><input type="email" className="ll-input" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+              <label className="ll-field"><span>Hospital Name *</span><input className="ll-input" required placeholder="e.g., Apollo Hospitals" value={hospitalName} onChange={(e) => setHospitalName(e.target.value)} /></label>
+              <label className="ll-field"><span>Hospital Address</span><input className="ll-input" placeholder="Street, landmark, or area" value={hospitalAddress} onChange={(e) => setHospitalAddress(e.target.value)} /></label>
+              <label className="ll-field"><span>Admission # (optional)</span><input className="ll-input" placeholder="e.g., ADM-402 / Bed 7" value={admissionNo} onChange={(e) => setAdmissionNo(e.target.value)} /></label>
+              <label className="ll-field"><span>Ward / Department</span><input className="ll-input" placeholder="e.g., ICU / Surgery" value={wardDept} onChange={(e) => setWardDept(e.target.value)} /></label>
+              <label className="ll-field"><span>Doctor&apos;s Name</span><input className="ll-input" placeholder="e.g., Dr. Rao" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} /></label>
+              <label className="ll-field"><span>Doctor Contact (optional)</span><input type="tel" className="ll-input" placeholder="Optional" value={doctorPhone} onChange={(e) => setDoctorPhone(e.target.value)} /></label>
               <label className="ll-field"><span>Country</span><input className="ll-input" value={country} onChange={(e) => setCountry(e.target.value)} /></label>
               <label className="ll-field"><span>State / Province</span><input className="ll-input" value={stateName} onChange={(e) => setStateName(e.target.value)} /></label>
-              <label className="ll-field"><span>City *</span><input className="ll-input" required value={city} onChange={(e) => setCity(e.target.value)} /></label>
-              <label className="ll-field"><span>Area / Locality</span><input className="ll-input" value={locality} onChange={(e) => setLocality(e.target.value)} /></label>
+              <label className="ll-field"><span>City *</span><input className="ll-input" required placeholder="e.g., Hyderabad" value={city} onChange={(e) => setCity(e.target.value)} /></label>
+              <label className="ll-field"><span>Area / Locality</span><input className="ll-input" placeholder="e.g., Jubilee Hills" value={locality} onChange={(e) => setLocality(e.target.value)} /></label>
               <label className="ll-field"><span>Prescription / Requisition</span><input type="file" className="ll-input" onChange={(e) => setRxDocName(e.target.files?.[0]?.name || '')} /></label>
               <label className="ll-field"><span>Hospital Authorization Doc</span><input type="file" className="ll-input" onChange={(e) => setAuthDocName(e.target.files?.[0]?.name || '')} /></label>
             </div>

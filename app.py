@@ -3057,50 +3057,257 @@ def _render_blood_bank_finder() -> None:
         )
         st.session_state.finder_units = int(custom_u)
 
-        st.markdown("**4. Patient Information**")
-        pi1, pi2 = st.columns(2)
-        p_name = pi1.text_input(
-            "Patient Full Name *",
-            value=str(st.session_state.get("uba_patient_name", "")),
-            placeholder="Enter patient name",
-            key="uba_patient_name_in",
+        st.markdown(
+            """
+            <style>
+            .st-key-uba_patient_card {
+                background: linear-gradient(180deg, #fffafb 0%, #fff1f2 100%) !important;
+                border: 1.5px solid #fecaca !important;
+                border-radius: 18px !important;
+                padding: 18px 20px 16px 20px !important;
+                margin-top: 16px !important;
+                box-shadow: 0 8px 24px rgba(139, 16, 28, 0.08) !important;
+            }
+            .uba-p-head {
+                display: flex; align-items: center; justify-content: space-between;
+                gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+            }
+            .uba-p-title {
+                font-size: 1.08rem; font-weight: 800; color: #520812; margin: 0;
+            }
+            .uba-p-sub {
+                font-size: 0.8rem; color: #64748b; margin: 2px 0 0 0;
+            }
+            .uba-p-badge {
+                display: inline-flex; align-items: center; gap: 5px;
+                padding: 4px 11px; border-radius: 999px; font-size: 0.72rem;
+                font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+            }
+            .uba-p-badge.ready {
+                background: #dcfce7; color: #166534; border: 1px solid #bbf7d0;
+            }
+            .uba-p-badge.todo {
+                background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;
+            }
+            .uba-p-hint {
+                font-size: 0.74rem; margin: -6px 0 6px 2px; font-weight: 600;
+            }
+            .uba-p-hint.ok { color: #15803d; }
+            .uba-p-hint.warn { color: #9a3412; }
+            .uba-p-summary {
+                display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+                padding: 10px 14px; border-radius: 12px; margin-top: 8px;
+                font-size: 0.8rem; font-weight: 600;
+            }
+            .uba-p-summary.ok {
+                background: #f0fdf4; border: 1px solid #bbf7d0; color: #14532d;
+            }
+            .uba-p-summary.todo {
+                background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412;
+            }
+            .st-key-uba_patient_card input:focus,
+            .st-key-uba_patient_card textarea:focus {
+                border-color: #dc2626 !important;
+                box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16) !important;
+            }
+            .st-key-uba_emerg_cards div.stButton > button {
+                min-height: 58px !important;
+                border-radius: 13px !important;
+                font-weight: 700 !important;
+                white-space: pre-line !important;
+                line-height: 1.25 !important;
+            }
+            .st-key-uba_emerg_cards div.stButton > button[kind="secondary"] {
+                background: #ffffff !important;
+                border: 1.5px solid #e5e7eb !important;
+                color: #374151 !important;
+                box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04) !important;
+            }
+            .st-key-uba_emerg_cards div.stButton > button[kind="secondary"]:hover {
+                border-color: #fca5a5 !important;
+                background: #fff5f5 !important;
+            }
+            .st-key-uba_emerg_cards div.stButton > button[kind="primary"] {
+                background: linear-gradient(135deg, #e51b2b 0%, #a80f20 65%, #6d0b17 100%) !important;
+                border: 1.5px solid #fecaca !important;
+                color: #ffffff !important;
+                box-shadow: 0 6px 18px rgba(185, 28, 28, 0.34) !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
         )
-        p_phone = pi2.text_input(
-            "Contact Number *",
-            value=str(st.session_state.get("uba_contact_phone", "")),
-            placeholder="+91 / +1 / +44 ...",
-            key="uba_contact_phone_in",
-        )
-        pi3, pi4 = st.columns(2)
-        p_emerg = pi3.selectbox(
-            "Emergency Level",
-            ["Critical Emergency", "Urgent", "Normal"],
-            key="uba_emergency_in",
-        )
-        p_hosp = pi4.text_input(
-            "Admitted Hospital / Ward (optional)",
-            value=str(st.session_state.get("uba_hospital_hint", "")),
-            placeholder="Hospital name or area",
-            key="uba_hospital_hint_in",
-        )
-        st.session_state.uba_patient_name = p_name
-        st.session_state.uba_contact_phone = p_phone
-        st.session_state.uba_hospital_hint = p_hosp
 
-    if len(p_name.strip()) >= 2 and sum(c.isdigit() for c in p_phone) >= 6:
+        # Preserve prior values safely across reruns
+        prev_name = str(st.session_state.get("uba_patient_name", ""))
+        prev_phone_raw = str(st.session_state.get("uba_phone_local", ""))
+        prev_cc = str(st.session_state.get("uba_phone_cc", "+91"))
+        prev_emerg = str(st.session_state.get("uba_emergency_level", "Critical Emergency"))
+        prev_hosp = str(st.session_state.get("uba_hospital_hint", ""))
+
+        name_ok = len(prev_name.strip()) >= 2
+        phone_digits_prev = "".join(ch for ch in prev_phone_raw if ch.isdigit())
+        phone_ok_prev = len(phone_digits_prev) >= 6
+        done_cnt = int(name_ok) + int(phone_ok_prev)
+        badge_cls = "ready" if done_cnt == 2 else "todo"
+        badge_txt = "✓ Ready to Search" if done_cnt == 2 else f"{done_cnt} of 2 Required Done"
+
+        with st.container(key="uba_patient_card"):
+            st.markdown(
+                f'<div class="uba-p-head">'
+                f'<div><div class="uba-p-title">👤 4. Patient Information</div>'
+                f'<p class="uba-p-sub">Just 2 quick details so hospitals &amp; blood banks can confirm stock and reach you fast.</p></div>'
+                f'<span class="uba-p-badge {badge_cls}">{badge_txt}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+            # Required Fields with friendly examples & live inline validation
+            pi1, pi2 = st.columns([1.05, 1.25], gap="medium")
+            with pi1:
+                p_name = st.text_input(
+                    "Patient Full Name *",
+                    value=prev_name,
+                    placeholder="e.g., Priya Sharma",
+                    help="Full name of the patient who needs blood (used only to confirm your request).",
+                    key="uba_patient_name_in",
+                )
+                if len(p_name.strip()) >= 2:
+                    st.markdown('<div class="uba-p-hint ok">✓ Looks good</div>', unsafe_allow_html=True)
+                elif p_name.strip():
+                    st.markdown('<div class="uba-p-hint warn">Please enter at least 2 letters.</div>', unsafe_allow_html=True)
+                else:
+                    st.markdown('<div class="uba-p-hint" style="color:#64748b;">Example: Priya Sharma</div>', unsafe_allow_html=True)
+
+            with pi2:
+                cc_opts = ["+91", "+1", "+44", "+61", "+971", "+65", "Other"]
+                cc_idx = cc_opts.index(prev_cc) if prev_cc in cc_opts else 0
+                c_code_col, c_num_col = st.columns([0.9, 1.9], gap="small")
+                p_cc = c_code_col.selectbox(
+                    "Code",
+                    cc_opts,
+                    index=cc_idx,
+                    key="uba_phone_cc_in",
+                )
+                p_phone_local = c_num_col.text_input(
+                    "Contact Number *",
+                    value=prev_phone_raw,
+                    placeholder="e.g., 98765 43210",
+                    help="Active phone number where the hospital or blood bank can call back quickly.",
+                    key="uba_contact_phone_in",
+                )
+                local_digits = "".join(ch for ch in p_phone_local if ch.isdigit())
+                if len(local_digits) >= 10:
+                    st.markdown(f'<div class="uba-p-hint ok">✓ Valid number ({len(local_digits)} digits)</div>', unsafe_allow_html=True)
+                elif len(local_digits) >= 6:
+                    st.markdown(f'<div class="uba-p-hint ok">✓ Accepted ({len(local_digits)} digits — add full number if available)</div>', unsafe_allow_html=True)
+                elif p_phone_local.strip():
+                    st.markdown('<div class="uba-p-hint warn">Enter at least 6 digits (e.g., 98765 43210).</div>', unsafe_allow_html=True)
+                else:
+                    st.markdown('<div class="uba-p-hint" style="color:#64748b;">So blood banks can confirm stock immediately.</div>', unsafe_allow_html=True)
+
+            # Visual Clickable Emergency Priority Cards (much easier than a dropdown!)
+            st.markdown("**Emergency Priority**", help="Helps prioritize how urgently the blood bank should respond.")
+            emerg_options = [
+                ("Critical Emergency", "🚨 Critical\nWithin 2 hours"),
+                ("Urgent", "⏱️ Urgent\nNeeded today"),
+                ("Normal", "🗓️ Normal\nPlanned / Scheduled"),
+            ]
+            with st.container(key="uba_emerg_cards"):
+                ec1, ec2, ec3 = st.columns(3, gap="small")
+                for e_col, (e_val, e_lbl) in zip((ec1, ec2, ec3), emerg_options):
+                    if e_col.button(
+                        e_lbl,
+                        key=f"uba_em_{e_val.replace(' ', '_').lower()}",
+                        type="primary" if prev_emerg == e_val else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state.uba_emergency_level = e_val
+                        st.rerun()
+            p_emerg = str(st.session_state.get("uba_emergency_level", prev_emerg))
+
+            # Optional details cleanly separated
+            p_hosp = st.text_input(
+                "Admitted Hospital / Ward (optional)",
+                value=prev_hosp,
+                placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward",
+                help="Optional — also helps pre-fill your nearby location search below.",
+                key="uba_hospital_hint_in",
+            )
+            with st.expander("➕ Add optional details (age, bed/admission #, doctor, note)", expanded=False):
+                op1, op2, op3 = st.columns(3)
+                op_age = op1.number_input(
+                    "Patient Age",
+                    min_value=0,
+                    max_value=125,
+                    value=int(st.session_state.get("uba_patient_age", 0)),
+                    help="Leave 0 if not needed.",
+                    key="uba_patient_age_in",
+                )
+                op_adm = op2.text_input(
+                    "Admission # / Bed",
+                    value=str(st.session_state.get("uba_admission_no", "")),
+                    placeholder="e.g., ADM-402 / Bed 7",
+                    key="uba_admission_no_in",
+                )
+                op_doc = op3.text_input(
+                    "Doctor's Name",
+                    value=str(st.session_state.get("uba_doctor_name", "")),
+                    placeholder="e.g., Dr. Rao",
+                    key="uba_doctor_name_in",
+                )
+                op_note = st.text_input(
+                    "Short Note for Blood Bank",
+                    value=str(st.session_state.get("uba_patient_note", "")),
+                    placeholder="e.g., Needed before morning surgery",
+                    key="uba_patient_note_in",
+                )
+                st.session_state.uba_patient_age = int(op_age)
+                st.session_state.uba_admission_no = op_adm
+                st.session_state.uba_doctor_name = op_doc
+                st.session_state.uba_patient_note = op_note
+
+            p_phone_full = (
+                p_phone_local.strip()
+                if p_cc == "Other" or p_phone_local.strip().startswith("+")
+                else (f"{p_cc} {p_phone_local.strip()}" if p_phone_local.strip() else "")
+            )
+            st.session_state.uba_patient_name = p_name
+            st.session_state.uba_phone_local = p_phone_local
+            st.session_state.uba_phone_cc = p_cc
+            st.session_state.uba_contact_phone = p_phone_full
+            st.session_state.uba_hospital_hint = p_hosp
+
+            # Friendly live status summary ribbon
+            missing_now: list[str] = []
+            if len(p_name.strip()) < 2:
+                missing_now.append("Patient Full Name")
+            if len(local_digits) < 6:
+                missing_now.append("Contact Number (6+ digits)")
+
+            if not missing_now:
+                st.markdown(
+                    f'<div class="uba-p-summary ok">✅ Ready to search: <strong>{html.escape(bg)} · {html.escape(comp)}</strong> '
+                    f'({int(custom_u)} unit{"s" if int(custom_u) != 1 else ""}) · <strong>{html.escape(p_emerg)}</strong> · '
+                    f'Patient: <strong>{html.escape(p_name.strip())}</strong> ({html.escape(p_phone_full)})</div>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    f'<div class="uba-p-summary todo">Almost ready — please add: <strong>{html.escape(", ".join(missing_now))}</strong> '
+                    f'to unlock <strong>Find Available Blood Near You</strong> below.</div>',
+                    unsafe_allow_html=True,
+                )
+
+    if len(p_name.strip()) >= 2 and len("".join(ch for ch in p_phone_local if ch.isdigit())) >= 6:
         _render_unified_availability_section(
             bg=bg,
             comp=comp,
             units=int(custom_u),
             patient_name=p_name.strip(),
-            contact_phone=p_phone.strip(),
+            contact_phone=p_phone_full,
             emergency_level=p_emerg,
             hospital_hint=p_hosp.strip(),
-        )
-    else:
-        st.info(
-            "Complete **Blood Group, Component, Units Required, Patient Name, and Contact Number (6+ digits)** "
-            "above to unlock **Find Available Blood Near You**."
         )
 
 
