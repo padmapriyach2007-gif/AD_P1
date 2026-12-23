@@ -7,135 +7,117 @@ import {
   SUPPORTED_COMPONENTS,
   fetchAuthorizedBloodStock,
   getStockProviderStatus,
-  isStockFresh,
 } from '../services/eraktkosh.js';
 import { discoverNearbyFacilities } from '../services/googlePlaces.js';
-
-export const ALL_INDIA_STATES_UTS = [
-  'Andhra Pradesh',
-  'Arunachal Pradesh',
-  'Assam',
-  'Bihar',
-  'Chhattisgarh',
-  'Goa',
-  'Gujarat',
-  'Haryana',
-  'Himachal Pradesh',
-  'Jharkhand',
-  'Karnataka',
-  'Kerala',
-  'Madhya Pradesh',
-  'Maharashtra',
-  'Manipur',
-  'Meghalaya',
-  'Mizoram',
-  'Nagaland',
-  'Odisha',
-  'Punjab',
-  'Rajasthan',
-  'Sikkim',
-  'Tamil Nadu',
-  'Telangana',
-  'Tripura',
-  'Uttar Pradesh',
-  'Uttarakhand',
-  'West Bengal',
-  'Andaman and Nicobar Islands',
-  'Chandigarh',
-  'Dadra and Nagar Haveli and Daman and Diu',
-  'Delhi',
-  'Jammu and Kashmir',
-  'Ladakh',
-  'Lakshadweep',
-  'Puducherry',
-] as const;
-
-export const MATRIX_COMPONENTS = [
-  'Whole Blood',
-  'Packed Red Blood Cells (PRBC)',
-  'Fresh Frozen Plasma (FFP)',
-  'Platelets',
-  'Plasma',
-  'Cryoprecipitate',
-] as const;
-
-export const MATRIX_BLOOD_COLUMNS = [
-  'A+Ve',
-  'A-Ve',
-  'B+Ve',
-  'B-Ve',
-  'O+Ve',
-  'O-Ve',
-  'AB+Ve',
-  'AB-Ve',
-  'Oh+VE',
-  'Oh-VE',
-] as const;
-
-export type MatrixBloodCol = (typeof MATRIX_BLOOD_COLUMNS)[number];
-
-function mapGroupToCol(bg: string): MatrixBloodCol | null {
-  const m: Record<string, MatrixBloodCol> = {
-    'A+': 'A+Ve',
-    'A-': 'A-Ve',
-    'B+': 'B+Ve',
-    'B-': 'B-Ve',
-    'O+': 'O+Ve',
-    'O-': 'O-Ve',
-    'AB+': 'AB+Ve',
-    'AB-': 'AB-Ve',
-    'Oh+': 'Oh+VE',
-    'Oh-': 'Oh-VE',
-  };
-  return m[bg] ?? null;
-}
-
-function normalizeComponentLabel(raw: string): string {
-  const low = raw.trim().toLowerCase();
-  if (low === 'prbc' || low.includes('packed red')) return 'Packed Red Blood Cells (PRBC)';
-  if (low === 'ffp' || low.includes('fresh frozen')) return 'Fresh Frozen Plasma (FFP)';
-  if (low === 'whole blood') return 'Whole Blood';
-  if (low === 'platelets') return 'Platelets';
-  if (low === 'plasma') return 'Plasma';
-  if (low === 'cryoprecipitate') return 'Cryoprecipitate';
-  return raw;
-}
-
-function emptyMatrixRow(component: string): {
-  component: string;
-  units: Record<MatrixBloodCol, number | null>;
-} {
-  return {
-    component,
-    units: {
-      'A+Ve': null,
-      'A-Ve': null,
-      'B+Ve': null,
-      'B-Ve': null,
-      'O+Ve': null,
-      'O-Ve': null,
-      'AB+Ve': null,
-      'AB-Ve': null,
-      'Oh+VE': null,
-      'Oh-VE': null,
-    },
-  };
-}
+import {
+  ALL_INDIA_STATES_UTS,
+  FACILITY_CATEGORY_BUCKETS,
+  INDIA_STATE_DISTRICTS,
+  MATRIX_BLOOD_COLUMNS,
+  MATRIX_COMPONENTS,
+  type StockCentreRecord,
+  type StockMatrixRow,
+  buildBloodGroupBreakdown,
+  classifyStockAvailabilityStatus,
+  emptyMatrixRow,
+  filterAndSortStockCentres,
+  isEligibleVerifiedBloodFacility,
+  mapFacilityCategoryBucket,
+  mapGroupToCol,
+  normalizeComponentLabel,
+} from '../services/bloodStockSearch.js';
 
 export const bloodAvailabilityModuleRouter = Router();
 
+/**
+ * Dynamic States & Districts endpoint for Blood Availability Search.
+ * Merges the structured India States/UTs dataset with any live states/districts in PostgreSQL.
+ */
+bloodAvailabilityModuleRouter.get('/locations', async (req, res) => {
+  const requestedState = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+  const stateSet = new Set<string>(ALL_INDIA_STATES_UTS);
+  const districtSet = new Set<string>(
+    requestedState ? INDIA_STATE_DISTRICTS[requestedState] ?? [] : [],
+  );
+
+  try {
+    const stRows = await query<{ state: string | null }>(
+      `SELECT DISTINCT state FROM blood_banks WHERE state IS NOT NULL AND TRIM(state) <> ''`,
+    );
+    for (const r of stRows.rows) {
+      if (r.state) stateSet.add(r.state.trim());
+    }
+    if (requestedState) {
+      const distRows = await query<{ district: string | null }>(
+        `SELECT DISTINCT district FROM blood_banks
+         WHERE LOWER(TRIM(state)) = LOWER(TRIM($1)) AND district IS NOT NULL AND TRIM(district) <> ''`,
+        [requestedState],
+      );
+      for (const r of distRows.rows) {
+        if (r.district) districtSet.add(r.district.trim());
+      }
+    }
+  } catch {
+    // DB offline — continue with static geographical registry cleanly
+  }
+
+  res.json({
+    states: Array.from(stateSet).sort((a, b) => a.localeCompare(b)),
+    state: requestedState || null,
+    districts: Array.from(districtSet).sort((a, b) => a.localeCompare(b)),
+  });
+});
+
 const searchSchema = z.object({
   service: z.string().trim().default('Blood Availability'),
+  searchMode: z.enum(['state_district', 'nearby']).default('state_district'),
   state: z.string().trim().max(120).optional(),
   district: z.string().trim().max(120).optional(),
+  locationQuery: z.string().trim().max(180).optional(),
   bloodCentre: z.string().trim().max(180).optional(),
   bloodGroup: z.string().trim().max(12).default('All'),
-  component: z.string().trim().max(80).default('All'),
+  component: z.string().trim().max(80).default('Whole Blood'),
+  categoryBucket: z
+    .enum(['All', ...FACILITY_CATEGORY_BUCKETS])
+    .default('All'),
   lat: z.number().finite().min(-90).max(90).optional(),
   lng: z.number().finite().min(-180).max(180).optional(),
   radiusKm: z.number().finite().min(1).max(200).default(50),
-  sortBy: z.enum(['nearest', 'name']).default('nearest'),
+  sortBy: z.enum(['nearest', 'availability', 'latest', 'name']).default('nearest'),
+  page: z.number().int().min(1).default(1),
+  pageSize: z.number().int().min(1).max(100).default(10),
 });
+
+async function geocodePlace(place: string): Promise<{ lat: number; lng: number } | null> {
+  try {
+    if (hasGoogleMapsServerKey()) {
+      const gr = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(place)}&key=${encodeURIComponent(env.googleMapsServerApiKey)}`,
+        { signal: AbortSignal.timeout(7000) },
+      );
+      const gd = (await gr.json()) as { results?: Array<{ geometry?: { location?: { lat: number; lng: number } } }> };
+      const loc = gd.results?.[0]?.geometry?.location;
+      if (loc) return { lat: loc.lat, lng: loc.lng };
+    } else {
+      const nr = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(place)}`,
+        {
+          headers: { 'User-Agent': 'BloodBee-AvailabilityModule/1.0' },
+          signal: AbortSignal.timeout(7000),
+        },
+      );
+      if (nr.ok) {
+        const rows = (await nr.json()) as Array<{ lat?: string; lon?: string }>;
+        if (rows[0]?.lat && rows[0]?.lon) {
+          return { lat: Number(rows[0].lat), lng: Number(rows[0].lon) };
+        }
+      }
+    }
+  } catch {
+    // Geocoding failed cleanly
+  }
+  return null;
+}
 
 bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
   try {
@@ -145,79 +127,29 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       return;
     }
     const d = parsed.data;
-    const stateLow = (d.state || '').toLowerCase();
-    const distLow = (d.district || '').toLowerCase();
-    const centreLow = (d.bloodCentre || '').toLowerCase();
-    const bgTarget = d.bloodGroup !== 'All' && (BLOOD_GROUPS as readonly string[]).includes(d.bloodGroup)
-      ? d.bloodGroup
-      : null;
+    const fetchedAt = new Date().toISOString();
+    const bgTarget =
+      d.bloodGroup !== 'All' && (BLOOD_GROUPS as readonly string[]).includes(d.bloodGroup)
+        ? d.bloodGroup
+        : null;
     const compTarget = d.component !== 'All' ? normalizeComponentLabel(d.component) : null;
 
-    // Resolve coordinates if State / District selected without GPS
-    let originLat = d.lat ?? null;
-    let originLng = d.lng ?? null;
-    if ((originLat === null || originLng === null) && (d.district || d.state)) {
+    let origin: { lat: number; lng: number } | null =
+      d.lat !== undefined && d.lng !== undefined ? { lat: d.lat, lng: d.lng } : null;
+
+    if (!origin && d.locationQuery) {
+      origin = await geocodePlace(d.locationQuery);
+    } else if (!origin && (d.district || d.state)) {
       const place = [d.district, d.state, 'India'].filter(Boolean).join(', ');
-      try {
-        if (hasGoogleMapsServerKey()) {
-          const gr = await fetch(
-            `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(place)}&key=${encodeURIComponent(env.googleMapsServerApiKey)}`,
-            { signal: AbortSignal.timeout(7000) },
-          );
-          const gd = (await gr.json()) as { results?: Array<{ geometry?: { location?: { lat: number; lng: number } } }> };
-          const loc = gd.results?.[0]?.geometry?.location;
-          if (loc) {
-            originLat = loc.lat;
-            originLng = loc.lng;
-          }
-        } else {
-          const nr = await fetch(
-            `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(place)}`,
-            {
-              headers: { 'User-Agent': 'BloodBee-AvailabilityModule/1.0' },
-              signal: AbortSignal.timeout(7000),
-            },
-          );
-          if (nr.ok) {
-            const rows = (await nr.json()) as Array<{ lat?: string; lon?: string }>;
-            if (rows[0]?.lat && rows[0]?.lon) {
-              originLat = Number(rows[0].lat);
-              originLng = Number(rows[0].lon);
-            }
-          }
-        }
-      } catch {
-        // Leave null cleanly
-      }
-    }
-    const origin = originLat !== null && originLng !== null ? { lat: originLat, lng: originLng } : null;
-
-    interface CentreRecord {
-      id: string;
-      name: string;
-      address: string;
-      state: string | null;
-      district: string | null;
-      city: string | null;
-      category: string;
-      centreType: string;
-      phone: string | null;
-      email: string | null;
-      lat: number;
-      lng: number;
-      distanceKm: number | null;
-      availabilitySummary: string;
-      totalMatchingUnits: number | null;
-      lastUpdatedAt: string | null;
-      dataSource: string;
-      verificationStatus: 'Verified Live' | 'Registered / Manual' | 'Unverified Directory';
-      stockMatrix: Array<{
-        component: string;
-        units: Record<MatrixBloodCol, number | null>;
-      }>;
+      origin = await geocodePlace(place);
     }
 
-    const byId = new Map<string, CentreRecord>();
+    const byId = new Map<string, StockCentreRecord>();
+    const providerStatus = getStockProviderStatus();
+    let sourceTemporarilyUnavailable = false;
+    let sourceLimitationNote: string | null = !providerStatus.anyConfigured
+      ? 'Official e-RaktKosh / UHI live API credentials are not configured on this server (e-RaktKosh has no open public JSON API). Showing verified BloodBee database inventory, synced official records, and verified blood-bank directory listings without fabricated stock.'
+      : null;
 
     // 1. Authorized e-RaktKosh / UHI live stock (ONLY when credentials are configured)
     if (origin && bgTarget && compTarget) {
@@ -237,10 +169,21 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
           bloodGroup: bgTarget as (typeof BLOOD_GROUPS)[number],
           component: apiComp,
         });
+        if (live.error) {
+          sourceTemporarilyUnavailable = true;
+          sourceLimitationNote = live.error;
+        }
         for (const r of live.records) {
           const row = emptyMatrixRow(compTarget);
           const col = mapGroupToCol(bgTarget);
           if (col) row.units[col] = r.availableUnits;
+          const matrix = [row];
+          const status = classifyStockAvailabilityStatus({
+            verified: r.verified,
+            availableUnits: r.availableUnits,
+            officialUpdatedAt: r.lastStockUpdatedAt,
+            sourceTemporarilyUnavailable: Boolean(live.error),
+          });
           byId.set(`ext:${r.externalId}`, {
             id: `ext:${r.externalId}`,
             name: r.name,
@@ -249,25 +192,33 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
             district: d.district || null,
             city: r.city,
             category: 'Authorized Registry',
+            categoryBucket: mapFacilityCategoryBucket({ category: 'Authorized Registry', name: r.name }),
             centreType: r.name.toLowerCase().includes('storage') ? 'Blood Storage Centre' : 'Blood Bank',
             phone: r.phone,
             email: null,
             lat: r.lat,
             lng: r.lng,
             distanceKm: Number(haversineDistanceKm(origin, { lat: r.lat, lng: r.lng }).toFixed(2)),
+            bloodGroup: bgTarget,
+            component: compTarget,
+            availableUnits: r.availableUnits,
+            availabilityStatus: status,
             availabilitySummary:
-              r.availableUnits !== null ? `${bgTarget}: ${r.availableUnits} u (${compTarget})` : 'Unavailable',
+              r.availableUnits !== null ? `${bgTarget}: ${r.availableUnits} u (${compTarget})` : status,
             totalMatchingUnits: r.availableUnits,
+            officialUpdatedAt: r.lastStockUpdatedAt,
             lastUpdatedAt: r.lastStockUpdatedAt,
+            lastSyncedAt: live.fetchedAt,
             dataSource: r.source,
-            verificationStatus: r.verified && isStockFresh(r.lastStockUpdatedAt) ? 'Verified Live' : 'Unverified Directory',
-            stockMatrix: [row],
+            verificationStatus: status === 'Available' || status === 'Limited Stock' || status === 'Out of Stock' ? 'Verified Live' : 'Unverified Directory',
+            stockMatrix: matrix,
+            bloodGroupBreakdown: buildBloodGroupBreakdown(matrix),
           });
         }
       }
     }
 
-    // 2. Registered PostgreSQL blood_banks + full component × blood-group inventory matrix
+    // 2. Synced inventory from InventorySyncEngine + Registered PostgreSQL blood_banks
     try {
       const dbBanks = await query<{
         id: string;
@@ -278,6 +229,7 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
         city: string | null;
         category: string | null;
         centre_type: string | null;
+        license_number: string | null;
         phone: string | null;
         email: string | null;
         lat: number;
@@ -285,7 +237,8 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
         verified: boolean;
         updated_at: string;
       }>(
-        `SELECT id, name, address, state, district, city, category, centre_type, phone, email, lat, lng, verified, updated_at::text
+        `SELECT id, name, address, state, district, city, category, centre_type,
+                license_number, phone, email, lat, lng, verified, updated_at::text
          FROM blood_banks`,
       );
       const dbBatches = await query<{
@@ -311,8 +264,24 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       }
 
       for (const bb of dbBanks.rows) {
+        const isStorage = (bb.centre_type || '').toLowerCase().includes('storage');
+        const isHospitalBank = (bb.centre_type || '').toLowerCase().includes('hospital');
+        if (
+          !isEligibleVerifiedBloodFacility({
+            name: bb.name,
+            hasOfficialRegistryId: false,
+            hasLicenseNumber: Boolean(bb.license_number),
+            hasAdminVerification: Boolean(bb.verified),
+            isHospitalBloodBankConfirmed: isHospitalBank,
+            isStorageCentreConfirmed: isStorage,
+            verificationStatus: bb.verified ? 'verified' : 'unverified',
+          })
+        ) {
+          continue;
+        }
+
         const bRows = batchMap.get(bb.id) ?? [];
-        const matrixByComp = new Map<string, { component: string; units: Record<MatrixBloodCol, number | null> }>();
+        const matrixByComp = new Map<string, StockMatrixRow>();
         for (const cName of MATRIX_COMPONENTS) {
           matrixByComp.set(cName, emptyMatrixRow(cName));
         }
@@ -342,9 +311,20 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
           }
         }
 
-        const filteredMatrix = Array.from(matrixByComp.values()).filter((m) =>
-          compTarget ? m.component === compTarget : true,
-        );
+        const fullMatrix = Array.from(matrixByComp.values());
+        const filteredMatrix = fullMatrix.filter((m) => (compTarget ? m.component === compTarget : true));
+        const officialTs = latestTs || bb.updated_at;
+        const unitsForStatus = hasAnyMatch ? totalMatch : null;
+        const status = classifyStockAvailabilityStatus({
+          verified: Boolean(bb.verified && latestTs),
+          availableUnits: unitsForStatus,
+          officialUpdatedAt: officialTs,
+        });
+
+        const distKm = origin ? Number(haversineDistanceKm(origin, { lat: bb.lat, lng: bb.lng }).toFixed(2)) : null;
+        if (d.searchMode === 'nearby' && distKm !== null && distKm > d.radiusKm) {
+          continue;
+        }
 
         byId.set(`db:${bb.id}`, {
           id: bb.id,
@@ -354,32 +334,63 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
           district: bb.district,
           city: bb.city,
           category: bb.category || 'Registered Facility',
+          categoryBucket: mapFacilityCategoryBucket({
+            category: bb.category,
+            centreType: bb.centre_type,
+            name: bb.name,
+          }),
           centreType: bb.centre_type || 'Blood Bank',
           phone: bb.phone,
           email: bb.email,
           lat: bb.lat,
           lng: bb.lng,
-          distanceKm: origin ? Number(haversineDistanceKm(origin, { lat: bb.lat, lng: bb.lng }).toFixed(2)) : null,
-          availabilitySummary: summaryParts.length > 0 ? summaryParts.slice(0, 6).join(', ') : (hasAnyMatch ? '0 units' : 'Stock not updated'),
-          totalMatchingUnits: hasAnyMatch ? totalMatch : null,
-          lastUpdatedAt: latestTs || bb.updated_at,
+          distanceKm: distKm,
+          bloodGroup: bgTarget || 'All Blood Groups',
+          component: compTarget || 'All Components',
+          availableUnits: unitsForStatus,
+          availabilityStatus: status,
+          availabilitySummary:
+            summaryParts.length > 0 ? summaryParts.slice(0, 6).join(', ') : status,
+          totalMatchingUnits: unitsForStatus,
+          officialUpdatedAt: officialTs,
+          lastUpdatedAt: officialTs,
+          lastSyncedAt: fetchedAt,
           dataSource: 'lifelink_db',
           verificationStatus: bb.verified && latestTs ? 'Registered / Manual' : 'Unverified Directory',
           stockMatrix: filteredMatrix,
+          bloodGroupBreakdown: buildBloodGroupBreakdown(fullMatrix),
         });
       }
     } catch {
       // DB offline — never invent records
     }
 
-    // 3. Google Places real directory fallback (strictly unverified, dash matrix!)
+    // 3. Google Places verified blood-bank directory ONLY (never ordinary hospitals!)
     if (origin && hasGoogleMapsServerKey()) {
       try {
         const gp = await discoverNearbyFacilities(origin.lat, origin.lng, Math.min(50, d.radiusKm), false);
         for (const f of gp.facilities) {
+          // Strict rule: Do NOT display ordinary hospitals!
+          const nameLow = f.name.toLowerCase();
+          const isBloodFacility =
+            f.kind === 'blood_bank' ||
+            nameLow.includes('blood bank') ||
+            nameLow.includes('blood centre') ||
+            nameLow.includes('blood center') ||
+            nameLow.includes('blood storage') ||
+            nameLow.includes('transfusion');
+          if (!isBloodFacility) continue;
+
           const key = `gp:${f.placeId}`;
           if (byId.has(key)) continue;
-          const emptyRows = (compTarget ? [compTarget] : [...MATRIX_COMPONENTS]).map((c) => emptyMatrixRow(c));
+          const fullMatrix = [...MATRIX_COMPONENTS].map((c) => emptyMatrixRow(c));
+          const filteredMatrix = (compTarget ? [compTarget] : [...MATRIX_COMPONENTS]).map((c) => emptyMatrixRow(c));
+          const status = classifyStockAvailabilityStatus({
+            verified: false,
+            availableUnits: null,
+            officialUpdatedAt: null,
+            sourceTemporarilyUnavailable,
+          });
           byId.set(key, {
             id: f.placeId,
             name: f.name,
@@ -387,19 +398,27 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
             state: d.state || null,
             district: d.district || null,
             city: f.city,
-            category: 'Not Listed',
-            centreType: f.kind === 'hospital' ? 'Blood Storage Centre' : 'Blood Bank',
+            category: 'Directory Blood Centre',
+            categoryBucket: mapFacilityCategoryBucket({ category: 'Directory Blood Centre', name: f.name }),
+            centreType: nameLow.includes('storage') ? 'Blood Storage Centre' : 'Blood Bank',
             phone: f.phone,
             email: null,
             lat: f.coords.lat,
             lng: f.coords.lng,
             distanceKm: Number(haversineDistanceKm(origin, f.coords).toFixed(2)),
-            availabilitySummary: 'Live stock unavailable',
+            bloodGroup: bgTarget || 'All Blood Groups',
+            component: compTarget || 'All Components',
+            availableUnits: null,
+            availabilityStatus: status,
+            availabilitySummary: status,
             totalMatchingUnits: null,
+            officialUpdatedAt: null,
             lastUpdatedAt: null,
+            lastSyncedAt: fetchedAt,
             dataSource: 'google_places',
             verificationStatus: 'Unverified Directory',
-            stockMatrix: emptyRows,
+            stockMatrix: filteredMatrix,
+            bloodGroupBreakdown: buildBloodGroupBreakdown(fullMatrix),
           });
         }
       } catch {
@@ -407,31 +426,34 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       }
     }
 
-    // Combined AND filtering across State, District, Blood Centre name, Blood Group, and Component
-    const filtered = Array.from(byId.values()).filter((c) => {
-      if (stateLow && c.state && !c.state.toLowerCase().includes(stateLow)) return false;
-      if (distLow && c.district && !c.district.toLowerCase().includes(distLow)) return false;
-      if (centreLow && !`${c.name} ${c.address} ${c.city || ''}`.toLowerCase().includes(centreLow)) return false;
-      if (bgTarget && c.totalMatchingUnits === 0 && c.verificationStatus !== 'Unverified Directory') {
-        // Keep unverified directory entries visible transparently, exclude confirmed 0 only?
-        // Actually keep all matching facilities so users see explicit "0" stock rather than wondering where a centre went.
-      }
-      return true;
+    const sorted = filterAndSortStockCentres(Array.from(byId.values()), {
+      state: d.searchMode === 'state_district' ? d.state : undefined,
+      district: d.searchMode === 'state_district' ? d.district : undefined,
+      bloodCentre: d.bloodCentre,
+      categoryBucket: d.categoryBucket,
+      sortBy: d.sortBy,
     });
 
-    filtered.sort((a, b) => {
-      if (d.sortBy === 'name') return a.name.localeCompare(b.name);
-      return (a.distanceKm ?? 999999) - (b.distanceKm ?? 999999);
-    });
+    const total = sorted.length;
+    const totalPages = Math.max(1, Math.ceil(total / d.pageSize));
+    const safePage = Math.min(d.page, totalPages);
+    const paged = sorted.slice((safePage - 1) * d.pageSize, safePage * d.pageSize);
 
     res.json({
       service: d.service,
+      searchMode: d.searchMode,
       resolvedOrigin: origin,
-      fetchedAt: new Date().toISOString(),
-      stockProvider: getStockProviderStatus(),
+      fetchedAt,
+      lastSyncedAt: fetchedAt,
+      stockProvider: providerStatus,
+      limitationNote: sourceLimitationNote,
       columns: MATRIX_BLOOD_COLUMNS,
-      total: filtered.length,
-      centres: filtered,
+      total,
+      page: safePage,
+      pageSize: d.pageSize,
+      totalPages,
+      centres: sorted,
+      pagedCentres: paged,
     });
   } catch (err) {
     next(err);

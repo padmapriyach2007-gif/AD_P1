@@ -16,6 +16,16 @@ import { coarsenDonorCoords, isValidDeliveryTransition } from '../dist/services/
 import { classifyTrafficLevel, decodePolyline } from '../dist/services/googleRoutes.js';
 import { signAuthToken, verifyAuthToken } from '../dist/services/auth.js';
 import {
+  ALL_INDIA_STATES_UTS,
+  INDIA_STATE_DISTRICTS,
+  buildBloodGroupBreakdown,
+  classifyStockAvailabilityStatus,
+  emptyMatrixRow,
+  filterAndSortStockCentres,
+  isEligibleVerifiedBloodFacility,
+  mapFacilityCategoryBucket,
+} from '../dist/services/bloodStockSearch.js';
+import {
   calculateEligibility,
   calculatePriorityScore,
   classifyStockLevel,
@@ -413,4 +423,92 @@ test('Global blood facility verification excludes dental/eye/vet/general hospita
   assert.equal(getCountryRegistryMetadata('GB').authority.includes('NHS'), true);
   assert.equal(getCountryRegistryMetadata('SG').authority.includes('HSA'), true);
   assert.equal(getCountryRegistryMetadata('ZZ').countryCode, 'ZZ');
+});
+
+test('Government-style blood stock availability search: states/districts, 6 statuses, 8-group breakdown, category & hospital exclusion', () => {
+  // 1. Dynamic state & district dataset
+  assert.equal(ALL_INDIA_STATES_UTS.length >= 36, true);
+  assert.equal(INDIA_STATE_DISTRICTS['Andhra Pradesh'].includes('Guntur'), true);
+  assert.equal(INDIA_STATE_DISTRICTS['Telangana'].includes('Hyderabad'), true);
+
+  // 2. All 6 inventory statuses — missing stock (null) is NEVER Out of Stock (0), stale is NEVER live
+  const nowMs = Date.parse('2026-12-23T12:00:00Z');
+  const freshTs = '2026-12-23T11:30:00Z';
+  const staleTs = '2026-12-23T04:00:00Z';
+
+  assert.equal(classifyStockAvailabilityStatus({ verified: true, availableUnits: 12, officialUpdatedAt: freshTs, maxAgeMinutes: 120, nowMs }), 'Available');
+  assert.equal(classifyStockAvailabilityStatus({ verified: true, availableUnits: 3, officialUpdatedAt: freshTs, maxAgeMinutes: 120, nowMs }), 'Limited Stock');
+  assert.equal(classifyStockAvailabilityStatus({ verified: true, availableUnits: 0, officialUpdatedAt: freshTs, maxAgeMinutes: 120, nowMs }), 'Out of Stock');
+  assert.equal(classifyStockAvailabilityStatus({ verified: false, availableUnits: null, officialUpdatedAt: null, maxAgeMinutes: 120, nowMs }), 'Inventory Not Verified');
+  assert.equal(classifyStockAvailabilityStatus({ verified: true, availableUnits: null, officialUpdatedAt: freshTs, maxAgeMinutes: 120, nowMs }), 'Inventory Not Verified');
+  assert.equal(classifyStockAvailabilityStatus({ verified: true, availableUnits: 15, officialUpdatedAt: staleTs, maxAgeMinutes: 120, nowMs }), 'Inventory Data Stale');
+  assert.equal(classifyStockAvailabilityStatus({ verified: true, availableUnits: 10, officialUpdatedAt: freshTs, maxAgeMinutes: 120, nowMs, sourceTemporarilyUnavailable: true }), 'Source Temporarily Unavailable');
+
+  // 3. Ordinary hospitals are excluded; Government, Other Verified, Hospital Blood Bank, Storage Centre are bucketed
+  assert.equal(isEligibleVerifiedBloodFacility({
+    name: 'City General Hospital',
+    hasOfficialRegistryId: false,
+    hasLicenseNumber: false,
+    hasAdminVerification: false,
+    isHospitalBloodBankConfirmed: false,
+    isStorageCentreConfirmed: false,
+    verificationStatus: 'unverified',
+  }), false);
+
+  assert.equal(mapFacilityCategoryBucket({ category: 'Government', centreType: 'Blood Bank', name: 'GGH Guntur Blood Bank' }), 'Government Blood Banks');
+  assert.equal(mapFacilityCategoryBucket({ category: 'Charitable', centreType: 'Blood Bank', name: 'Red Cross Blood Centre' }), 'Other Verified Blood Banks');
+  assert.equal(mapFacilityCategoryBucket({ category: 'Private', centreType: 'Hospital Blood Bank', name: 'Apollo Hospital Blood Bank' }), 'Verified Hospital Blood Banks');
+  assert.equal(mapFacilityCategoryBucket({ category: 'Public', centreType: 'Blood Storage Centre', name: 'Tenali Blood Storage Centre' }), 'Verified Blood Storage Centres');
+
+  // 4. 8-Blood-Group x Component breakdown preserves exact source quantities & keeps null distinct from 0
+  const wbRow = emptyMatrixRow('Whole Blood');
+  wbRow.units['A+Ve'] = 8;
+  wbRow.units['O-Ve'] = 0;
+  const prbcRow = emptyMatrixRow('Packed Red Blood Cells (PRBC)');
+  prbcRow.units['A+Ve'] = 5;
+  const pltRow = emptyMatrixRow('Platelets');
+  pltRow.units['B+Ve'] = 2;
+  const plsRow = emptyMatrixRow('Plasma');
+  plsRow.units['AB+Ve'] = 6;
+
+  const breakdown = buildBloodGroupBreakdown([wbRow, prbcRow, pltRow, plsRow]);
+  assert.equal(breakdown.length, 8);
+  const aPos = breakdown.find((r) => r.bloodGroup === 'A+');
+  const oNeg = breakdown.find((r) => r.bloodGroup === 'O-');
+  const bPos = breakdown.find((r) => r.bloodGroup === 'B+');
+  const abPos = breakdown.find((r) => r.bloodGroup === 'AB+');
+  assert.equal(aPos?.wholeBlood, 8);
+  assert.equal(aPos?.prbc, 5);
+  assert.equal(aPos?.platelets, null);
+  assert.equal(oNeg?.wholeBlood, 0);
+  assert.equal(oNeg?.prbc, null);
+  assert.equal(bPos?.platelets, 2);
+  assert.equal(abPos?.plasma, 6);
+
+  // 5. Filtering by State, District, Category Bucket, Empty Results, and Sorting
+  const sample = [
+    {
+      id: '1', name: 'Govt General Hospital Blood Bank', address: 'Guntur', state: 'Andhra Pradesh', district: 'Guntur', city: 'Guntur',
+      category: 'Government', categoryBucket: 'Government Blood Banks', centreType: 'Blood Bank', phone: '104', email: null,
+      lat: 16.3, lng: 80.4, distanceKm: 4.2, bloodGroup: 'O+', component: 'Whole Blood', availableUnits: 12,
+      availabilityStatus: 'Available', availabilitySummary: 'O+: 12', totalMatchingUnits: 12,
+      officialUpdatedAt: freshTs, lastUpdatedAt: freshTs, lastSyncedAt: freshTs, dataSource: 'eraktkosh',
+      verificationStatus: 'Verified Live', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
+    },
+    {
+      id: '2', name: 'Red Cross Blood Centre', address: 'Vijayawada', state: 'Andhra Pradesh', district: 'Krishna', city: 'Vijayawada',
+      category: 'Charitable', categoryBucket: 'Other Verified Blood Banks', centreType: 'Blood Bank', phone: null, email: null,
+      lat: 16.5, lng: 80.6, distanceKm: 1.5, bloodGroup: 'O+', component: 'Whole Blood', availableUnits: 3,
+      availabilityStatus: 'Limited Stock', availabilitySummary: 'O+: 3', totalMatchingUnits: 3,
+      officialUpdatedAt: staleTs, lastUpdatedAt: staleTs, lastSyncedAt: freshTs, dataSource: 'lifelink_db',
+      verificationStatus: 'Registered / Manual', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
+    },
+  ];
+
+  assert.equal(filterAndSortStockCentres(sample, { state: 'Andhra Pradesh', district: 'Guntur' }).length, 1);
+  assert.equal(filterAndSortStockCentres(sample, { categoryBucket: 'Government Blood Banks' }).length, 1);
+  assert.equal(filterAndSortStockCentres(sample, { state: 'Kerala' }).length, 0);
+  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'availability' })[0].id, '1');
+  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'nearest' })[0].id, '2');
+  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'latest' })[0].id, '1');
 });

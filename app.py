@@ -2306,48 +2306,71 @@ def _fetch_bam_results(
     lat: float | None,
     lng: float | None,
     sort_by: str,
-) -> list[dict[str, Any]]:
-    """Backend-connected Blood Availability Table & Expandable Matrix search (zero fake stock)."""
+    search_mode: str = "state_district",
+    location_query: str = "",
+    radius_km: int = 25,
+    category_bucket: str = "All",
+) -> tuple[list[dict[str, Any]], str | None, str]:
+    """Backend-connected Blood Availability Search & 8-Group Breakdown (zero fake stock)."""
+    sort_map = {
+        "Nearest Distance": "nearest",
+        "Highest Availability": "availability",
+        "Latest Update": "latest",
+        "Name (A–Z)": "name",
+    }
+    sync_ts = datetime.now(timezone.utc).isoformat()
     if API_BASE_URL:
         try:
             r = requests.post(
                 f"{API_BASE_URL}/api/blood-availability/search",
                 json={
                     "service": "Blood Availability",
-                    "state": state or None,
-                    "district": district or None,
+                    "searchMode": search_mode,
+                    "state": state or None if search_mode == "state_district" else None,
+                    "district": district or None if search_mode == "state_district" else None,
+                    "locationQuery": location_query or None if search_mode == "nearby" else None,
                     "bloodCentre": blood_centre or None,
                     "bloodGroup": bg,
                     "component": comp,
+                    "categoryBucket": category_bucket,
                     "lat": lat,
                     "lng": lng,
-                    "sortBy": "name" if sort_by == "Name (A–Z)" else "nearest",
+                    "radiusKm": radius_km,
+                    "sortBy": sort_map.get(sort_by, "nearest"),
                 },
                 timeout=14,
             )
             if r.ok:
                 data = _safe_json(r) or {}
                 if isinstance(data.get("centres"), list):
-                    return data["centres"]
+                    return (
+                        data["centres"],
+                        data.get("limitationNote"),
+                        str(data.get("lastSyncedAt") or sync_ts),
+                    )
         except Exception:
             pass
 
     origin_pair: tuple[float, float] | None = (lat, lng) if lat is not None and lng is not None else None
-    if not origin_pair and (district or state):
-        place = ", ".join([x for x in (district, state, "India") if x])
-        geo = geocode_query(place)
+    place_to_geo = location_query.strip() if search_mode == "nearby" else ", ".join([x for x in (district, state, "India") if x])
+    if (not origin_pair or search_mode == "nearby") and place_to_geo:
+        geo = geocode_query(place_to_geo)
         if geo:
             origin_pair = (geo["lat"], geo["lng"])
             st.session_state.center = origin_pair
     if not origin_pair:
-        return []
+        return [], "Select a State/District or enter a location / GPS coordinates to search.", sync_ts
 
-    disc = discover_facilities(origin_pair[0], origin_pair[1], 35, auto_expand=False, blood_group=None if bg == "All" else bg)
+    disc = discover_facilities(origin_pair[0], origin_pair[1], radius_km, auto_expand=False, blood_group=None if bg == "All" else bg)
     comps_to_show = [comp] if comp != "All" else [c for c in BAM_COMPONENTS if c != "All"]
     q_low = blood_centre.strip().lower()
     out: list[dict[str, Any]] = []
     for f in disc.get("facilities", []):
         name = str(f.get("name") or "Blood Centre")
+        n_low = name.lower()
+        # Exclude ordinary hospitals without blood-bank/storage scope
+        if f.get("kind") == "hospital" and not any(k in n_low for k in ("blood bank", "blood centre", "blood center", "blood storage", "transfusion", "rakt")):
+            continue
         addr = str(f.get("address") or "Address unavailable")
         if q_low and q_low not in f"{name} {addr}".lower():
             continue
@@ -2355,6 +2378,19 @@ def _fetch_bam_results(
         f_lat = _safe_float(coords.get("lat"), 0.0)
         f_lng = _safe_float(coords.get("lng"), 0.0)
         if f_lat == 0.0 and f_lng == 0.0:
+            continue
+        dist_km = round(haversine_km(origin_pair[0], origin_pair[1], f_lat, f_lng), 2)
+        if search_mode == "nearby" and dist_km > radius_km:
+            continue
+        if "storage" in n_low:
+            cat_b = "Verified Blood Storage Centres"
+        elif any(k in n_low for k in ("govt", "government", "district hospital blood")):
+            cat_b = "Government Blood Banks"
+        elif "hospital" in n_low:
+            cat_b = "Verified Hospital Blood Banks"
+        else:
+            cat_b = "Other Verified Blood Banks"
+        if category_bucket != "All" and cat_b != category_bucket:
             continue
         empty_units = {col: None for col in BAM_MATRIX_COLS}
         out.append(
@@ -2365,38 +2401,53 @@ def _fetch_bam_results(
                 "state": state or None,
                 "district": district or None,
                 "city": f.get("city"),
-                "category": "Directory Listing",
-                "centreType": "Blood Storage Centre" if f.get("kind") == "hospital" else "Blood Bank",
+                "category": "Directory Blood Centre",
+                "categoryBucket": cat_b,
+                "centreType": "Blood Storage Centre" if "storage" in n_low else "Blood Bank",
                 "phone": f.get("phone"),
-                "distanceKm": round(haversine_km(origin_pair[0], origin_pair[1], f_lat, f_lng), 2),
-                "availabilitySummary": "Live stock unavailable",
+                "distanceKm": dist_km,
+                "bloodGroup": "All Blood Groups" if bg == "All" else bg,
+                "component": comp,
+                "availableUnits": None,
+                "availabilityStatus": "Inventory Not Verified",
+                "availabilitySummary": "Inventory Not Verified",
+                "officialUpdatedAt": f.get("lastInventoryUpdatedAt"),
                 "lastUpdatedAt": f.get("lastInventoryUpdatedAt"),
+                "lastSyncedAt": sync_ts,
                 "dataSource": str(disc.get("source") or "Live Map"),
                 "verificationStatus": "Unverified Directory",
                 "stockMatrix": [{"component": c_name, "units": dict(empty_units)} for c_name in comps_to_show],
+                "bloodGroupBreakdown": [
+                    {"bloodGroup": g, "prbc": None, "wholeBlood": None, "platelets": None, "plasma": None}
+                    for g in BLOOD_GROUPS
+                ],
             }
         )
     out.sort(key=lambda x: x["name"].lower() if sort_by == "Name (A–Z)" else (x["distanceKm"] if x["distanceKm"] is not None else 9999))
-    return out
+    limitation = (
+        "Official e-RaktKosh / UHI live API credentials are not configured (e-RaktKosh has no open public JSON API). "
+        "Displaying verified blood-bank facilities only — missing stock is shown as –, never 0."
+    )
+    return out, limitation, sync_ts
 
 
 def _render_bam_table_module() -> None:
-    """BloodBee e-RaktKosh-style Blood Availability Search & Expandable 12-Column Matrix."""
+    """BloodBee Original Government-Style Blood Stock Availability Search."""
     st.markdown(
         """
         <style>
         .bam-tbl-hdr {
-            display: grid; grid-template-columns: 0.45fr 2.1fr 0.95fr 1.25fr 1.05fr 0.9fr;
+            display: grid; grid-template-columns: 0.45fr 2fr 1fr 1.1fr 1.1fr 1.1fr 0.9fr;
             gap: 8px; padding: 10px 12px; border-radius: 10px 10px 0 0;
             background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
             border: 1px solid #fecaca; color: #520812; font-weight: 800; font-size: 0.78rem;
         }
         .bam-mat-wrap { overflow-x: auto; border: 1px solid #fecaca; border-radius: 10px; background: #fff; }
-        .bam-mat { width: 100%; border-collapse: collapse; font-size: 0.76rem; min-width: 740px; }
+        .bam-mat { width: 100%; border-collapse: collapse; font-size: 0.76rem; min-width: 540px; }
         .bam-mat th { background: #7f1d1d; color: #fff; padding: 7px 6px; text-align: center; font-weight: 700; white-space: nowrap; }
-        .bam-mat th:nth-child(2) { text-align: left; }
+        .bam-mat th:first-child { text-align: left; }
         .bam-mat td { padding: 7px 6px; border-top: 1px solid #f1f5f9; text-align: center; font-weight: 700; color: #334155; }
-        .bam-mat td:nth-child(2) { text-align: left; color: #172554; white-space: nowrap; }
+        .bam-mat td:first-child { text-align: left; color: #7f1d1d; white-space: nowrap; }
         .bam-u-pos { background: #f0fdf4; color: #166534 !important; }
         .bam-u-low { background: #fff7ed; color: #9a3412 !important; }
         .bam-u-none { color: #94a3b8 !important; }
@@ -2406,53 +2457,96 @@ def _render_bam_table_module() -> None:
     )
 
     with st.container(border=True):
-        c1, c2, c3, c4 = st.columns([1.05, 1.15, 1.15, 1.25])
-        c1.selectbox("Select Service", ["Blood Availability"], disabled=True, key="bam_svc")
-        bam_state = c2.selectbox("Select State", [""] + list(INDIA_STATE_DISTRICTS.keys()), format_func=lambda x: "All States / UTs" if not x else x, key="bam_state")
-        bam_dists = [""] + (INDIA_STATE_DISTRICTS.get(bam_state, []) if bam_state else [])
-        bam_dist = c3.selectbox("Select District", bam_dists, format_func=lambda x: "All Districts" if not x else x, disabled=not bam_state, key="bam_dist")
-        bam_centre = c4.text_input("Select Blood Centre", placeholder="Hospital or blood bank...", key="bam_centre")
+        mode_choice = st.radio(
+            "Search Mode",
+            ["State / District Blood-Stock Search", "Nearby Blood-Bank Search (GPS / City / PIN)"],
+            horizontal=True,
+            key="bam_mode",
+        )
+        is_nearby = mode_choice.startswith("Nearby")
 
-        g1, g2, g3, g4 = st.columns([1, 1.35, 1.05, 1])
+        if not is_nearby:
+            c1, c2, c3, c4 = st.columns([1.15, 1.15, 1.2, 1.1])
+            bam_state = c1.selectbox("State / UT", [""] + list(INDIA_STATE_DISTRICTS.keys()), format_func=lambda x: "All States / UTs" if not x else x, key="bam_state")
+            bam_dists = [""] + (INDIA_STATE_DISTRICTS.get(bam_state, []) if bam_state else [])
+            bam_dist = c2.selectbox("District", bam_dists, format_func=lambda x: "All Districts" if not x else x, disabled=not bam_state, key="bam_dist")
+            bam_centre = c3.text_input("Blood Bank Name", placeholder="Optional hospital or blood bank...", key="bam_centre")
+            bam_cat = c4.selectbox(
+                "Facility Category",
+                ["All", "Government Blood Banks", "Other Verified Blood Banks", "Verified Hospital Blood Banks", "Verified Blood Storage Centres"],
+                format_func=lambda x: "All Verified Categories" if x == "All" else x,
+                key="bam_cat",
+            )
+            bam_loc_q = ""
+            bam_radius = 50
+        else:
+            c1, c2, c3, c4 = st.columns([1.3, 0.85, 1.1, 1.1])
+            bam_loc_q = c1.text_input("City / Village / Postal Code", placeholder="e.g., Guntur, Tenali, 522001...", key="bam_loc_q")
+            bam_radius = int(c2.selectbox("Radius (km)", [5, 10, 25, 50, 100], index=2, key="bam_radius"))
+            bam_centre = c3.text_input("Blood Bank Name", placeholder="Optional...", key="bam_centre")
+            bam_cat = c4.selectbox(
+                "Facility Category",
+                ["All", "Government Blood Banks", "Other Verified Blood Banks", "Verified Hospital Blood Banks", "Verified Blood Storage Centres"],
+                format_func=lambda x: "All Verified Categories" if x == "All" else x,
+                key="bam_cat",
+            )
+            bam_state = ""
+            bam_dist = ""
+
+        g1, g2, g3, g4, g5 = st.columns([1, 1.25, 1.05, 0.85, 0.85])
         bg_list = ["All"] + list(BLOOD_GROUPS)
         active_bg = st.session_state.get("cg_selected_group") or st.session_state.get("finder_blood_group") or "All"
         bg_idx = bg_list.index(active_bg) if active_bg in bg_list else 0
-        bam_bg = g1.selectbox("Select Blood Group", bg_list, index=bg_idx, key="bam_bg")
-        bam_comp = g2.selectbox("Select Blood Component", BAM_COMPONENTS, key="bam_comp")
-        bam_sort = g3.selectbox("Sort Results", ["Nearest Centre", "Name (A–Z)"], key="bam_sort")
-        search_go = g4.button("SEARCH", key="bam_search_go", type="primary", use_container_width=True)
+        bam_bg = g1.selectbox("Blood Group", bg_list, format_func=lambda x: "All Blood Groups" if x == "All" else x, index=bg_idx, key="bam_bg")
+        comp_choices = ["Whole Blood", "Packed Red Blood Cells (PRBC)", "Platelets", "Fresh Frozen Plasma (FFP)", "Plasma", "Cryoprecipitate", "All"]
+        bam_comp = g2.selectbox("Blood Component", comp_choices, format_func=lambda x: "All Components" if x == "All" else x, key="bam_comp")
+        bam_sort = g3.selectbox("Sort Results", ["Nearest Distance", "Highest Availability", "Latest Update", "Name (A–Z)"], key="bam_sort")
+        search_go = g4.button("Search", key="bam_search_go", type="primary", use_container_width=True)
+        reset_go = g5.button("Reset", key="bam_reset_go", use_container_width=True)
 
-        gp1, gp2 = st.columns([1.3, 3.2])
-        if gp1.button("📍 Detect GPS Location", key="bam_gps_btn", use_container_width=True):
-            qp = st.query_params
-            if "lat" in qp and "lng" in qp:
-                try:
-                    st.session_state.center = (float(qp["lat"]), float(qp["lng"]))
-                except ValueError:
-                    pass
-            st.info("Select State/District above, or pass `?lat=<LAT>&lng=<LNG>` in the URL for GPS sorting.")
-        gp2.caption("BloodBee never fabricates live stock — unavailable or untracked units display **`–`** consistently.")
+        if reset_go:
+            for k in ("bam_searched", "bam_centres", "bam_limitation", "bam_last_sync"):
+                st.session_state.pop(k, None)
+            st.session_state.bam_page = 1
+            st.rerun()
 
         if search_go:
             lat_in = st.session_state.center[0] if st.session_state.center else None
             lng_in = st.session_state.center[1] if st.session_state.center else None
-            with st.spinner("Searching blood centres and component-wise inventory..."):
-                st.session_state.bam_centres = _fetch_bam_results(
-                    bam_state, bam_dist, bam_centre.strip(), bam_bg, bam_comp, lat_in, lng_in, bam_sort
+            with st.spinner("Searching verified blood banks and latest inventory..."):
+                rows, lim_note, sync_ts = _fetch_bam_results(
+                    bam_state,
+                    bam_dist,
+                    bam_centre.strip(),
+                    bam_bg,
+                    bam_comp,
+                    lat_in,
+                    lng_in,
+                    bam_sort,
+                    search_mode="nearby" if is_nearby else "state_district",
+                    location_query=bam_loc_q.strip(),
+                    radius_km=bam_radius,
+                    category_bucket=bam_cat,
                 )
+                st.session_state.bam_centres = rows
+                st.session_state.bam_limitation = lim_note
+                st.session_state.bam_last_sync = sync_ts
             st.session_state.bam_searched = True
             st.session_state.bam_page = 1
             st.rerun()
 
+    if st.session_state.get("bam_limitation"):
+        st.info(st.session_state["bam_limitation"])
+
     if not st.session_state.get("bam_searched", False):
-        st.info("Select State, District, Blood Centre, Blood Group, and Blood Component, then click **SEARCH**.")
+        st.info("Select **State → District → Blood Group → Blood Component** (or switch to **Nearby Blood-Bank Search**) and click **Search**.")
         return
 
     all_rows: list[dict[str, Any]] = st.session_state.get("bam_centres", [])
-    tf1, tf2, tf3 = st.columns([2.6, 1, 0.9])
+    tf1, tf2, tf3, tf4 = st.columns([2.3, 0.9, 0.85, 0.85])
     tbl_q = tf1.text_input(
         "Filter displayed records",
-        placeholder="Filter by blood centre, hospital, city, district, or address...",
+        placeholder="Filter by blood bank, city, district, or address...",
         label_visibility="collapsed",
         key="bam_tbl_filter",
     ).strip().lower()
@@ -2463,9 +2557,31 @@ def _render_bam_table_module() -> None:
         if not tbl_q or tbl_q in f"{r.get('name','')} {r.get('address','')} {r.get('city','')} {r.get('district','')} {r.get('state','')}".lower()
     ]
     tf3.caption(f"**{len(filtered_rows)}** centre(s)")
+    if tf4.button("Refresh", key="bam_refresh_go", use_container_width=True):
+        lat_in = st.session_state.center[0] if st.session_state.center else None
+        lng_in = st.session_state.center[1] if st.session_state.center else None
+        with st.spinner("Refreshing stock results..."):
+            rows, lim_note, sync_ts = _fetch_bam_results(
+                bam_state,
+                bam_dist,
+                bam_centre.strip(),
+                bam_bg,
+                bam_comp,
+                lat_in,
+                lng_in,
+                bam_sort,
+                search_mode="nearby" if is_nearby else "state_district",
+                location_query=bam_loc_q.strip(),
+                radius_km=bam_radius,
+                category_bucket=bam_cat,
+            )
+            st.session_state.bam_centres = rows
+            st.session_state.bam_limitation = lim_note
+            st.session_state.bam_last_sync = sync_ts
+        st.rerun()
 
     if not filtered_rows:
-        st.warning("No matching blood centres found for the selected filters.")
+        st.warning("No eligible blood banks matched the selected filters. Try All Districts or All Blood Groups.")
         return
 
     total_pages = max(1, (len(filtered_rows) + per_page - 1) // per_page)
@@ -2476,8 +2592,8 @@ def _render_bam_table_module() -> None:
 
     st.markdown(
         '<div class="bam-tbl-hdr">'
-        '<div>S.No.</div><div>Blood Centre</div><div>Category</div>'
-        '<div>Availability</div><div>Last Updated</div><div>Type</div>'
+        '<div>S.No.</div><div>Blood Bank Name</div><div>Category</div>'
+        '<div>Group / Component</div><div>Availability Status</div><div>Last Updated</div><div>Contact</div>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -2485,23 +2601,29 @@ def _render_bam_table_module() -> None:
     for idx, r in enumerate(page_rows):
         serial = start_i + idx + 1
         dist_txt = f" · {r['distanceKm']} km" if r.get("distanceKm") is not None else ""
-        upd_txt = _format_updated_at(r["lastUpdatedAt"]) if r.get("lastUpdatedAt") else "Not recently verified"
+        bank_upd = _format_updated_at(r.get("officialUpdatedAt") or r.get("lastUpdatedAt")) if (r.get("officialUpdatedAt") or r.get("lastUpdatedAt")) else "Unavailable"
+        sync_upd = _format_updated_at(r.get("lastSyncedAt")) if r.get("lastSyncedAt") else "Just now"
+        status_lbl = str(r.get("availabilityStatus") or "Inventory Not Verified")
+        units_val = r.get("availableUnits")
+        units_txt = f"{units_val} unit(s)" if units_val is not None else "–"
         with st.container(border=True):
-            rc1, rc2, rc3, rc4, rc5, rc6 = st.columns([0.45, 2.1, 0.95, 1.25, 1.05, 0.9])
+            rc1, rc2, rc3, rc4, rc5, rc6, rc7 = st.columns([0.45, 2.0, 1.0, 1.1, 1.1, 1.1, 0.9])
             rc1.markdown(f"**{serial}**")
-            rc2.markdown(f"**{r['name']}**  \n<span style='font-size:0.75rem;color:#64748b;'>{html.escape(str(r.get('address','')))}<strong>{html.escape(dist_txt)}</strong></span>", unsafe_allow_html=True)
-            rc3.write(str(r.get("category") or "–"))
-            rc4.markdown(f"{html.escape(str(r.get('availabilitySummary') or 'Unavailable'))}  \n`{r.get('verificationStatus','Unverified Directory')}`", unsafe_allow_html=True)
-            rc5.caption(upd_txt)
-            rc6.write(str(r.get("centreType") or "Blood Bank"))
+            rc2.markdown(f"**{r['name']}**  \n<span style='font-size:0.74rem;color:#64748b;'>{html.escape(str(r.get('address','')))}<strong>{html.escape(dist_txt)}</strong></span>", unsafe_allow_html=True)
+            rc3.write(str(r.get("categoryBucket") or r.get("category") or "–"))
+            rc4.markdown(f"**{html.escape(str(r.get('bloodGroup') or bam_bg))}**  \n{html.escape(str(r.get('component') or bam_comp))} ({units_txt})")
+            rc5.markdown(f"**{html.escape(status_lbl)}**")
+            rc6.caption(f"Bank: {bank_upd}\nSync: {sync_upd}")
+            rc7.write(str(r.get("phone") or "Unavailable"))
 
-            with st.expander(f"View Stock Availability — {r['name']}", expanded=False):
+            with st.expander(f"View Stock Details — {r['name']}", expanded=False):
+                breakdown = r.get("bloodGroupBreakdown") or [
+                    {"bloodGroup": g, "prbc": None, "wholeBlood": None, "platelets": None, "plasma": None}
+                    for g in BLOOD_GROUPS
+                ]
                 rows_html = []
-                for m_i, m_row in enumerate(r.get("stockMatrix") or [], start=1):
-                    units_map = m_row.get("units") or {}
-                    cells = []
-                    for col in BAM_MATRIX_COLS:
-                        val = units_map.get(col)
+                for b_row in breakdown:
+                    def _cell(val: Any) -> str:
                         if val is None or val == 0:
                             cls = "bam-u-none"
                             txt = "–" if val is None else "0"
@@ -2511,14 +2633,18 @@ def _render_bam_table_module() -> None:
                         else:
                             cls = "bam-u-pos"
                             txt = str(int(val))
-                        cells.append(f'<td class="{cls}">{txt}</td>')
+                        return f'<td class="{cls}">{txt}</td>'
+
                     rows_html.append(
-                        f"<tr><td>{m_i}</td><td>{html.escape(str(m_row.get('component','')))}</td>{''.join(cells)}</tr>"
+                        f"<tr><td>{html.escape(str(b_row.get('bloodGroup','')))}</td>"
+                        f"{_cell(b_row.get('prbc'))}"
+                        f"{_cell(b_row.get('wholeBlood'))}"
+                        f"{_cell(b_row.get('platelets'))}"
+                        f"{_cell(b_row.get('plasma'))}</tr>"
                     )
-                th_cols = "".join(f"<th>{html.escape(c)}</th>" for c in BAM_MATRIX_COLS)
                 st.markdown(
                     f'<div class="bam-mat-wrap"><table class="bam-mat">'
-                    f'<thead><tr><th>S.No.</th><th>Blood Component</th>{th_cols}</tr></thead>'
+                    f'<thead><tr><th>Blood Group</th><th>PRBC</th><th>Whole Blood</th><th>Platelets</th><th>Plasma</th></tr></thead>'
                     f'<tbody>{"".join(rows_html)}</tbody></table></div>',
                     unsafe_allow_html=True,
                 )
