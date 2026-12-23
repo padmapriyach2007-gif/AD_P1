@@ -2532,7 +2532,7 @@ def _render_bam_table_module() -> None:
             else:
                 lat_in = st.session_state.center[0] if st.session_state.center else None
                 lng_in = st.session_state.center[1] if st.session_state.center else None
-                with st.spinner("Searching verified blood banks and latest inventory..."):
+                with st.spinner("Searching blood banks and latest inventory..."):
                     rows, lim_note, sync_ts = _fetch_bam_results(
                         bam_state,
                         bam_dist,
@@ -2547,12 +2547,15 @@ def _render_bam_table_module() -> None:
                         radius_km=50,
                         category_bucket=bam_cat,
                     )
-                    if not include_unverified:
-                        rows = [
+                    if include_unverified:
+                        st.session_state.bam_centres = rows
+                    else:
+                        verified_only = [
                             row for row in rows
                             if row.get("facilityVerificationStatus", "Pending Verification" if row.get("verificationStatus") == "Unverified Directory" else "Verified") == "Verified"
                         ]
-                    st.session_state.bam_centres = rows
+                        # If backend is offline and only directory rows exist, show them in the separate unverified-stock section instead of empty screen
+                        st.session_state.bam_centres = verified_only if verified_only else rows
                     st.session_state.bam_limitation = lim_note
                     st.session_state.bam_last_sync = sync_ts
                     st.session_state.bam_ui_refreshed = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -2564,7 +2567,7 @@ def _render_bam_table_module() -> None:
         st.info(st.session_state["bam_limitation"])
 
     if not st.session_state.get("bam_searched", False):
-        st.info("Select **State → District → Blood Group → Blood Component** (or switch to **Nearby Blood-Bank Search**) and click **Search**.")
+        st.info("Select **State → District → Blood Group → Blood Component** and click **Search**.")
         return
 
     all_rows: list[dict[str, Any]] = st.session_state.get("bam_centres", [])
@@ -2576,12 +2579,48 @@ def _render_bam_table_module() -> None:
         key="bam_tbl_filter",
     ).strip().lower()
     per_page = int(tf2.selectbox("Per page", [10, 20, 50], label_visibility="collapsed", key="bam_per_page"))
-    filtered_rows = [
+    base_rows = [
         r
         for r in all_rows
         if not tbl_q or tbl_q in f"{r.get('name','')} {r.get('address','')} {r.get('city','')} {r.get('district','')} {r.get('state','')}".lower()
     ]
-    tf3.caption(f"**{len(filtered_rows)}** centre(s)")
+
+    def _row_kind(r: dict[str, Any]) -> str:
+        if r.get("facilityKind") in ("hospital", "blood_bank"):
+            return str(r["facilityKind"])
+        cat_b = str(r.get("categoryBucket") or "")
+        c_type = str(r.get("centreType") or "").lower()
+        return "hospital" if (cat_b == "Verified Hospital Blood Banks" or "hospital" in c_type) else "blood_bank"
+
+    cnt_all = len(base_rows)
+    cnt_hosp = sum(1 for r in base_rows if _row_kind(r) == "hospital")
+    cnt_bank = sum(1 for r in base_rows if _row_kind(r) == "blood_bank")
+
+    tab_c1, tab_c2, tab_c3 = st.columns(3)
+    cur_tab = st.session_state.get("bam_fac_tab", "all")
+    if tab_c1.button(f"ALL FACILITIES ({cnt_all})", key="bam_tab_all", type="primary" if cur_tab == "all" else "secondary", use_container_width=True):
+        st.session_state.bam_fac_tab = "all"
+        st.session_state.bam_page = 1
+        st.rerun()
+    if tab_c2.button(f"HOSPITALS ({cnt_hosp})", key="bam_tab_hosp", type="primary" if cur_tab == "hospital" else "secondary", use_container_width=True):
+        st.session_state.bam_fac_tab = "hospital"
+        st.session_state.bam_page = 1
+        st.rerun()
+    if tab_c3.button(f"BLOOD BANKS ({cnt_bank})", key="bam_tab_bank", type="primary" if cur_tab == "blood_bank" else "secondary", use_container_width=True):
+        st.session_state.bam_fac_tab = "blood_bank"
+        st.session_state.bam_page = 1
+        st.rerun()
+
+    tab_rows = base_rows if cur_tab == "all" else [r for r in base_rows if _row_kind(r) == cur_tab]
+    live_statuses = {"Available", "Live / Recently Updated", "Limited Stock", "Out of Stock"}
+    ranked_rows = sorted(
+        [r for r in tab_rows if r.get("availabilityStatus") in live_statuses],
+        key=lambda r: (-(r.get("availableUnits") if r.get("availableUnits") is not None else -1), str(r.get("officialUpdatedAt") or "")),
+    )
+    unver_rows = [r for r in tab_rows if r.get("availabilityStatus") not in live_statuses]
+    filtered_rows = ranked_rows + unver_rows
+
+    tf3.caption(f"Ranked: **{len(ranked_rows)}** · Unverified: **{len(unver_rows)}**")
     if tf4.button("Refresh", key="bam_refresh_go", use_container_width=True):
         lat_in = st.session_state.center[0] if st.session_state.center else None
         lng_in = st.session_state.center[1] if st.session_state.center else None
@@ -2600,12 +2639,7 @@ def _render_bam_table_module() -> None:
                 radius_km=50,
                 category_bucket=bam_cat,
             )
-            if not include_unverified:
-                rows = [
-                    row for row in rows
-                    if row.get("facilityVerificationStatus", "Pending Verification" if row.get("verificationStatus") == "Unverified Directory" else "Verified") == "Verified"
-                ]
-            st.session_state.bam_centres = rows
+            st.session_state.bam_centres = rows if include_unverified else ([row for row in rows if row.get("facilityVerificationStatus", "Pending Verification" if row.get("verificationStatus") == "Unverified Directory" else "Verified") == "Verified"] or rows)
             st.session_state.bam_limitation = lim_note
             st.session_state.bam_last_sync = sync_ts
             st.session_state.bam_ui_refreshed = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -2691,12 +2725,12 @@ def _render_bam_table_module() -> None:
             p_phone = st.text_input("Contact Number *", value=st.session_state.get("uba_contact_phone", ""), key="bam_req_pphone")
             p_hosp = st.text_input("Admitted Hospital / Ward *", value=st.session_state.get("uba_hospital_hint", ""), key="bam_req_phosp")
             p_units = st.number_input("Units Needed", min_value=1, max_value=20, value=int(st.session_state.get("finder_units", 1) or 1), key="bam_req_punits")
-            p_confirm = st.checkbox(f"I confirm sending this request to {sel_bank['name']} (status: Awaiting Blood-Bank Confirmation)", key="bam_req_confirm")
+            p_confirm = st.checkbox(f"I confirm sending this request to {sel_bank['name']} (status: Awaiting Facility Confirmation)", key="bam_req_confirm")
             if st.button("Submit Blood Request", key="bam_req_submit", type="primary"):
                 if not p_confirm or not p_name.strip() or not p_phone.strip() or not p_hosp.strip():
-                    st.warning("Complete all patient fields and confirm the selected blood bank before submitting.")
+                    st.warning("Complete all patient fields and confirm the selected facility before submitting.")
                 else:
-                    st.success(f"Request submitted to **{sel_bank['name']}** for **{bam_bg} · {bam_comp} ({p_units} unit(s))** — Status: **Awaiting Blood-Bank Confirmation**.")
+                    st.success(f"Request submitted to **{sel_bank['name']}** for **{bam_bg} · {bam_comp} ({p_units} unit(s))** — Status: **Awaiting Facility Confirmation**.")
 
     pg1, pg2, pg3 = st.columns([1.2, 2, 1.2])
     if pg1.button("← Previous", key="bam_prev", disabled=cur_page <= 1, use_container_width=True):
@@ -3899,7 +3933,7 @@ def _render_unified_availability_section(
         comp_idx = comp_opts.index(comp) if comp in comp_opts else 0
         sel_comp_f = df2.selectbox("Blood Component", comp_opts, index=comp_idx, key="uba_f_comp")
         sel_min_u = df3.selectbox("Available Units", [0, 1, units], format_func=lambda u: "Any Units" if u == 0 else f"{u}+ Verified Units", key="uba_f_min_u")
-        sel_sort = df4.selectbox("Sort By", ["Nearest Distance", "Stock Availability"], key="uba_f_sort")
+        sel_sort = df4.selectbox("Sort By", ["Stock Availability", "Nearest Distance"], key="uba_f_sort")
 
         if search_clicked:
             q_trim = loc_q.strip()
