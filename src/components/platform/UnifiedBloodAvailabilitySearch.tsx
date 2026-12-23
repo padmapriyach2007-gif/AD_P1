@@ -5,7 +5,6 @@ import {
   Building2,
   ChevronDown,
   ChevronUp,
-  Crosshair,
   Droplets,
   ExternalLink,
   MapPin,
@@ -150,6 +149,8 @@ interface UnifiedBloodAvailabilitySearchProps {
   contactPhone: string;
   hospitalHint?: string;
   cityHint?: string;
+  initialCoords?: Coordinates | null;
+  initialLocationSource?: 'manual' | 'gps';
   activeRequestCode?: string | null;
   activeRequestStatus?: string | null;
   backendConnected: boolean;
@@ -235,6 +236,8 @@ export function UnifiedBloodAvailabilitySearch({
   contactPhone,
   hospitalHint,
   cityHint,
+  initialCoords = null,
+  initialLocationSource = 'manual',
   activeRequestCode,
   activeRequestStatus,
   backendConnected,
@@ -252,11 +255,17 @@ export function UnifiedBloodAvailabilitySearch({
   const [manualQuery, setManualQuery] = useState<string>(
     [hospitalHint, cityHint].filter(Boolean).join(', '),
   );
-  const [activeCoords, setActiveCoords] = useState<Coordinates | null>(null);
-  const [locationLabel, setLocationLabel] = useState<string>('');
+  const [activeCoords, setActiveCoords] = useState<Coordinates | null>(initialCoords);
+  const [locationLabel, setLocationLabel] = useState<string>(
+    [hospitalHint, cityHint].filter(Boolean).join(', '),
+  );
+  const [locationSource, setLocationSource] = useState<'manual' | 'gps'>(initialLocationSource);
   const [locCandidates, setLocCandidates] = useState<LocationCandidate[]>([]);
-  const [locStatus, setLocStatus] = useState<string>('Detect GPS or search a hospital, area, city, or PIN code.');
-  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [locStatus, setLocStatus] = useState<string>(
+    initialCoords
+      ? 'Location transferred from patient form.'
+      : 'Location transferred from patient form — click Search to load nearby hospitals & blood banks.',
+  );
 
   const [results, setResults] = useState<UnifiedFacilityItem[]>([]);
   const [counts, setCounts] = useState({ all: 0, hospitals: 0, bloodBanks: 0, sufficient: 0, partial: 0 });
@@ -506,30 +515,7 @@ export function UnifiedBloodAvailabilitySearch({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendConnected, activeCoords]);
 
-  const detectGps = () => {
-    if (!navigator.geolocation) {
-      setLocStatus('GPS unavailable in this browser — enter a hospital, area, city, or PIN code manually.');
-      return;
-    }
-    setIsLocating(true);
-    setLocStatus('Requesting device GPS permission...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setActiveCoords(coords);
-        setLocCandidates([]);
-        setLocationLabel(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} (GPS)`);
-        setLocStatus('Current GPS location verified.');
-        setIsLocating(false);
-        void runUnifiedSearch(coords);
-      },
-      () => {
-        setIsLocating(false);
-        setLocStatus('Location permission denied — enter a hospital name, area, city, or PIN code manually.');
-      },
-      { enableHighAccuracy: true, timeout: 9000 },
-    );
-  };
+  // (Auto-resolution runs below after resolveManualLocation is declared)
 
   const resolveManualLocation = async () => {
     const q = manualQuery.trim();
@@ -602,6 +588,26 @@ export function UnifiedBloodAvailabilitySearch({
       setLocStatus('Geocoding service unavailable.');
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    const initTransfer = async () => {
+      if (!active) return;
+      if (initialCoords) {
+        await runUnifiedSearch(initialCoords);
+        return;
+      }
+      const q = [hospitalHint, cityHint].filter(Boolean).join(', ').trim();
+      if (q.length >= 2) {
+        await resolveManualLocation();
+      }
+    };
+    void initTransfer();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const calculateRoute = async (dest: UnifiedFacilityItem, mode: 'driving' | 'walking') => {
     if (!activeCoords) {
@@ -957,7 +963,10 @@ export function UnifiedBloodAvailabilitySearch({
           style={{ flex: 1, minWidth: 200 }}
           placeholder="Search hospital name, address, area, city, or PIN code..."
           value={manualQuery}
-          onChange={(e) => setManualQuery(e.target.value)}
+          onChange={(e) => {
+            setManualQuery(e.target.value);
+            setLocationSource('manual');
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -965,11 +974,8 @@ export function UnifiedBloodAvailabilitySearch({
             }
           }}
         />
-        <button type="button" className="ll-btn ll-btn-outline" onClick={() => void resolveManualLocation()}>
-          <Search size={13} /> Search Location
-        </button>
-        <button type="button" className="ll-btn ll-btn-outline" onClick={detectGps}>
-          <Crosshair size={13} /> {isLocating ? 'Locating...' : 'Use My GPS'}
+        <button type="button" className="mp-glossy-btn" style={{ padding: '8px 16px', fontSize: '0.8rem' }} onClick={() => void resolveManualLocation()}>
+          <Search size={13} /> Search
         </button>
         <select
           className="ll-input"
@@ -1056,7 +1062,11 @@ export function UnifiedBloodAvailabilitySearch({
         )}
       </div>
 
-      <div className="ll-muted" style={{ fontSize: '0.75rem' }}>{locStatus}</div>
+      <div className="ll-muted" style={{ fontSize: '0.75rem' }}>
+        {activeCoords
+          ? `Active location (${locationSource}): ${locationLabel || 'Coordinates set'} (${activeCoords.lat.toFixed(5)}, ${activeCoords.lng.toFixed(5)})`
+          : locStatus}
+      </div>
 
       {locCandidates.length > 1 && (
         <div className="ll-stack-sm">

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Crosshair,
   Droplets,
   HeartHandshake,
   ShieldAlert,
@@ -105,6 +106,45 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
   const [authDocName, setAuthDocName] = useState('');
   const [reqError, setReqError] = useState<string | null>(null);
   const [submittingReq, setSubmittingReq] = useState(false);
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [locSource, setLocSource] = useState<'manual' | 'gps'>('manual');
+  const [locatingFirst, setLocatingFirst] = useState(false);
+
+  const handleFirstScreenGps = () => {
+    if (!navigator.geolocation) {
+      onNotify('GPS unavailable', 'Browser geolocation is unavailable; enter hospital & ward manually.', 'warning');
+      return;
+    }
+    setLocatingFirst(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setGpsCoords(coords);
+        setLocSource('gps');
+        try {
+          const r = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}`,
+            { signal: AbortSignal.timeout(7000) },
+          );
+          if (r.ok) {
+            const d = (await r.json()) as { display_name?: string; address?: { city?: string; state?: string } };
+            if (d.display_name) setWardDept(d.display_name);
+            if (d.address?.city && !city) setCity(d.address.city);
+            if (d.address?.state && !stateName) setStateName(d.address.state);
+          }
+        } catch {
+          setWardDept(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+        } finally {
+          setLocatingFirst(false);
+        }
+      },
+      () => {
+        setLocatingFirst(false);
+        onNotify('GPS permission denied', 'Enter your admitted hospital and ward manually.', 'warning');
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
 
   // Quick Donor form state
   const [dName, setDName] = useState(donorRecord?.fullName || '');
@@ -334,8 +374,10 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               unitsRequired={unitsFinal}
               patientName={patientName.trim()}
               contactPhone={contactPhone.trim()}
-              hospitalHint={hospitalName.trim()}
+              hospitalHint={[hospitalName.trim(), wardDept.trim()].filter(Boolean).join(', ')}
               cityHint={city.trim()}
+              initialCoords={gpsCoords}
+              initialLocationSource={locSource}
               activeRequestCode={savedRequests[0]?.requestCode ?? null}
               activeRequestStatus={savedRequests[0]?.status ?? null}
               backendConnected={backendConnected}
@@ -419,7 +461,30 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               <label className="ll-field"><span>Hospital Name *</span><input className="ll-input" required placeholder="e.g., Apollo Hospitals" value={hospitalName} onChange={(e) => setHospitalName(e.target.value)} /></label>
               <label className="ll-field"><span>Hospital Address</span><input className="ll-input" placeholder="Street, landmark, or area" value={hospitalAddress} onChange={(e) => setHospitalAddress(e.target.value)} /></label>
               <label className="ll-field"><span>Admission # (optional)</span><input className="ll-input" placeholder="e.g., ADM-402 / Bed 7" value={admissionNo} onChange={(e) => setAdmissionNo(e.target.value)} /></label>
-              <label className="ll-field"><span>Admitted Hospital / Ward <span style={{ color: '#dc2626' }}>*</span></span><input className="ll-input" required placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward" value={wardDept} onChange={(e) => setWardDept(e.target.value)} /></label>
+              <label className="ll-field">
+                <span>Admitted Hospital / Ward <span style={{ color: '#dc2626' }}>*</span></span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="ll-input"
+                    style={{ flex: 1 }}
+                    required
+                    placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward"
+                    value={wardDept}
+                    onChange={(e) => {
+                      setWardDept(e.target.value);
+                      setLocSource('manual');
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="ll-btn ll-btn-outline"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={handleFirstScreenGps}
+                  >
+                    <Crosshair size={13} /> {locatingFirst ? 'Locating...' : 'Use Current GPS'}
+                  </button>
+                </div>
+              </label>
               <label className="ll-field"><span>Doctor&apos;s Name</span><input className="ll-input" placeholder="e.g., Dr. Rao" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} /></label>
               <label className="ll-field"><span>Doctor Contact (optional)</span><input type="tel" className="ll-input" placeholder="Optional" value={doctorPhone} onChange={(e) => setDoctorPhone(e.target.value)} /></label>
               <label className="ll-field"><span>Country</span><input className="ll-input" value={country} onChange={(e) => setCountry(e.target.value)} /></label>

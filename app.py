@@ -3599,21 +3599,14 @@ def _render_unified_availability_section(
             + (f" · **Last synchronized:** `{sync_ts}`" if sync_ts else " · **Last synchronized:** Awaiting authorized source sync")
         )
 
-        # Check URL query params for GPS coordinates shared from browser
-        qp = st.query_params
-        if "lat" in qp and "lng" in qp and not st.session_state.center:
-            try:
-                qlat, qlng = float(qp["lat"]), float(qp["lng"])
-                if -90 <= qlat <= 90 and -180 <= qlng <= 180:
-                    st.session_state.center = (qlat, qlng)
-                    st.session_state.location_label = f"{qlat:.5f}, {qlng:.5f} (GPS)"
-            except ValueError:
-                pass
-
         loc_c1, loc_c2, loc_c3, loc_c4 = st.columns([2.4, 1.1, 0.9, 1.1])
+        # Automatically populate from First Screen's Admitted Hospital / Ward without requiring duplicate entry
+        transferred_loc = str(st.session_state.get("uba_transferred_location") or hospital_hint or st.session_state.location_label or "").strip()
+        if transferred_loc and not st.session_state.get("uba_loc_query"):
+            st.session_state.uba_loc_query = transferred_loc
         loc_q = loc_c1.text_input(
             "Location search",
-            value=st.session_state.location_label or hospital_hint or "",
+            value=transferred_loc,
             placeholder="Hospital name, address, area, city, or PIN code...",
             label_visibility="collapsed",
             key="uba_loc_query",
@@ -3629,15 +3622,10 @@ def _render_unified_availability_section(
         ver_only = loc_c3.checkbox("Verified", value=False, key="uba_ver_only")
         search_clicked = loc_c4.button("Search", key="uba_search_btn", type="primary", use_container_width=True)
 
-        gps_col1, gps_col2 = st.columns([1.4, 3])
-        if gps_col1.button("📍 Use Current GPS", key="uba_gps_btn", use_container_width=True):
-            st.info(
-                "In Streamlit Cloud, allow location in your browser or enter your hospital/area/PIN above, "
-                "or pass `?lat=<LAT>&lng=<LNG>` in the app URL."
-            )
         if st.session_state.center:
-            gps_col2.caption(
-                f"Active location: **{st.session_state.location_label or 'Coordinates set'}** "
+            loc_src = str(st.session_state.get("uba_location_source") or "manual")
+            st.caption(
+                f"Active location ({loc_src}): **{st.session_state.location_label or transferred_loc or 'Coordinates set'}** "
                 f"({st.session_state.center[0]:.5f}, {st.session_state.center[1]:.5f})"
             )
 
@@ -4315,14 +4303,35 @@ def _render_blood_bank_finder() -> None:
                         st.rerun()
             p_emerg = str(st.session_state.get("uba_emergency_level", prev_emerg))
 
-            # Mandatory Admitted Hospital / Ward
-            p_hosp = st.text_input(
+            # Mandatory Admitted Hospital / Ward + integrated Use Current GPS button on First Screen
+            h_col1, h_col2 = st.columns([2.8, 1.2], vertical_alignment="bottom")
+            p_hosp = h_col1.text_input(
                 "Admitted Hospital / Ward (Required) *",
                 value=prev_hosp,
                 placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward",
-                help="Required — enter the hospital and ward where blood is needed.",
+                help="Required — enter the hospital and ward where blood is needed, or click Use Current GPS.",
                 key="uba_hospital_hint_in",
             )
+            if h_col2.button("📍 Use Current GPS", key="uba_first_gps_btn", use_container_width=True):
+                qp = st.query_params
+                if "lat" in qp and "lng" in qp:
+                    try:
+                        qlat, qlng = float(qp["lat"]), float(qp["lng"])
+                        if -90 <= qlat <= 90 and -180 <= qlng <= 180:
+                            rev_addr = reverse_geocode_coords(qlat, qlng)
+                            st.session_state.uba_gps_coords = (qlat, qlng)
+                            st.session_state.center = (qlat, qlng)
+                            st.session_state.location_label = rev_addr
+                            st.session_state.uba_location_source = "gps"
+                            st.session_state.uba_hospital_hint = rev_addr
+                            st.session_state.uba_hospital_hint_in = rev_addr
+                            st.rerun()
+                    except ValueError:
+                        pass
+                st.info(
+                    "Allow browser location or pass `?lat=<LAT>&lng=<LNG>` in the URL to auto-fill your current address; "
+                    "you can also type your hospital and ward directly."
+                )
             if len(p_hosp.strip()) >= 2:
                 st.markdown('<div class="uba-p-hint ok">✓ Admitted hospital &amp; ward entered</div>', unsafe_allow_html=True)
             else:
@@ -4378,15 +4387,21 @@ def _render_blood_bank_finder() -> None:
         elif not ready_for_flashcard:
             st.error("Please enter Patient Full Name, valid Contact Number (6+ digits), and Admitted Hospital / Ward to continue.")
         else:
+            hosp_entered = p_hosp.strip()
             st.session_state.uba_selected_facility = None
             st.session_state.uba_open_flashcard = True
             st.session_state.bb_platform_nav = "find"
-            # Automatically geocode & discover nearby real hospitals & blood banks when clicking Find Blood Near You
-            if not st.session_state.center and p_hosp.strip():
-                geo_h = geocode_query(p_hosp.strip())
+            # Transfer exact entered location to Second Screen without requiring re-entry
+            st.session_state.uba_transferred_location = hosp_entered
+            st.session_state.uba_loc_query = hosp_entered
+            # Geocode entered hospital/location (unless GPS already matches this exact entry)
+            if hosp_entered and st.session_state.get("uba_last_geocoded_input") != hosp_entered:
+                geo_h = geocode_query(hosp_entered)
                 if geo_h:
                     st.session_state.center = (geo_h["lat"], geo_h["lng"])
                     st.session_state.location_label = geo_h["label"]
+                    st.session_state.uba_location_source = "manual"
+                    st.session_state.uba_last_geocoded_input = hosp_entered
             if st.session_state.center:
                 with st.spinner("Discovering real nearby hospitals, blood banks, and verified stock..."):
                     st.session_state.uba_results_bundle = _fetch_unified_availability(
