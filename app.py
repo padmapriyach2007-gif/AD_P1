@@ -8,14 +8,14 @@ import os
 import uuid
 from typing import Any
 
-import folium
-import requests
-import streamlit as st
+folium: Any = importlib.import_module("folium")
+requests: Any = importlib.import_module("requests")
+st: Any = importlib.import_module("streamlit")
 
 try:
-    components = importlib.import_module("streamlit.components.v1")
+    components: Any = importlib.import_module("streamlit.components.v1")
 except Exception:
-    components = None  # type: ignore[assignment]
+    components = None
 
 
 def _load_st_folium():
@@ -1495,8 +1495,8 @@ def build_folium_map(
         ).add_to(m)
 
     try:
-        from folium.plugins import Fullscreen
-        Fullscreen(position="topleft", force_separate_button=True).add_to(m)
+        folium_plugins = importlib.import_module("folium.plugins")
+        folium_plugins.Fullscreen(position="topleft", force_separate_button=True).add_to(m)
     except Exception:
         pass
 
