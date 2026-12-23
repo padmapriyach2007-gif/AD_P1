@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import importlib
 import math
 import os
 import uuid
@@ -11,7 +12,39 @@ import folium
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
-from streamlit_folium import st_folium
+
+
+def _load_st_folium():
+    try:
+        mod = importlib.import_module("streamlit_folium")
+        return getattr(mod, "st_folium", None)
+    except Exception:
+        return None
+
+
+_ST_FOLIUM_FN = _load_st_folium()
+
+
+def st_folium(
+    fig: Any,
+    *,
+    key: str | None = None,
+    height: int = 500,
+    use_container_width: bool = True,
+    returned_objects: list[str] | None = None,
+) -> Any:
+    """Render a Folium map via streamlit_folium when installed, or HTML fallback otherwise."""
+    if _ST_FOLIUM_FN is not None:
+        return _ST_FOLIUM_FN(
+            fig,
+            key=key,
+            height=height,
+            use_container_width=use_container_width,
+            returned_objects=returned_objects if returned_objects is not None else [],
+        )
+    html_str = fig._repr_html_() if hasattr(fig, "_repr_html_") else ""
+    components.html(html_str, height=height)
+    return None
 
 # ---------------------------------------------------------------------------
 # Configuration & Constants
