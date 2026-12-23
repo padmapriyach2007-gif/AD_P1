@@ -11,7 +11,11 @@ from typing import Any
 import folium
 import requests
 import streamlit as st
-import streamlit.components.v1 as components
+
+try:
+    components = importlib.import_module("streamlit.components.v1")
+except Exception:
+    components = None  # type: ignore[assignment]
 
 
 def _load_st_folium():
@@ -43,7 +47,8 @@ def st_folium(
             returned_objects=returned_objects if returned_objects is not None else [],
         )
     html_str = fig._repr_html_() if hasattr(fig, "_repr_html_") else ""
-    components.html(html_str, height=height)
+    if components is not None:
+        components.html(html_str, height=height)
     return None
 
 # ---------------------------------------------------------------------------
