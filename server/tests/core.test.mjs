@@ -19,6 +19,7 @@ import {
   ALL_INDIA_STATES_UTS,
   INDIA_STATE_DISTRICTS,
   buildBloodGroupBreakdown,
+  classifyAvailabilityIndicator,
   classifyFacilityVerificationStatus,
   classifyStockAvailabilityStatus,
   deduplicateStockCentres,
@@ -26,6 +27,7 @@ import {
   filterAndSortStockCentres,
   isEligibleVerifiedBloodFacility,
   mapFacilityCategoryBucket,
+  partitionAndRankStockCentres,
 } from '../dist/services/bloodStockSearch.js';
 import {
   calculateEligibility,
@@ -543,4 +545,25 @@ test('Government-style blood stock availability search: states/districts, 6 stat
   assert.equal(filterAndSortStockCentres(sample, { sortBy: 'availability' })[0].id, 'test-1');
   assert.equal(filterAndSortStockCentres(sample, { sortBy: 'nearest' })[0].id, 'test-2');
   assert.equal(filterAndSortStockCentres(sample, { sortBy: 'latest' })[0].id, 'test-1');
+
+  // 6. High-availability ranking (20 -> 8 -> 2), 3 tabs (ALL / HOSPITALS / BLOOD BANKS), & separate unverified section
+  const rankedInput = [
+    { ...sample[0], id: 'r-2', name: 'Low Stock Hospital Blood Bank', categoryBucket: 'Verified Hospital Blood Banks', centreType: 'Hospital Blood Bank', district: 'Guntur', availableUnits: 2, availabilityStatus: 'Limited Stock', facilityVerificationStatus: 'Verified' },
+    { ...sample[0], id: 'r-20', name: 'High Stock Blood Bank', categoryBucket: 'Government Blood Banks', centreType: 'Blood Bank', district: 'Guntur', availableUnits: 20, availabilityStatus: 'Available', facilityVerificationStatus: 'Verified' },
+    { ...sample[0], id: 'r-8', name: 'Mid Stock Hospital Blood Bank', categoryBucket: 'Verified Hospital Blood Banks', centreType: 'Hospital Blood Bank', district: 'Guntur', availableUnits: 8, availabilityStatus: 'Available', facilityVerificationStatus: 'Verified' },
+    { ...sample[0], id: 'r-unv', name: 'No Feed Blood Bank', categoryBucket: 'Other Verified Blood Banks', centreType: 'Blood Bank', district: 'Guntur', availableUnits: null, availabilityStatus: 'Inventory Not Verified', facilityVerificationStatus: 'Verified' },
+  ];
+  const partAll = partitionAndRankStockCentres(rankedInput, { state: 'Andhra Pradesh', district: 'Guntur', facilityTab: 'all' });
+  assert.deepEqual(partAll.counts, { all: 4, hospitals: 2, bloodBanks: 2 });
+  assert.deepEqual(partAll.rankedVerifiedCentres.map((x) => x.id), ['r-20', 'r-8', 'r-2']);
+  assert.deepEqual(partAll.unverifiedStockCentres.map((x) => x.id), ['r-unv']);
+  assert.equal(classifyAvailabilityIndicator('Available', 20), 'High Availability');
+  assert.equal(classifyAvailabilityIndicator('Limited Stock', 2), 'Limited Availability');
+
+  const partHosp = partitionAndRankStockCentres(rankedInput, { state: 'Andhra Pradesh', district: 'Guntur', facilityTab: 'hospital' });
+  assert.deepEqual(partHosp.rankedVerifiedCentres.map((x) => x.id), ['r-8', 'r-2']);
+
+  const partBb = partitionAndRankStockCentres(rankedInput, { state: 'Andhra Pradesh', district: 'Guntur', facilityTab: 'blood_bank' });
+  assert.deepEqual(partBb.rankedVerifiedCentres.map((x) => x.id), ['r-20']);
+  assert.deepEqual(partBb.unverifiedStockCentres.map((x) => x.id), ['r-unv']);
 });

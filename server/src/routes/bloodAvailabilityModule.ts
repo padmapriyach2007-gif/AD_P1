@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db/pool.js';
 import { env, hasGoogleMapsServerKey } from '../config/env.js';
+import { verifyAuthToken } from '../services/auth.js';
 import { BLOOD_GROUPS, haversineDistanceKm } from '../services/compatibility.js';
 import {
   SUPPORTED_COMPONENTS,
@@ -15,17 +16,18 @@ import {
   INDIA_STATE_DISTRICTS,
   MATRIX_BLOOD_COLUMNS,
   MATRIX_COMPONENTS,
+  type SearchDiagnostics,
   type StockCentreRecord,
   type StockMatrixRow,
   buildBloodGroupBreakdown,
   classifyFacilityVerificationStatus,
   classifyStockAvailabilityStatus,
   emptyMatrixRow,
-  filterAndSortStockCentres,
   isEligibleVerifiedBloodFacility,
   mapFacilityCategoryBucket,
   mapGroupToCol,
   normalizeComponentLabel,
+  partitionAndRankStockCentres,
 } from '../services/bloodStockSearch.js';
 
 export const bloodAvailabilityModuleRouter = Router();
@@ -81,11 +83,12 @@ const searchSchema = z.object({
   categoryBucket: z
     .enum(['All', ...FACILITY_CATEGORY_BUCKETS])
     .default('All'),
+  facilityTab: z.enum(['all', 'hospital', 'blood_bank']).default('all'),
   includeUnverified: z.boolean().default(false),
   lat: z.number().finite().min(-90).max(90).optional(),
   lng: z.number().finite().min(-180).max(180).optional(),
   radiusKm: z.number().finite().min(1).max(200).default(50),
-  sortBy: z.enum(['nearest', 'availability', 'latest', 'name']).default('nearest'),
+  sortBy: z.enum(['nearest', 'availability', 'latest', 'name']).default('availability'),
   page: z.number().int().min(1).default(1),
   pageSize: z.number().int().min(1).max(100).default(10),
 });
@@ -153,75 +156,197 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       ? 'Official e-RaktKosh (https://eraktkosh.mohfw.gov.in/BLDAHIMS/bloodbank/stockAvailability.cnt) does not expose a public unauthenticated JSON API and requires authorized MoHFW / C-DAC credentials or a data-sharing agreement. Showing verified BloodBee database and synced records only; unverified facilities are excluded by default.'
       : null;
 
-    // 1. Authorized e-RaktKosh / UHI live stock (ONLY when credentials are configured)
-    if (origin && bgTarget && compTarget) {
+    const diagnostics: SearchDiagnostics = {
+      sourceRecordsReceived: 0,
+      recordsProcessed: 0,
+      verifiedRecords: 0,
+      excludedRecords: 0,
+      exclusionReasons: {},
+      pagesFetched: 0,
+    };
+    const bumpExclusion = (reason: string) => {
+      diagnostics.excludedRecords += 1;
+      diagnostics.exclusionReasons[reason] = (diagnostics.exclusionReasons[reason] || 0) + 1;
+    };
+
+    // 1. Authorized e-RaktKosh / UHI live stock (paginated across all pages when credentials are configured)
+    if (origin || d.state || d.district) {
       const apiComp =
-        compTarget === 'Packed Red Blood Cells (PRBC)'
-          ? 'PRBC'
-          : compTarget === 'Fresh Frozen Plasma (FFP)'
-            ? 'FFP'
-            : (SUPPORTED_COMPONENTS as readonly string[]).includes(compTarget)
-              ? (compTarget as (typeof SUPPORTED_COMPONENTS)[number])
-              : null;
-      if (apiComp) {
-        const live = await fetchAuthorizedBloodStock({
-          lat: origin.lat,
-          lng: origin.lng,
-          radiusKm: d.radiusKm,
-          bloodGroup: bgTarget as (typeof BLOOD_GROUPS)[number],
-          component: apiComp,
-        });
-        if (live.error) {
-          sourceTemporarilyUnavailable = true;
-          sourceLimitationNote = live.error;
-        }
-        for (const r of live.records) {
-          const row = emptyMatrixRow(compTarget);
-          const col = mapGroupToCol(bgTarget);
-          if (col) row.units[col] = r.availableUnits;
-          const matrix = [row];
-          const status = classifyStockAvailabilityStatus({
-            verified: r.verified,
-            availableUnits: r.availableUnits,
-            officialUpdatedAt: r.lastStockUpdatedAt,
-            sourceTemporarilyUnavailable: Boolean(live.error),
-          });
-          byId.set(`ext:${r.externalId}`, {
-            id: `ext:${r.externalId}`,
-            name: r.name,
-            address: r.address,
-            state: d.state || null,
-            district: d.district || null,
-            city: r.city,
-            category: 'Authorized Registry',
-            categoryBucket: mapFacilityCategoryBucket({ category: 'Authorized Registry', name: r.name }),
-            centreType: r.name.toLowerCase().includes('storage') ? 'Blood Storage Centre' : 'Blood Bank',
-            phone: r.phone,
-            email: null,
-            lat: r.lat,
-            lng: r.lng,
-            distanceKm: Number(haversineDistanceKm(origin, { lat: r.lat, lng: r.lng }).toFixed(2)),
-            bloodGroup: bgTarget,
-            component: compTarget,
-            availableUnits: r.availableUnits,
-            availabilityStatus: status,
-            availabilitySummary:
-              r.availableUnits !== null ? `${bgTarget}: ${r.availableUnits} u (${compTarget})` : status,
-            totalMatchingUnits: r.availableUnits,
-            officialUpdatedAt: r.lastStockUpdatedAt,
-            lastUpdatedAt: r.lastStockUpdatedAt,
-            lastSyncedAt: live.fetchedAt,
-            dataSource: r.source,
-            facilityVerificationStatus: classifyFacilityVerificationStatus({
-              verified: r.verified,
-              hasOfficialRegistryId: true,
-            }),
-            verificationStatus: status === 'Available' || status === 'Limited Stock' || status === 'Out of Stock' ? 'Verified Live' : 'Unverified Directory',
-            stockMatrix: matrix,
-            bloodGroupBreakdown: buildBloodGroupBreakdown(matrix),
-          });
-        }
+        !compTarget
+          ? 'All'
+          : compTarget === 'Packed Red Blood Cells (PRBC)'
+            ? 'PRBC'
+            : compTarget === 'Fresh Frozen Plasma (FFP)'
+              ? 'FFP'
+              : (SUPPORTED_COMPONENTS as readonly string[]).includes(compTarget)
+                ? (compTarget as (typeof SUPPORTED_COMPONENTS)[number])
+                : 'Whole Blood';
+      const live = await fetchAuthorizedBloodStock({
+        lat: origin?.lat ?? null,
+        lng: origin?.lng ?? null,
+        radiusKm: d.radiusKm,
+        state: d.state,
+        district: d.district,
+        bloodGroup: (bgTarget as (typeof BLOOD_GROUPS)[number]) || 'All',
+        component: apiComp,
+      });
+      diagnostics.pagesFetched += live.pagesFetched ?? 0;
+      diagnostics.sourceRecordsReceived += live.records.length;
+      if (live.error) {
+        sourceTemporarilyUnavailable = true;
+        sourceLimitationNote = live.error;
       }
+      for (const r of live.records) {
+        diagnostics.recordsProcessed += 1;
+        const rComp = normalizeComponentLabel(r.component || compTarget || 'Whole Blood');
+        const row = emptyMatrixRow(rComp);
+        const col = mapGroupToCol(r.bloodGroup);
+        if (col) row.units[col] = r.availableUnits;
+        const matrix = [row];
+        const status = classifyStockAvailabilityStatus({
+          verified: r.verified,
+          availableUnits: r.availableUnits,
+          officialUpdatedAt: r.lastStockUpdatedAt,
+          sourceTemporarilyUnavailable: Boolean(live.error),
+        });
+        const distKm = origin ? Number(haversineDistanceKm(origin, { lat: r.lat, lng: r.lng }).toFixed(2)) : null;
+        byId.set(`ext:${r.externalId}`, {
+          id: `ext:${r.externalId}`,
+          name: r.name,
+          address: r.address,
+          state: d.state || null,
+          district: d.district || null,
+          city: r.city,
+          category: 'Authorized Registry',
+          categoryBucket: mapFacilityCategoryBucket({ category: 'Authorized Registry', name: r.name }),
+          centreType: r.name.toLowerCase().includes('storage') ? 'Blood Storage Centre' : 'Blood Bank',
+          phone: r.phone,
+          email: null,
+          lat: r.lat,
+          lng: r.lng,
+          distanceKm: distKm,
+          bloodGroup: bgTarget || r.bloodGroup || 'All Blood Groups',
+          component: compTarget || rComp,
+          availableUnits: r.availableUnits,
+          availabilityStatus: status,
+          availabilitySummary:
+            r.availableUnits !== null ? `${r.bloodGroup}: ${r.availableUnits} u (${rComp})` : status,
+          totalMatchingUnits: r.availableUnits,
+          officialUpdatedAt: r.lastStockUpdatedAt,
+          lastUpdatedAt: r.lastStockUpdatedAt,
+          lastSyncedAt: live.fetchedAt,
+          dataSource: r.source,
+          facilityVerificationStatus: classifyFacilityVerificationStatus({
+            verified: r.verified,
+            hasOfficialRegistryId: true,
+          }),
+          verificationStatus: status === 'Available' || status === 'Limited Stock' || status === 'Out of Stock' ? 'Verified Live' : 'Unverified Directory',
+          stockMatrix: matrix,
+          bloodGroupBreakdown: buildBloodGroupBreakdown(matrix),
+        });
+      }
+    }
+
+    // 1b. Synchronized official blood inventory from InventorySyncEngine
+    try {
+      const syncedRows = await query<{
+        source_name: string;
+        external_bank_id: string;
+        bank_name: string;
+        address: string;
+        city: string | null;
+        state: string | null;
+        lat: number | null;
+        lng: number | null;
+        phone: string | null;
+        blood_group: string;
+        component_type: string;
+        available_units: number | null;
+        source_updated_at: string | null;
+        last_synced_at: string;
+        verification_status: string;
+      }>(
+        `SELECT source_name, external_bank_id, bank_name, address, city, state, lat, lng, phone,
+                blood_group, component_type, available_units, source_updated_at::text, last_synced_at::text, verification_status
+         FROM synchronized_blood_inventory`,
+      );
+      diagnostics.sourceRecordsReceived += syncedRows.rows.length;
+      const syncGrouped = new Map<string, typeof syncedRows.rows>();
+      for (const sr of syncedRows.rows) {
+        const key = `sync:${sr.source_name}:${sr.external_bank_id}`;
+        const list = syncGrouped.get(key) ?? [];
+        list.push(sr);
+        syncGrouped.set(key, list);
+      }
+      for (const [key, grp] of syncGrouped.entries()) {
+        const head = grp[0];
+        diagnostics.recordsProcessed += 1;
+        const matrixByComp = new Map<string, StockMatrixRow>();
+        for (const cName of MATRIX_COMPONENTS) matrixByComp.set(cName, emptyMatrixRow(cName));
+        let matchedUnits: number | null = null;
+        let latestTs: string | null = null;
+        for (const item of grp) {
+          const normComp = normalizeComponentLabel(item.component_type);
+          const col = mapGroupToCol(item.blood_group);
+          if (col && item.available_units !== null) {
+            const mRow = matrixByComp.get(normComp) ?? emptyMatrixRow(normComp);
+            mRow.units[col] = item.available_units;
+            matrixByComp.set(normComp, mRow);
+          }
+          if (item.source_updated_at && (!latestTs || item.source_updated_at > latestTs)) {
+            latestTs = item.source_updated_at;
+          }
+          const bgOk = !bgTarget || item.blood_group === bgTarget;
+          const compOk = !compTarget || normComp === compTarget;
+          if (bgOk && compOk && item.available_units !== null) {
+            matchedUnits = (matchedUnits ?? 0) + item.available_units;
+          }
+        }
+        const status = classifyStockAvailabilityStatus({
+          verified: head.verification_status === 'Verified',
+          availableUnits: matchedUnits,
+          officialUpdatedAt: latestTs,
+          sourceTemporarilyUnavailable: head.verification_status === 'Unavailable',
+        });
+        const sLat = head.lat ?? 0;
+        const sLng = head.lng ?? 0;
+        const distKm = origin && head.lat !== null && head.lng !== null
+          ? Number(haversineDistanceKm(origin, { lat: sLat, lng: sLng }).toFixed(2))
+          : null;
+        const fullMatrix = Array.from(matrixByComp.values());
+        byId.set(key, {
+          id: key,
+          name: head.bank_name,
+          address: head.address,
+          state: head.state,
+          district: head.city,
+          city: head.city,
+          category: 'Synced Official Registry',
+          categoryBucket: mapFacilityCategoryBucket({ category: head.source_name, name: head.bank_name }),
+          centreType: head.bank_name.toLowerCase().includes('storage') ? 'Blood Storage Centre' : 'Blood Bank',
+          phone: head.phone,
+          email: null,
+          lat: sLat,
+          lng: sLng,
+          distanceKm: distKm,
+          bloodGroup: bgTarget || 'All Blood Groups',
+          component: compTarget || 'All Components',
+          availableUnits: matchedUnits,
+          availabilityStatus: status,
+          availabilitySummary: matchedUnits !== null ? `${matchedUnits} u` : status,
+          totalMatchingUnits: matchedUnits,
+          officialUpdatedAt: latestTs,
+          lastUpdatedAt: latestTs,
+          lastSyncedAt: head.last_synced_at,
+          dataSource: head.source_name,
+          facilityVerificationStatus: 'Verified',
+          verificationStatus: head.verification_status === 'Verified' ? 'Verified Live' : 'Unverified Directory',
+          stockMatrix: fullMatrix.filter((m) => (compTarget ? m.component === compTarget : true)),
+          bloodGroupBreakdown: buildBloodGroupBreakdown(fullMatrix),
+        });
+      }
+    } catch {
+      // DB offline — never invent records
     }
 
     // 2. Synced inventory from InventorySyncEngine + Registered PostgreSQL blood_banks
@@ -270,6 +395,8 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       }
 
       for (const bb of dbBanks.rows) {
+        diagnostics.sourceRecordsReceived += 1;
+        diagnostics.recordsProcessed += 1;
         const isStorage = (bb.centre_type || '').toLowerCase().includes('storage');
         const isHospitalBank = (bb.centre_type || '').toLowerCase().includes('hospital');
         if (
@@ -283,6 +410,7 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
             verificationStatus: bb.verified ? 'verified' : 'unverified',
           })
         ) {
+          bumpExclusion('db_unverified_facility');
           continue;
         }
 
@@ -380,6 +508,8 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       try {
         const gp = await discoverNearbyFacilities(origin.lat, origin.lng, Math.min(50, d.radiusKm), false);
         for (const f of gp.facilities) {
+          diagnostics.sourceRecordsReceived += 1;
+          diagnostics.recordsProcessed += 1;
           // Strict rule: Do NOT display ordinary hospitals!
           const nameLow = f.name.toLowerCase();
           const isBloodFacility =
@@ -389,7 +519,10 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
             nameLow.includes('blood center') ||
             nameLow.includes('blood storage') ||
             nameLow.includes('transfusion');
-          if (!isBloodFacility) continue;
+          if (!isBloodFacility) {
+            bumpExclusion('ordinary_hospital_excluded');
+            continue;
+          }
 
           const key = `gp:${f.placeId}`;
           if (byId.has(key)) continue;
@@ -437,19 +570,42 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       }
     }
 
-    const sorted = filterAndSortStockCentres(Array.from(byId.values()), {
+    const {
+      allFiltered,
+      rankedVerifiedCentres,
+      unverifiedStockCentres,
+      counts,
+    } = partitionAndRankStockCentres(Array.from(byId.values()), {
       state: d.searchMode === 'state_district' ? d.state : undefined,
       district: d.searchMode === 'state_district' ? d.district : undefined,
       bloodCentre: d.bloodCentre,
       categoryBucket: d.categoryBucket,
+      facilityTab: d.facilityTab,
       includeUnverified: d.includeUnverified,
       sortBy: d.sortBy,
     });
 
-    const total = sorted.length;
+    diagnostics.verifiedRecords = rankedVerifiedCentres.length;
+    if (unverifiedStockCentres.length > 0 && !d.includeUnverified) {
+      diagnostics.exclusionReasons['unverified_or_stale_stock_separated'] = unverifiedStockCentres.length;
+    }
+
+    const total = allFiltered.length;
     const totalPages = Math.max(1, Math.ceil(total / d.pageSize));
     const safePage = Math.min(d.page, totalPages);
-    const paged = sorted.slice((safePage - 1) * d.pageSize, safePage * d.pageSize);
+    const paged = allFiltered.slice((safePage - 1) * d.pageSize, safePage * d.pageSize);
+
+    // Admin-only diagnostics check via Bearer JWT
+    let isAdmin = false;
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) {
+      try {
+        const claims = verifyAuthToken(authHeader.slice(7));
+        if (claims?.role === 'admin') isAdmin = true;
+      } catch {
+        // Non-admin or expired token
+      }
+    }
 
     res.json({
       service: d.service,
@@ -460,12 +616,16 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       stockProvider: providerStatus,
       limitationNote: sourceLimitationNote,
       columns: MATRIX_BLOOD_COLUMNS,
+      counts,
       total,
       page: safePage,
       pageSize: d.pageSize,
       totalPages,
-      centres: sorted,
+      centres: allFiltered,
+      rankedVerifiedCentres,
+      unverifiedStockCentres,
       pagedCentres: paged,
+      ...(isAdmin ? { diagnostics } : {}),
     });
   } catch (err) {
     next(err);

@@ -80,6 +80,7 @@ export interface StockCentreRecord {
   city: string | null;
   category: string;
   categoryBucket: FacilityCategoryBucket;
+  facilityKind?: 'hospital' | 'blood_bank';
   centreType: string;
   phone: string | null;
   email: string | null;
@@ -90,6 +91,12 @@ export interface StockCentreRecord {
   component: string;
   availableUnits: number | null;
   availabilityStatus: StockAvailabilityStatus;
+  availabilityIndicator?:
+    | 'High Availability'
+    | 'Limited Availability'
+    | 'Out of Stock'
+    | 'Inventory Not Verified'
+    | 'Inventory Data Stale';
   availabilitySummary: string;
   totalMatchingUnits: number | null;
   officialUpdatedAt: string | null;
@@ -341,6 +348,90 @@ const STATUS_RANK: Record<StockAvailabilityStatus, number> = {
   'Source Temporarily Unavailable': 0,
 };
 
+export interface SearchDiagnostics {
+  sourceRecordsReceived: number;
+  recordsProcessed: number;
+  verifiedRecords: number;
+  excludedRecords: number;
+  exclusionReasons: Record<string, number>;
+  pagesFetched: number;
+}
+
+export function classifyAvailabilityIndicator(
+  status: StockAvailabilityStatus,
+  units: number | null | undefined,
+): 'High Availability' | 'Limited Availability' | 'Out of Stock' | 'Inventory Not Verified' | 'Inventory Data Stale' {
+  if (status === 'Inventory Data Stale') return 'Inventory Data Stale';
+  if (status === 'Inventory Not Verified' || status === 'Source Temporarily Unavailable') {
+    return 'Inventory Not Verified';
+  }
+  if (status === 'Out of Stock' || units === 0) return 'Out of Stock';
+  if (units !== null && units !== undefined && units >= 5) return 'High Availability';
+  return 'Limited Availability';
+}
+
+export function inferFacilityKind(c: Pick<StockCentreRecord, 'categoryBucket' | 'centreType' | 'name'>): 'hospital' | 'blood_bank' {
+  if (c.categoryBucket === 'Verified Hospital Blood Banks') return 'hospital';
+  const t = c.centreType.toLowerCase();
+  if (t.includes('hospital')) return 'hospital';
+  return 'blood_bank';
+}
+
+export function partitionAndRankStockCentres(
+  centres: StockCentreRecord[],
+  filters: StockSearchFilterParams & { facilityTab?: 'all' | 'hospital' | 'blood_bank' },
+): {
+  allFiltered: StockCentreRecord[];
+  rankedVerifiedCentres: StockCentreRecord[];
+  unverifiedStockCentres: StockCentreRecord[];
+  counts: { all: number; hospitals: number; bloodBanks: number };
+} {
+  const ordered = filterAndSortStockCentres(centres, { ...filters, sortBy: filters.sortBy || 'availability' });
+  const enriched = ordered.map((c) => {
+    const kind = c.facilityKind ?? inferFacilityKind(c);
+    const indicator = c.availabilityIndicator ?? classifyAvailabilityIndicator(c.availabilityStatus, c.availableUnits);
+    return { ...c, facilityKind: kind, availabilityIndicator: indicator };
+  });
+
+  const counts = {
+    all: enriched.length,
+    hospitals: enriched.filter((c) => c.facilityKind === 'hospital').length,
+    bloodBanks: enriched.filter((c) => c.facilityKind === 'blood_bank').length,
+  };
+
+  const tab = filters.facilityTab || 'all';
+  const tabFiltered =
+    tab === 'all' ? enriched : enriched.filter((c) => c.facilityKind === tab);
+
+  const isLiveVerifiedStock = (c: StockCentreRecord) =>
+    c.availabilityStatus === 'Available' ||
+    c.availabilityStatus === 'Live / Recently Updated' ||
+    c.availabilityStatus === 'Limited Stock' ||
+    c.availabilityStatus === 'Out of Stock';
+
+  const rankedVerifiedCentres = tabFiltered.filter(isLiveVerifiedStock);
+  const unverifiedStockCentres = tabFiltered.filter((c) => !isLiveVerifiedStock(c));
+
+  // Enforce exact 1. Highest units -> 2. Most recently updated -> 3. Distance for rankedVerifiedCentres
+  if ((filters.sortBy || 'availability') === 'availability') {
+    rankedVerifiedCentres.sort((a, b) => {
+      const unitsDiff = (b.availableUnits ?? -1) - (a.availableUnits ?? -1);
+      if (unitsDiff !== 0) return unitsDiff;
+      const tA = a.officialUpdatedAt ? new Date(a.officialUpdatedAt).getTime() : 0;
+      const tB = b.officialUpdatedAt ? new Date(b.officialUpdatedAt).getTime() : 0;
+      if (tB !== tA) return tB - tA;
+      return (a.distanceKm ?? 999999) - (b.distanceKm ?? 999999);
+    });
+  }
+
+  return {
+    allFiltered: tabFiltered,
+    rankedVerifiedCentres,
+    unverifiedStockCentres,
+    counts,
+  };
+}
+
 export interface StockSearchFilterParams {
   state?: string;
   district?: string;
@@ -371,7 +462,7 @@ export function filterAndSortStockCentres(
     return true;
   });
 
-  const sortBy = filters.sortBy || 'nearest';
+  const sortBy = filters.sortBy || 'availability';
   filtered.sort((a, b) => {
     if (sortBy === 'name') return a.name.localeCompare(b.name);
     if (sortBy === 'availability') {
@@ -379,6 +470,9 @@ export function filterAndSortStockCentres(
       if (rankDiff !== 0) return rankDiff;
       const unitsDiff = (b.availableUnits ?? -1) - (a.availableUnits ?? -1);
       if (unitsDiff !== 0) return unitsDiff;
+      const tA = a.officialUpdatedAt ? new Date(a.officialUpdatedAt).getTime() : 0;
+      const tB = b.officialUpdatedAt ? new Date(b.officialUpdatedAt).getTime() : 0;
+      if (tB !== tA) return tB - tA;
       return (a.distanceKm ?? 999999) - (b.distanceKm ?? 999999);
     }
     if (sortBy === 'latest') {

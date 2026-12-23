@@ -84,6 +84,7 @@ interface CentreRow {
   city: string | null;
   category: string;
   categoryBucket?: string;
+  facilityKind?: 'hospital' | 'blood_bank';
   centreType: string;
   phone: string | null;
   email: string | null;
@@ -94,6 +95,12 @@ interface CentreRow {
   component?: string;
   availableUnits?: number | null;
   availabilityStatus?: StockAvailabilityStatus;
+  availabilityIndicator?:
+    | 'High Availability'
+    | 'Limited Availability'
+    | 'Out of Stock'
+    | 'Inventory Not Verified'
+    | 'Inventory Data Stale';
   facilityVerificationStatus?: FacilityVerificationStatus;
   availabilitySummary: string;
   totalMatchingUnits: number | null;
@@ -104,6 +111,15 @@ interface CentreRow {
   verificationStatus: 'Verified Live' | 'Registered / Manual' | 'Unverified Directory';
   stockMatrix: StockRow[];
   bloodGroupBreakdown?: BloodGroupBreakdownRow[];
+}
+
+interface SearchDiagnostics {
+  sourceRecordsReceived: number;
+  recordsProcessed: number;
+  verifiedRecords: number;
+  excludedRecords: number;
+  exclusionReasons: Record<string, number>;
+  pagesFetched: number;
 }
 
 export interface PatientStockRequestContext {
@@ -204,6 +220,8 @@ export function BloodAvailabilityTable({
   const [limitationNote, setLimitationNote] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [frontendRefreshedAt, setFrontendRefreshedAt] = useState<string | null>(null);
+  const [facilityTab, setFacilityTab] = useState<'all' | 'hospital' | 'blood_bank'>('all');
+  const [diagnostics, setDiagnostics] = useState<SearchDiagnostics | null>(null);
   const [centres, setCentres] = useState<CentreRow[]>([]);
   const [tableFilter, setTableFilter] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -307,8 +325,10 @@ export function BloodAvailabilityTable({
           centres?: CentreRow[];
           limitationNote?: string | null;
           lastSyncedAt?: string;
+          diagnostics?: SearchDiagnostics | null;
         };
         setCentres(data.centres ?? []);
+        setDiagnostics(data.diagnostics ?? null);
         setLimitationNote(data.limitationNote ?? null);
         setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
         setFrontendRefreshedAt(new Date().toISOString());
@@ -387,16 +407,16 @@ export function BloodAvailabilityTable({
     setSubmittedConfirmation({
       code,
       bankName: selectedForRequest.name,
-      status: 'Awaiting Blood-Bank Confirmation',
+      status: 'Awaiting Facility Confirmation',
     });
     onNotify(
       `Request Submitted (${code})`,
-      `${selectedForRequest.name} — Status: Awaiting Blood-Bank Confirmation.`,
+      `${selectedForRequest.name} — Status: Awaiting Facility Confirmation.`,
       'success',
     );
   };
 
-  const filteredCentres = useMemo(() => {
+  const baseFiltered = useMemo(() => {
     const q = tableFilter.trim().toLowerCase();
     return centres.filter((c) => {
       if (
@@ -412,6 +432,52 @@ export function BloodAvailabilityTable({
     });
   }, [centres, tableFilter, categoryFilter]);
 
+  const tabCounts = useMemo(() => {
+    const kindOf = (c: CentreRow): 'hospital' | 'blood_bank' => {
+      if (c.facilityKind) return c.facilityKind;
+      const b = c.categoryBucket || mapCategoryBucketClient(c.name, c.centreType);
+      return b === 'Verified Hospital Blood Banks' || c.centreType.toLowerCase().includes('hospital')
+        ? 'hospital'
+        : 'blood_bank';
+    };
+    return {
+      all: baseFiltered.length,
+      hospitals: baseFiltered.filter((c) => kindOf(c) === 'hospital').length,
+      bloodBanks: baseFiltered.filter((c) => kindOf(c) === 'blood_bank').length,
+    };
+  }, [baseFiltered]);
+
+  const filteredCentres = useMemo(() => {
+    const kindOf = (c: CentreRow): 'hospital' | 'blood_bank' => {
+      if (c.facilityKind) return c.facilityKind;
+      const b = c.categoryBucket || mapCategoryBucketClient(c.name, c.centreType);
+      return b === 'Verified Hospital Blood Banks' || c.centreType.toLowerCase().includes('hospital')
+        ? 'hospital'
+        : 'blood_bank';
+    };
+    const byTab = facilityTab === 'all' ? baseFiltered : baseFiltered.filter((c) => kindOf(c) === facilityTab);
+    const isLive = (c: CentreRow) =>
+      c.availabilityStatus === 'Available' ||
+      c.availabilityStatus === 'Live / Recently Updated' ||
+      c.availabilityStatus === 'Limited Stock' ||
+      c.availabilityStatus === 'Out of Stock';
+    const ranked = byTab.filter(isLive).sort((a, b) => (b.availableUnits ?? -1) - (a.availableUnits ?? -1));
+    const unverified = byTab.filter((c) => !isLive(c));
+    return [...ranked, ...unverified];
+  }, [baseFiltered, facilityTab]);
+
+  const rankedSplit = useMemo(() => {
+    const isLive = (c: CentreRow) =>
+      c.availabilityStatus === 'Available' ||
+      c.availabilityStatus === 'Live / Recently Updated' ||
+      c.availabilityStatus === 'Limited Stock' ||
+      c.availabilityStatus === 'Out of Stock';
+    return {
+      ranked: filteredCentres.filter(isLive),
+      unverified: filteredCentres.filter((c) => !isLive(c)),
+    };
+  }, [filteredCentres]);
+
   const totalPages = Math.max(1, Math.ceil(filteredCentres.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = filteredCentres.slice((safePage - 1) * pageSize, safePage * pageSize);
@@ -422,13 +488,15 @@ export function BloodAvailabilityTable({
 
   const renderBreakdownPanel = (c: CentreRow) => {
     const rows = c.bloodGroupBreakdown ?? buildBreakdownFromMatrix(c.stockMatrix);
-    const cell = (val: number | null) => {
+    const cell = (val: number | null, isHighlight: boolean) => {
+      const hlStyle = isHighlight ? { outline: '2px solid #dc2626', background: '#fff1f2' } : undefined;
       if (val === null || val === undefined) {
-        return <td className="bam-unit-zero" style={{ fontStyle: 'italic', fontWeight: 500 }}>Data unavailable</td>;
+        return <td className="bam-unit-zero" style={{ fontStyle: 'italic', fontWeight: 500, ...hlStyle }}>Data unavailable</td>;
       }
       const cls = val === 0 ? 'bam-unit-zero' : val <= 4 ? 'bam-unit-low' : 'bam-unit-pos';
-      return <td className={cls}>{val}</td>;
+      return <td className={cls} style={hlStyle}>{val}</td>;
     };
+    const selCompLow = component.toLowerCase();
     return (
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
@@ -455,15 +523,20 @@ export function BloodAvailabilityTable({
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.bloodGroup}>
-                  <td style={{ fontWeight: 800, color: '#7f1d1d' }}>{r.bloodGroup}</td>
-                  {cell(r.wholeBlood)}
-                  {cell(r.prbc)}
-                  {cell(r.platelets)}
-                  {cell(r.ffp ?? r.plasma)}
-                </tr>
-              ))}
+              {rows.map((r) => {
+                const bgMatch = bloodGroup !== 'All' && r.bloodGroup === bloodGroup;
+                return (
+                  <tr key={r.bloodGroup} style={bgMatch ? { background: '#fff5f5' } : undefined}>
+                    <td style={{ fontWeight: 800, color: bgMatch ? '#dc2626' : '#7f1d1d' }}>
+                      {r.bloodGroup}{bgMatch ? ' ★' : ''}
+                    </td>
+                    {cell(r.wholeBlood, bgMatch && selCompLow.includes('whole'))}
+                    {cell(r.prbc, bgMatch && (selCompLow.includes('prbc') || selCompLow.includes('packed')))}
+                    {cell(r.platelets, bgMatch && selCompLow.includes('platelet'))}
+                    {cell(r.ffp ?? r.plasma, bgMatch && (selCompLow.includes('ffp') || selCompLow.includes('plasma')))}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -656,28 +729,69 @@ export function BloodAvailabilityTable({
       )}
 
       {searched && (
-        <div className="bam-toolbar">
-          <input
-            className="ll-input"
-            style={{ maxWidth: 420, flex: 1 }}
-            placeholder="Filter displayed records by blood bank, city, district, or address..."
-            value={tableFilter}
-            onChange={(e) => {
-              setTableFilter(e.target.value);
-              setPage(1);
-            }}
-          />
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className="ll-muted" style={{ fontSize: '0.78rem' }}>
-              Showing <strong>{filteredCentres.length}</strong> verified blood bank(s)
-            </span>
-            <select className="ll-input" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
-              <option value={10}>10 / page</option>
-              <option value={20}>20 / page</option>
-              <option value={50}>50 / page</option>
-            </select>
+        <>
+          <div className="bam-mode-tabs" role="tablist" aria-label="Facility tabs" style={{ alignSelf: 'center' }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={facilityTab === 'all'}
+              className={`bam-mode-tab ${facilityTab === 'all' ? 'active' : ''}`}
+              onClick={() => { setFacilityTab('all'); setPage(1); }}
+            >
+              ALL FACILITIES ({tabCounts.all})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={facilityTab === 'hospital'}
+              className={`bam-mode-tab ${facilityTab === 'hospital' ? 'active' : ''}`}
+              onClick={() => { setFacilityTab('hospital'); setPage(1); }}
+            >
+              HOSPITALS ({tabCounts.hospitals})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={facilityTab === 'blood_bank'}
+              className={`bam-mode-tab ${facilityTab === 'blood_bank' ? 'active' : ''}`}
+              onClick={() => { setFacilityTab('blood_bank'); setPage(1); }}
+            >
+              BLOOD BANKS ({tabCounts.bloodBanks})
+            </button>
           </div>
-        </div>
+          {diagnostics && (
+            <details className="bam-panel" style={{ fontSize: '0.76rem' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 800, color: '#7f1d1d' }}>
+                Admin Diagnostics — Source Records: {diagnostics.sourceRecordsReceived} · Processed: {diagnostics.recordsProcessed} · Verified Live: {diagnostics.verifiedRecords} · Excluded: {diagnostics.excludedRecords} · Pages Fetched: {diagnostics.pagesFetched}
+              </summary>
+              <pre style={{ marginTop: 8, whiteSpace: 'pre-wrap', color: '#334155' }}>
+                {JSON.stringify(diagnostics.exclusionReasons, null, 2)}
+              </pre>
+            </details>
+          )}
+          <div className="bam-toolbar">
+            <input
+              className="ll-input"
+              style={{ maxWidth: 420, flex: 1 }}
+              placeholder="Filter displayed records by blood bank, city, district, or address..."
+              value={tableFilter}
+              onChange={(e) => {
+                setTableFilter(e.target.value);
+                setPage(1);
+              }}
+            />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span className="ll-muted" style={{ fontSize: '0.78rem' }}>
+                Ranked High-Availability: <strong>{rankedSplit.ranked.length}</strong> · Unverified Stock: <strong>{rankedSplit.unverified.length}</strong>
+              </span>
+              <select className="ll-input" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+                <option value={10}>10 / page</option>
+                <option value={20}>20 / page</option>
+                <option value={50}>50 / page</option>
+              </select>
+            </div>
+          </div>
+        </>
       )}
 
       {loading ? (
@@ -696,20 +810,19 @@ export function BloodAvailabilityTable({
         </div>
       ) : (
         <>
-          {/* Desktop Table — 12 columns */}
+          {/* Desktop Table — 11 columns */}
           <div className="bam-table-wrap">
             <table className="bam-table">
               <thead>
                 <tr>
                   <th>S.No.</th>
-                  <th>Blood Bank Name</th>
-                  <th>State</th>
-                  <th>District</th>
-                  <th>Facility Category</th>
-                  <th>Blood Group</th>
-                  <th>Blood Component</th>
+                  <th>Hospital / Blood Centre Name</th>
+                  <th>Category</th>
+                  <th>Selected Blood Group</th>
+                  <th>Selected Component</th>
                   <th>Available Units</th>
                   <th>Availability Status</th>
+                  <th>Distance</th>
                   <th>Last Updated</th>
                   <th>Contact</th>
                   <th>Action</th>
@@ -720,6 +833,7 @@ export function BloodAvailabilityTable({
                   const serial = (safePage - 1) * pageSize + idx + 1;
                   const isOpen = Boolean(expandedIds[c.id]);
                   const invStatus: StockAvailabilityStatus = c.availabilityStatus ?? 'Inventory Not Verified';
+                  const indicator = c.availabilityIndicator ?? invStatus;
                   const facStatus: FacilityVerificationStatus =
                     c.facilityVerificationStatus ??
                     (c.verificationStatus === 'Unverified Directory' ? 'Pending Verification' : 'Verified');
@@ -739,8 +853,6 @@ export function BloodAvailabilityTable({
                             <MapPin size={11} style={{ verticalAlign: '-1px' }} /> {c.address}
                           </div>
                         </td>
-                        <td>{c.state || selectedState || 'Data unavailable'}</td>
-                        <td>{c.district || c.city || 'Data unavailable'}</td>
                         <td>{catBucket}</td>
                         <td><strong>{c.bloodGroup || bloodGroup}</strong></td>
                         <td>{c.component || component}</td>
@@ -752,8 +864,9 @@ export function BloodAvailabilityTable({
                           </strong>
                         </td>
                         <td>
-                          <span className={`bam-status-pill ${statusBadgeClass(invStatus)}`}>{invStatus}</span>
+                          <span className={`bam-status-pill ${statusBadgeClass(invStatus)}`}>{indicator}</span>
                         </td>
+                        <td>{c.distanceKm !== null ? `${c.distanceKm} km` : '–'}</td>
                         <td style={{ fontSize: '0.72rem' }}>
                           <div>
                             <strong>Source:</strong>{' '}
@@ -793,14 +906,14 @@ export function BloodAvailabilityTable({
                                 setSubmittedConfirmation(null);
                               }}
                             >
-                              Select Blood Bank
+                              Select Facility
                             </button>
                           </div>
                         </td>
                       </tr>
                       {isOpen && (
                         <tr>
-                          <td colSpan={12} className="bam-expand-cell">
+                          <td colSpan={11} className="bam-expand-cell">
                             {renderBreakdownPanel(c)}
                           </td>
                         </tr>
