@@ -28,6 +28,7 @@ interface LifeLinkBarProps {
 
 const ITEMS: Array<{ id: PlatformView; labelKey: string; fallback?: string; icon: typeof MapPin }> = [
   { id: 'blood_request', labelKey: 'bloodRequest', fallback: 'Blood Request', icon: ClipboardPlus },
+  { id: 'eraktkosh_portal', labelKey: 'eraktkoshPortal', fallback: 'eRaktKosh Blood Stock', icon: Boxes },
   { id: 'availability_dashboard', labelKey: 'availabilityDashboard', fallback: 'Availability Dashboard', icon: Building2 },
   { id: 'donor_availability', labelKey: 'donorAvailability', fallback: 'Donor Availability', icon: HeartHandshake },
   { id: 'bloodbee_hub', labelKey: 'bloodbeeHub', fallback: 'Bloodbee Form', icon: ClipboardCheck },

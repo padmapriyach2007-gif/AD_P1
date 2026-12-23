@@ -95,6 +95,7 @@ import { BloodRequestDashboard } from './components/platform/BloodRequestDashboa
 import { BloodbeeHub } from './components/platform/BloodbeeHub';
 import { BloodCompatibilityGuide } from './components/platform/BloodCompatibilityGuide';
 import { ERaktKoshDashboard } from './components/platform/ERaktKoshDashboard';
+import { ERaktKoshPortalEmbed } from './components/platform/ERaktKoshPortalEmbed';
 import { DonorAvailabilityTab } from './components/platform/DonorAvailabilityTab';
 import { createPatientRecord, type PatientRequestRecord } from './types/multiPatient';
 
@@ -975,6 +976,10 @@ export default function App() {
             backendConnected={Boolean(backendHealth?.database.connected)}
             onNotify={pushToast}
           />
+        )}
+
+        {platformView === 'eraktkosh_portal' && (
+          <ERaktKoshPortalEmbed selectedBloodGroup={selectedBloodGroup ?? undefined} />
         )}
 
         {platformView === 'availability_dashboard' && (

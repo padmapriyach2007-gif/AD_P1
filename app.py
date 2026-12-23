@@ -2469,6 +2469,42 @@ def _fetch_bam_results(
     return out, limitation, sync_ts
 
 
+OFFICIAL_ERAKTKOSH_STOCK_URL = "https://eraktkosh.mohfw.gov.in/BLDAHIMS/bloodbank/stockAvailability.cnt"
+
+
+def _render_eraktkosh_official_page(selected_bg: str | None = None, selected_comp: str | None = None) -> None:
+    """Dedicated eRaktKosh Blood Stock page embedding the official MoHFW stockAvailability.cnt portal."""
+    with st.container(border=True):
+        c1, c2 = st.columns([3.0, 1.3])
+        c1.markdown("### eRaktKosh Blood Stock — Official MoHFW Portal")
+        ref_txt = (
+            f"Your BloodBee selection: **{selected_bg}**"
+            + (f" · **{selected_comp}**" if selected_comp else "")
+            + " — select these in the official eRaktKosh dropdowns below."
+            if selected_bg
+            else "Official Ministry of Health & Family Welfare live blood-stock availability portal."
+        )
+        c1.caption(ref_txt)
+        c2.link_button(
+            "Open Official eRaktKosh Website ↗",
+            OFFICIAL_ERAKTKOSH_STOCK_URL,
+            type="primary",
+            use_container_width=True,
+        )
+        st.info(
+            "If your browser blocks cross-origin session cookies or the embedded frame does not load on your network, "
+            "click **Open Official eRaktKosh Website ↗** above to check live stock in a new tab, then return to BloodBee."
+        )
+
+    if components is not None:
+        components.iframe(OFFICIAL_ERAKTKOSH_STOCK_URL, height=820, scrolling=True)
+    else:
+        st.warning(
+            "Embedded iframe component is unavailable in this environment. "
+            "Use **Open Official eRaktKosh Website ↗** above to open the official portal in a new browser tab."
+        )
+
+
 def _render_bam_table_module() -> None:
     """BloodBee Original Government-Style Blood Stock Availability Search."""
     st.markdown(
@@ -4243,9 +4279,10 @@ def _render_blood_bank_finder() -> None:
                 unsafe_allow_html=True,
             )
 
-            # 8-Tab BloodBee Main Navigation Structure
+            # BloodBee Main Navigation Structure
             nav_tabs = [
                 ("find", "Find Blood Near You"),
+                ("eraktkosh", "eRaktKosh Blood Stock"),
                 ("donors", "Donor Availability"),
                 ("hospitals", "Nearby Hospitals"),
                 ("banks", "Nearby Blood Banks"),
@@ -4282,6 +4319,8 @@ def _render_blood_bank_finder() -> None:
                     emergency_level=fc_emerg,
                     hospital_hint=fc_hosp,
                 )
+            elif cur_nav == "eraktkosh":
+                _render_eraktkosh_official_page(bg, comp)
             elif cur_nav == "donors":
                 st.markdown("### 🩸 DONOR AVAILABILITY")
                 st.caption(

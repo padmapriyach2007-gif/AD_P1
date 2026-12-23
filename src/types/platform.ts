@@ -173,6 +173,7 @@ export interface AuditLogEntry {
 
 export type PlatformView =
   | 'blood_request'
+  | 'eraktkosh_portal'
   | 'bloodbee_hub'
   | 'availability_dashboard'
   | 'donor_availability'
