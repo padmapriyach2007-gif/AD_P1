@@ -16,6 +16,7 @@ import {
   type BloodbeeRequestStatus,
 } from '../../services/compatibility';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { BloodAvailabilityTable } from './BloodAvailabilityTable';
 import { UnifiedBloodAvailabilitySearch } from './UnifiedBloodAvailabilitySearch';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -73,6 +74,7 @@ function genCode(prefix: 'BB-REQ' | 'BB-DNR') {
 export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
   const [tab, setTab] = useState<'request' | 'donor'>('request');
   const [showFinderFlashcard, setShowFinderFlashcard] = useState(false);
+  const [finderSubView, setFinderSubView] = useState<'stock' | 'nearby'>('stock');
   const [savedRequests, setSavedRequests] = useLocalStorage<StoredBloodbeeReq[]>('bloodbee_full_requests_v1', []);
   const [donorRecord, setDonorRecord] = useLocalStorage<StoredBloodbeeDonor | null>('bloodbee_full_donor_v1', null);
 
@@ -485,25 +487,61 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               >
                 ← Back to Blood Request
               </button>
+              <div className="bam-mode-tabs" role="tablist" aria-label="Availability view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={finderSubView === 'stock'}
+                  className={`bam-mode-tab ${finderSubView === 'stock' ? 'active' : ''}`}
+                  onClick={() => setFinderSubView('stock')}
+                >
+                  A. Blood Stock Availability (State / District)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={finderSubView === 'nearby'}
+                  className={`bam-mode-tab ${finderSubView === 'nearby' ? 'active' : ''}`}
+                  onClick={() => setFinderSubView('nearby')}
+                >
+                  B. Find Blood Near You (Map &amp; Distance)
+                </button>
+              </div>
               <span className="bf-badge bf-badge-dist" style={{ padding: '6px 12px', fontSize: '0.78rem' }}>
                 {reqBg} · {reqComp} ({unitsFinal} unit{unitsFinal === 1 ? '' : 's'}) · {emergencyLevel} · {patientName.trim()}
               </span>
             </div>
-            <UnifiedBloodAvailabilitySearch
-              bloodGroup={reqBg}
-              componentType={reqComp}
-              unitsRequired={unitsFinal}
-              patientName={patientName.trim()}
-              contactPhone={contactPhone.trim()}
-              hospitalHint={[hospitalName.trim(), wardDept.trim()].filter(Boolean).join(', ')}
-              cityHint={city.trim()}
-              initialCoords={gpsCoords}
-              initialLocationSource={locSource}
-              activeRequestCode={savedRequests[0]?.requestCode ?? null}
-              activeRequestStatus={savedRequests[0]?.status ?? null}
-              backendConnected={backendConnected}
-              onNotify={onNotify}
-            />
+            {finderSubView === 'stock' ? (
+              <BloodAvailabilityTable
+                backendConnected={backendConnected}
+                onNotify={onNotify}
+                patientContext={{
+                  patientName: patientName.trim(),
+                  contactPhone: contactPhone.trim(),
+                  hospitalName: hospitalName.trim(),
+                  wardDept: wardDept.trim(),
+                  bloodGroup: reqBg,
+                  component: reqComp,
+                  unitsRequired: unitsFinal,
+                }}
+              />
+            ) : (
+              <UnifiedBloodAvailabilitySearch
+                bloodGroup={reqBg}
+                componentType={reqComp}
+                unitsRequired={unitsFinal}
+                patientName={patientName.trim()}
+                contactPhone={contactPhone.trim()}
+                hospitalHint={[hospitalName.trim(), wardDept.trim()].filter(Boolean).join(', ')}
+                cityHint={city.trim()}
+                initialCoords={gpsCoords}
+                initialLocationSource={locSource}
+                activeRequestCode={savedRequests[0]?.requestCode ?? null}
+                activeRequestStatus={savedRequests[0]?.status ?? null}
+                backendConnected={backendConnected}
+                onNotify={onNotify}
+              />
+            )}
           </div>
         ) : (
         <>

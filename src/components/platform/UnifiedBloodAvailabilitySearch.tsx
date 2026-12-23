@@ -502,11 +502,11 @@ export function UnifiedBloodAvailabilitySearch({
 
       setResults(filteredRaw);
       setCounts({
-        all: raw.length,
-        hospitals: raw.filter((i) => i.facilityType === 'hospital').length,
-        bloodBanks: raw.filter((i) => i.facilityType === 'blood_bank').length,
-        sufficient: 0,
-        partial: 0,
+        all: filteredRaw.length,
+        hospitals: filteredRaw.filter((i) => i.facilityType === 'hospital').length,
+        bloodBanks: filteredRaw.filter((i) => i.facilityType === 'blood_bank' && (!verifiedOnly || i.verified)).length,
+        sufficient: filteredRaw.filter((i) => i.quantityMatch === 'Full Match').length,
+        partial: filteredRaw.filter((i) => i.quantityMatch === 'Partial Match').length,
       });
       setDedupedAssoc(0);
       setLastSyncedAt(new Date().toISOString());

@@ -2,12 +2,22 @@ import { BLOOD_GROUPS, type BloodGroup } from './compatibility.js';
 import { isStockFresh } from './eraktkosh.js';
 import { classifyGlobalFacility } from './globalFacilityVerification.js';
 
+export const FACILITY_VERIFICATION_STATUSES = [
+  'Verified',
+  'Pending Verification',
+  'Rejected',
+  'Suspended',
+] as const;
+
+export type FacilityVerificationStatus = (typeof FACILITY_VERIFICATION_STATUSES)[number];
+
 export const STOCK_AVAILABILITY_STATUSES = [
+  'Live / Recently Updated',
   'Available',
   'Limited Stock',
   'Out of Stock',
-  'Inventory Not Verified',
   'Inventory Data Stale',
+  'Inventory Not Verified',
   'Source Temporarily Unavailable',
 ] as const;
 
@@ -86,6 +96,7 @@ export interface StockCentreRecord {
   lastUpdatedAt: string | null;
   lastSyncedAt: string;
   dataSource: string;
+  facilityVerificationStatus: FacilityVerificationStatus;
   verificationStatus: 'Verified Live' | 'Registered / Manual' | 'Unverified Directory';
   stockMatrix: StockMatrixRow[];
   bloodGroupBreakdown: BloodGroupBreakdownRow[];
@@ -178,7 +189,45 @@ export function emptyMatrixRow(component: string): StockMatrixRow {
 }
 
 /**
- * Classifies inventory into the 6 strict BloodBee stock statuses.
+ * Classifies facility verification independently from inventory verification.
+ */
+export function classifyFacilityVerificationStatus(params: {
+  verified?: boolean | null;
+  verificationStatus?: string | null;
+  hasLicenseNumber?: boolean;
+  hasOfficialRegistryId?: boolean;
+}): FacilityVerificationStatus {
+  const raw = (params.verificationStatus || '').trim().toLowerCase();
+  if (raw === 'suspended') return 'Suspended';
+  if (raw === 'rejected') return 'Rejected';
+  if (raw === 'verified' || params.verified || params.hasLicenseNumber || params.hasOfficialRegistryId) {
+    return 'Verified';
+  }
+  return 'Pending Verification';
+}
+
+/**
+ * Deduplicates facility records by normalized name + coordinates or ID,
+ * preferring verified/live records over directory entries.
+ */
+export function deduplicateStockCentres(centres: StockCentreRecord[]): StockCentreRecord[] {
+  const byKey = new Map<string, StockCentreRecord>();
+  const score = (c: StockCentreRecord) =>
+    (c.facilityVerificationStatus === 'Verified' ? 100 : 0) +
+    (c.dataSource === 'eraktkosh' || c.dataSource === 'uhi' ? 50 : c.dataSource === 'lifelink_db' ? 30 : 0) +
+    (c.availableUnits !== null ? 10 : 0);
+
+  for (const c of centres) {
+    const key = `${c.name.trim().toLowerCase()}:${c.lat.toFixed(3)}:${c.lng.toFixed(3)}`;
+    const existing = byKey.get(key);
+    if (!existing || score(c) > score(existing)) {
+      byKey.set(key, c);
+    }
+  }
+  return Array.from(byKey.values());
+}
+/**
+ * Classifies inventory into strict BloodBee stock statuses.
  * Missing stock (null/undefined) is NEVER treated as 0 (Out of Stock),
  * and stale timestamps are NEVER treated as live.
  */
@@ -283,6 +332,7 @@ export function buildBloodGroupBreakdown(stockMatrix: StockMatrixRow[]): BloodGr
 }
 
 const STATUS_RANK: Record<StockAvailabilityStatus, number> = {
+  'Live / Recently Updated': 6,
   'Available': 5,
   'Limited Stock': 4,
   'Out of Stock': 3,
@@ -296,6 +346,7 @@ export interface StockSearchFilterParams {
   district?: string;
   bloodCentre?: string;
   categoryBucket?: FacilityCategoryBucket | 'All';
+  includeUnverified?: boolean;
   sortBy?: 'nearest' | 'availability' | 'latest' | 'name';
 }
 
@@ -307,8 +358,12 @@ export function filterAndSortStockCentres(
   const distLow = (filters.district || '').trim().toLowerCase();
   const centreLow = (filters.bloodCentre || '').trim().toLowerCase();
   const catFilter = filters.categoryBucket && filters.categoryBucket !== 'All' ? filters.categoryBucket : null;
+  const includeUnverified = Boolean(filters.includeUnverified);
 
-  const filtered = centres.filter((c) => {
+  const deduped = deduplicateStockCentres(centres);
+
+  const filtered = deduped.filter((c) => {
+    if (!includeUnverified && c.facilityVerificationStatus !== 'Verified') return false;
     if (stateLow && c.state && !c.state.toLowerCase().includes(stateLow)) return false;
     if (distLow && c.district && !c.district.toLowerCase().includes(distLow)) return false;
     if (centreLow && !`${c.name} ${c.address} ${c.city || ''}`.toLowerCase().includes(centreLow)) return false;

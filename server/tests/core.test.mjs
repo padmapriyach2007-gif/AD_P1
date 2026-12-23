@@ -19,7 +19,9 @@ import {
   ALL_INDIA_STATES_UTS,
   INDIA_STATE_DISTRICTS,
   buildBloodGroupBreakdown,
+  classifyFacilityVerificationStatus,
   classifyStockAvailabilityStatus,
+  deduplicateStockCentres,
   emptyMatrixRow,
   filterAndSortStockCentres,
   isEligibleVerifiedBloodFacility,
@@ -485,30 +487,60 @@ test('Government-style blood stock availability search: states/districts, 6 stat
   assert.equal(bPos?.platelets, 2);
   assert.equal(abPos?.plasma, 6);
 
-  // 5. Filtering by State, District, Category Bucket, Empty Results, and Sorting
+  // 5. Filtering by State, District, Category Bucket, Empty Results, Unverified Exclusion, Deduplication & Sorting
   const sample = [
     {
-      id: '1', name: 'Govt General Hospital Blood Bank', address: 'Guntur', state: 'Andhra Pradesh', district: 'Guntur', city: 'Guntur',
+      id: 'test-1', name: 'Govt General Hospital Blood Bank', address: 'Guntur', state: 'Andhra Pradesh', district: 'Guntur', city: 'Guntur',
       category: 'Government', categoryBucket: 'Government Blood Banks', centreType: 'Blood Bank', phone: '104', email: null,
       lat: 16.3, lng: 80.4, distanceKm: 4.2, bloodGroup: 'O+', component: 'Whole Blood', availableUnits: 12,
       availabilityStatus: 'Available', availabilitySummary: 'O+: 12', totalMatchingUnits: 12,
       officialUpdatedAt: freshTs, lastUpdatedAt: freshTs, lastSyncedAt: freshTs, dataSource: 'eraktkosh',
-      verificationStatus: 'Verified Live', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
+      facilityVerificationStatus: 'Verified', verificationStatus: 'Verified Live', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
     },
     {
-      id: '2', name: 'Red Cross Blood Centre', address: 'Vijayawada', state: 'Andhra Pradesh', district: 'Krishna', city: 'Vijayawada',
+      // Duplicate of test-1 from directory with lower priority -> must be deduplicated
+      id: 'test-1-dup', name: 'Govt General Hospital Blood Bank', address: 'Guntur', state: 'Andhra Pradesh', district: 'Guntur', city: 'Guntur',
+      category: 'Directory', categoryBucket: 'Government Blood Banks', centreType: 'Blood Bank', phone: null, email: null,
+      lat: 16.3, lng: 80.4, distanceKm: 4.2, bloodGroup: 'O+', component: 'Whole Blood', availableUnits: null,
+      availabilityStatus: 'Inventory Not Verified', availabilitySummary: 'Inventory Not Verified', totalMatchingUnits: null,
+      officialUpdatedAt: null, lastUpdatedAt: null, lastSyncedAt: freshTs, dataSource: 'google_places',
+      facilityVerificationStatus: 'Pending Verification', verificationStatus: 'Unverified Directory', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
+    },
+    {
+      id: 'test-2', name: 'Red Cross Blood Centre', address: 'Vijayawada', state: 'Andhra Pradesh', district: 'Krishna', city: 'Vijayawada',
       category: 'Charitable', categoryBucket: 'Other Verified Blood Banks', centreType: 'Blood Bank', phone: null, email: null,
       lat: 16.5, lng: 80.6, distanceKm: 1.5, bloodGroup: 'O+', component: 'Whole Blood', availableUnits: 3,
       availabilityStatus: 'Limited Stock', availabilitySummary: 'O+: 3', totalMatchingUnits: 3,
       officialUpdatedAt: staleTs, lastUpdatedAt: staleTs, lastSyncedAt: freshTs, dataSource: 'lifelink_db',
-      verificationStatus: 'Registered / Manual', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
+      facilityVerificationStatus: 'Verified', verificationStatus: 'Registered / Manual', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
+    },
+    {
+      id: 'test-3-unver', name: 'Unverified Directory Blood Centre', address: 'Guntur', state: 'Andhra Pradesh', district: 'Guntur', city: 'Guntur',
+      category: 'Directory', categoryBucket: 'Other Verified Blood Banks', centreType: 'Blood Bank', phone: null, email: null,
+      lat: 16.35, lng: 80.45, distanceKm: 2.1, bloodGroup: 'O+', component: 'Whole Blood', availableUnits: null,
+      availabilityStatus: 'Inventory Not Verified', availabilitySummary: 'Inventory Not Verified', totalMatchingUnits: null,
+      officialUpdatedAt: null, lastUpdatedAt: null, lastSyncedAt: freshTs, dataSource: 'google_places',
+      facilityVerificationStatus: 'Pending Verification', verificationStatus: 'Unverified Directory', stockMatrix: [wbRow], bloodGroupBreakdown: breakdown,
     },
   ];
 
+  // Independent facility verification statuses
+  assert.equal(classifyFacilityVerificationStatus({ verified: true }), 'Verified');
+  assert.equal(classifyFacilityVerificationStatus({ verified: false }), 'Pending Verification');
+  assert.equal(classifyFacilityVerificationStatus({ verificationStatus: 'Rejected' }), 'Rejected');
+  assert.equal(classifyFacilityVerificationStatus({ verificationStatus: 'Suspended' }), 'Suspended');
+
+  // Deduplication keeps live verified record over directory duplicate
+  const deduped = deduplicateStockCentres(sample);
+  assert.equal(deduped.length, 3);
+  assert.equal(deduped.find((d) => d.name.includes('Govt General'))?.id, 'test-1');
+
+  // Default verified-only filtering excludes unverified facilities
   assert.equal(filterAndSortStockCentres(sample, { state: 'Andhra Pradesh', district: 'Guntur' }).length, 1);
+  assert.equal(filterAndSortStockCentres(sample, { state: 'Andhra Pradesh', district: 'Guntur', includeUnverified: true }).length, 2);
   assert.equal(filterAndSortStockCentres(sample, { categoryBucket: 'Government Blood Banks' }).length, 1);
   assert.equal(filterAndSortStockCentres(sample, { state: 'Kerala' }).length, 0);
-  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'availability' })[0].id, '1');
-  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'nearest' })[0].id, '2');
-  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'latest' })[0].id, '1');
+  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'availability' })[0].id, 'test-1');
+  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'nearest' })[0].id, 'test-2');
+  assert.equal(filterAndSortStockCentres(sample, { sortBy: 'latest' })[0].id, 'test-1');
 });

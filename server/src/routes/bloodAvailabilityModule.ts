@@ -18,6 +18,7 @@ import {
   type StockCentreRecord,
   type StockMatrixRow,
   buildBloodGroupBreakdown,
+  classifyFacilityVerificationStatus,
   classifyStockAvailabilityStatus,
   emptyMatrixRow,
   filterAndSortStockCentres,
@@ -80,6 +81,7 @@ const searchSchema = z.object({
   categoryBucket: z
     .enum(['All', ...FACILITY_CATEGORY_BUCKETS])
     .default('All'),
+  includeUnverified: z.boolean().default(false),
   lat: z.number().finite().min(-90).max(90).optional(),
   lng: z.number().finite().min(-180).max(180).optional(),
   radiusKm: z.number().finite().min(1).max(200).default(50),
@@ -148,7 +150,7 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
     const providerStatus = getStockProviderStatus();
     let sourceTemporarilyUnavailable = false;
     let sourceLimitationNote: string | null = !providerStatus.anyConfigured
-      ? 'Official e-RaktKosh / UHI live API credentials are not configured on this server (e-RaktKosh has no open public JSON API). Showing verified BloodBee database inventory, synced official records, and verified blood-bank directory listings without fabricated stock.'
+      ? 'Official e-RaktKosh (https://eraktkosh.mohfw.gov.in/BLDAHIMS/bloodbank/stockAvailability.cnt) does not expose a public unauthenticated JSON API and requires authorized MoHFW / C-DAC credentials or a data-sharing agreement. Showing verified BloodBee database and synced records only; unverified facilities are excluded by default.'
       : null;
 
     // 1. Authorized e-RaktKosh / UHI live stock (ONLY when credentials are configured)
@@ -210,6 +212,10 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
             lastUpdatedAt: r.lastStockUpdatedAt,
             lastSyncedAt: live.fetchedAt,
             dataSource: r.source,
+            facilityVerificationStatus: classifyFacilityVerificationStatus({
+              verified: r.verified,
+              hasOfficialRegistryId: true,
+            }),
             verificationStatus: status === 'Available' || status === 'Limited Stock' || status === 'Out of Stock' ? 'Verified Live' : 'Unverified Directory',
             stockMatrix: matrix,
             bloodGroupBreakdown: buildBloodGroupBreakdown(matrix),
@@ -356,6 +362,10 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
           lastUpdatedAt: officialTs,
           lastSyncedAt: fetchedAt,
           dataSource: 'lifelink_db',
+          facilityVerificationStatus: classifyFacilityVerificationStatus({
+            verified: bb.verified,
+            hasLicenseNumber: Boolean(bb.license_number),
+          }),
           verificationStatus: bb.verified && latestTs ? 'Registered / Manual' : 'Unverified Directory',
           stockMatrix: filteredMatrix,
           bloodGroupBreakdown: buildBloodGroupBreakdown(fullMatrix),
@@ -416,6 +426,7 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
             lastUpdatedAt: null,
             lastSyncedAt: fetchedAt,
             dataSource: 'google_places',
+            facilityVerificationStatus: 'Pending Verification',
             verificationStatus: 'Unverified Directory',
             stockMatrix: filteredMatrix,
             bloodGroupBreakdown: buildBloodGroupBreakdown(fullMatrix),
@@ -431,6 +442,7 @@ bloodAvailabilityModuleRouter.post('/search', async (req, res, next) => {
       district: d.searchMode === 'state_district' ? d.district : undefined,
       bloodCentre: d.bloodCentre,
       categoryBucket: d.categoryBucket,
+      includeUnverified: d.includeUnverified,
       sortBy: d.sortBy,
     });
 

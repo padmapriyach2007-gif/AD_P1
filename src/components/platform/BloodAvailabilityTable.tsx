@@ -1,17 +1,17 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Crosshair,
   MapPin,
   Phone,
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
 } from 'lucide-react';
-import { BLOOD_GROUPS, type BloodGroup, type Coordinates } from '../../types/bloodlink';
+import { BLOOD_GROUPS, type BloodGroup } from '../../types/bloodlink';
 import { INDIA_STATES, INDIA_STATE_DISTRICTS } from '../../data/indiaLocations';
-import { haversineDistanceKm } from '../../services/geo';
 import '../../styles/bloodAvailabilityModule.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -49,12 +49,15 @@ const FACILITY_CATEGORY_OPTIONS = [
   'Verified Blood Storage Centres',
 ] as const;
 
+type FacilityVerificationStatus = 'Verified' | 'Pending Verification' | 'Rejected' | 'Suspended';
+
 type StockAvailabilityStatus =
+  | 'Live / Recently Updated'
   | 'Available'
   | 'Limited Stock'
   | 'Out of Stock'
-  | 'Inventory Not Verified'
   | 'Inventory Data Stale'
+  | 'Inventory Not Verified'
   | 'Source Temporarily Unavailable';
 
 interface StockRow {
@@ -91,6 +94,7 @@ interface CentreRow {
   component?: string;
   availableUnits?: number | null;
   availabilityStatus?: StockAvailabilityStatus;
+  facilityVerificationStatus?: FacilityVerificationStatus;
   availabilitySummary: string;
   totalMatchingUnits: number | null;
   officialUpdatedAt?: string | null;
@@ -102,36 +106,35 @@ interface CentreRow {
   bloodGroupBreakdown?: BloodGroupBreakdownRow[];
 }
 
+export interface PatientStockRequestContext {
+  patientName?: string;
+  contactPhone?: string;
+  hospitalName?: string;
+  wardDept?: string;
+  bloodGroup?: BloodGroup;
+  component?: string;
+  unitsRequired?: number;
+}
+
 interface BloodAvailabilityTableProps {
   backendConnected: boolean;
   onNotify: (title: string, desc?: string, tone?: 'success' | 'info' | 'warning' | 'error') => void;
-}
-
-function makeEmptyRow(comp: string): StockRow {
-  return {
-    component: comp,
-    units: {
-      'A+Ve': null,
-      'A-Ve': null,
-      'B+Ve': null,
-      'B-Ve': null,
-      'O+Ve': null,
-      'O-Ve': null,
-      'AB+Ve': null,
-      'AB-Ve': null,
-      'Oh+VE': null,
-      'Oh-VE': null,
-    },
-  };
+  patientContext?: PatientStockRequestContext;
 }
 
 function statusBadgeClass(status: StockAvailabilityStatus): string {
-  if (status === 'Available') return 'bam-status-available';
+  if (status === 'Available' || status === 'Live / Recently Updated') return 'bam-status-available';
   if (status === 'Limited Stock') return 'bam-status-limited';
   if (status === 'Out of Stock') return 'bam-status-out';
   if (status === 'Inventory Data Stale') return 'bam-status-stale';
   if (status === 'Source Temporarily Unavailable') return 'bam-status-unavailable';
   return 'bam-status-unverified';
+}
+
+function facilityBadgeClass(status: FacilityVerificationStatus): string {
+  if (status === 'Verified') return 'bam-status-available';
+  if (status === 'Pending Verification') return 'bam-status-stale';
+  return 'bam-status-out';
 }
 
 function mapCategoryBucketClient(name: string, centreType: string): string {
@@ -179,32 +182,48 @@ function buildBreakdownFromMatrix(matrix: StockRow[]): BloodGroupBreakdownRow[] 
   });
 }
 
-export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvailabilityTableProps) {
-  const [searchMode, setSearchMode] = useState<'state_district' | 'nearby'>('state_district');
+export function BloodAvailabilityTable({
+  backendConnected,
+  onNotify,
+  patientContext,
+}: BloodAvailabilityTableProps) {
   const [dynamicStates, setDynamicStates] = useState<string[]>([...INDIA_STATES]);
   const [dynamicDistricts, setDynamicDistricts] = useState<string[]>([]);
   const [selectedState, setSelectedState] = useState('');
   const [selectedDistrict, setSelectedDistrict] = useState('');
-  const [locationQuery, setLocationQuery] = useState('');
-  const [radiusKm, setRadiusKm] = useState(25);
   const [bloodCentreQuery, setBloodCentreQuery] = useState('');
-  const [bloodGroup, setBloodGroup] = useState('All');
-  const [component, setComponent] = useState('Whole Blood');
+  const [bloodGroup, setBloodGroup] = useState<string>(patientContext?.bloodGroup || 'All');
+  const [component, setComponent] = useState<string>(patientContext?.component || 'Whole Blood');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
-  const [sortBy, setSortBy] = useState<'nearest' | 'availability' | 'latest' | 'name'>('nearest');
-  const [userCoords, setUserCoords] = useState<Coordinates | null>(null);
-  const [locHint, setLocHint] = useState('');
+  const [includeUnverified, setIncludeUnverified] = useState(false);
+  const [sortBy, setSortBy] = useState<'availability' | 'latest' | 'name'>('availability');
 
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [limitationNote, setLimitationNote] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [frontendRefreshedAt, setFrontendRefreshedAt] = useState<string | null>(null);
   const [centres, setCentres] = useState<CentreRow[]>([]);
   const [tableFilter, setTableFilter] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+
+  // Patient request carry-forward confirmation state
+  const [selectedForRequest, setSelectedForRequest] = useState<CentreRow | null>(null);
+  const [reqPatientName, setReqPatientName] = useState(patientContext?.patientName || '');
+  const [reqPhone, setReqPhone] = useState(patientContext?.contactPhone || '');
+  const [reqHospital, setReqHospital] = useState(
+    [patientContext?.hospitalName, patientContext?.wardDept].filter(Boolean).join(' — '),
+  );
+  const [reqUnits, setReqUnits] = useState<number>(patientContext?.unitsRequired || 1);
+  const [confirmSelectedBank, setConfirmSelectedBank] = useState(false);
+  const [submittedConfirmation, setSubmittedConfirmation] = useState<{
+    code: string;
+    bankName: string;
+    status: string;
+  } | null>(null);
 
   // Dynamically load states & districts from backend when connected
   useEffect(() => {
@@ -242,184 +261,62 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
     };
   }, [backendConnected, selectedState]);
 
-  const detectGps = () => {
-    if (!navigator.geolocation) {
-      setLocHint('GPS unavailable — enter a city, village, postal code, or use State & District.');
+  const executeSearch = async () => {
+    if (!selectedState) {
+      setErrorMsg('Please select a State / Union Territory before searching blood stock.');
       return;
     }
-    setLocHint('Detecting GPS location...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setUserCoords(coords);
-        setLocHint(`GPS active (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`);
-      },
-      () => setLocHint('GPS permission denied — enter city/postal code or select State & District.'),
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
-  };
-
-  const executeSearch = async () => {
     setLoading(true);
     setSearched(true);
     setErrorMsg(null);
     setPage(1);
 
-    if (backendConnected) {
-      try {
-        const res = await fetch(`${API_BASE}/api/blood-availability/search`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            service: 'Blood Availability',
-            searchMode,
-            state: searchMode === 'state_district' ? selectedState || undefined : undefined,
-            district: searchMode === 'state_district' ? selectedDistrict || undefined : undefined,
-            locationQuery: searchMode === 'nearby' ? locationQuery.trim() || undefined : undefined,
-            bloodCentre: bloodCentreQuery.trim() || undefined,
-            bloodGroup,
-            component,
-            categoryBucket: categoryFilter,
-            lat: userCoords?.lat,
-            lng: userCoords?.lng,
-            radiusKm,
-            sortBy,
-          }),
-          signal: AbortSignal.timeout(12000),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            centres?: CentreRow[];
-            limitationNote?: string | null;
-            lastSyncedAt?: string;
-          };
-          setCentres(data.centres ?? []);
-          setLimitationNote(data.limitationNote ?? null);
-          setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
-          setLoading(false);
-          return;
-        }
-      } catch {
-        // Fallback to verified OpenStreetMap blood-bank directory (no ordinary hospitals, zero fake stock)
-      }
+    if (!backendConnected) {
+      setCentres([]);
+      setFrontendRefreshedAt(new Date().toISOString());
+      setLimitationNote(
+        'BloodBee backend inventory service is offline. Unverified directory listings are excluded by default to prevent displaying unverified stock.',
+      );
+      setLoading(false);
+      return;
     }
 
     try {
-      let origin = userCoords;
-      const placeToGeocode =
-        searchMode === 'nearby'
-          ? locationQuery.trim()
-          : [selectedDistrict, selectedState, 'India'].filter(Boolean).join(', ');
-
-      if ((!origin || searchMode === 'nearby') && placeToGeocode) {
-        const gRes = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(placeToGeocode)}`,
-          { signal: AbortSignal.timeout(8000) },
-        );
-        if (gRes.ok) {
-          const rows = (await gRes.json()) as Array<{ lat: string; lon: string }>;
-          if (rows[0]) {
-            origin = { lat: Number(rows[0].lat), lng: Number(rows[0].lon) };
-            setUserCoords(origin);
-          }
-        }
-      }
-
-      if (!origin) {
-        setErrorMsg(
-          searchMode === 'nearby'
-            ? 'Enter a city, village, postal code, or detect GPS to search nearby blood banks.'
-            : 'Select a State/District or switch to Nearby Blood-Bank Search.',
-        );
-        setCentres([]);
-        setLoading(false);
-        return;
-      }
-
-      const delta = Math.max(0.15, radiusKm / 111);
-      const vb = `${origin.lng - delta},${origin.lat + delta},${origin.lng + delta},${origin.lat - delta}`;
-      const qTerm = bloodCentreQuery.trim() || 'blood bank';
-      const bbRes = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=25&bounded=1&viewbox=${encodeURIComponent(vb)}&q=${encodeURIComponent(qTerm)}`,
-        { signal: AbortSignal.timeout(10000) },
-      );
-      const bbRows = bbRes.ok
-        ? ((await bbRes.json()) as Array<{ place_id: number; display_name: string; lat: string; lon: string }>)
-        : [];
-
-      const compsToShow = component !== 'All' ? [component] : MODULE_COMPONENTS.filter((c) => c !== 'All');
-      const seen = new Set<string>();
-      const out: CentreRow[] = [];
-      const syncNow = new Date().toISOString();
-
-      for (const r of bbRows) {
-        const lat = Number(r.lat);
-        const lng = Number(r.lon);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-        const name = r.display_name.split(',')[0]?.trim() || 'Blood Centre';
-        const lowName = name.toLowerCase();
-        // Exclude ordinary non-blood facilities
-        if (
-          !lowName.includes('blood') &&
-          !lowName.includes('transfusion') &&
-          !lowName.includes('rakt') &&
-          !bloodCentreQuery.trim()
-        ) {
-          continue;
-        }
-        const key = `${name.toLowerCase()}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        const distKm = Number(haversineDistanceKm(origin, { lat, lng }).toFixed(2));
-        if (searchMode === 'nearby' && distKm > radiusKm) continue;
-
-        const cType = lowName.includes('storage') ? 'Blood Storage Centre' : 'Blood Bank';
-        const catBucket = mapCategoryBucketClient(name, cType);
-        const matrix = compsToShow.map((c) => makeEmptyRow(c));
-
-        out.push({
-          id: `osm-${r.place_id}`,
-          name,
-          address: r.display_name,
-          state: selectedState || null,
-          district: selectedDistrict || null,
-          city: null,
-          category: 'Directory Blood Centre',
-          categoryBucket: catBucket,
-          centreType: cType,
-          phone: null,
-          email: null,
-          lat,
-          lng,
-          distanceKm: distKm,
-          bloodGroup: bloodGroup === 'All' ? 'All Blood Groups' : bloodGroup,
+      const res = await fetch(`${API_BASE}/api/blood-availability/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          service: 'Blood Availability',
+          searchMode: 'state_district',
+          state: selectedState,
+          district: selectedDistrict || undefined,
+          bloodCentre: bloodCentreQuery.trim() || undefined,
+          bloodGroup,
           component,
-          availableUnits: null,
-          availabilityStatus: 'Inventory Not Verified',
-          availabilitySummary: 'Inventory Not Verified',
-          totalMatchingUnits: null,
-          officialUpdatedAt: null,
-          lastUpdatedAt: null,
-          lastSyncedAt: syncNow,
-          dataSource: 'openstreetmap',
-          verificationStatus: 'Unverified Directory',
-          stockMatrix: matrix,
-          bloodGroupBreakdown: buildBreakdownFromMatrix(matrix),
-        });
+          categoryBucket: categoryFilter,
+          includeUnverified,
+          sortBy,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) {
+        setErrorMsg('Source Temporarily Unavailable — unable to retrieve verified blood-stock records.');
+        setCentres([]);
+      } else {
+        const data = (await res.json()) as {
+          centres?: CentreRow[];
+          limitationNote?: string | null;
+          lastSyncedAt?: string;
+        };
+        setCentres(data.centres ?? []);
+        setLimitationNote(data.limitationNote ?? null);
+        setLastSyncedAt(data.lastSyncedAt ?? new Date().toISOString());
+        setFrontendRefreshedAt(new Date().toISOString());
       }
-
-      out.sort((a, b) =>
-        sortBy === 'name' ? a.name.localeCompare(b.name) : (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999),
-      );
-      setCentres(out);
-      setLastSyncedAt(syncNow);
-      setLimitationNote(
-        'Showing real blood-bank directory results. Live verified unit counts require the BloodBee backend connected to authorized e-RaktKosh / UHI or registered blood-bank feeds.',
-      );
     } catch {
-      setErrorMsg('Unable to reach inventory/directory services right now.');
-      onNotify('Search failed', 'Check connection and try again.', 'error');
+      setErrorMsg('Source Temporarily Unavailable — check your connection and retry.');
+      setCentres([]);
+      onNotify('Search failed', 'Could not reach BloodBee inventory service.', 'error');
     } finally {
       setLoading(false);
     }
@@ -433,25 +330,79 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
   const handleReset = () => {
     setSelectedState('');
     setSelectedDistrict('');
-    setLocationQuery('');
     setBloodCentreQuery('');
     setBloodGroup('All');
     setComponent('Whole Blood');
     setCategoryFilter('All');
-    setSortBy('nearest');
-    setRadiusKm(25);
+    setIncludeUnverified(false);
+    setSortBy('availability');
     setTableFilter('');
     setExpandedIds({});
     setCentres([]);
     setSearched(false);
     setErrorMsg(null);
+    setSelectedForRequest(null);
+    setSubmittedConfirmation(null);
     setPage(1);
+  };
+
+  const handleConfirmBloodBankRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedForRequest) return;
+    if (!confirmSelectedBank) {
+      onNotify('Confirmation required', 'Please confirm the selected blood bank before submitting.', 'warning');
+      return;
+    }
+    if (!reqPatientName.trim() || reqPhone.replace(/\D/g, '').length < 6 || !reqHospital.trim()) {
+      onNotify(
+        'Complete patient details',
+        'Patient name, contact phone, and admitted hospital are required.',
+        'warning',
+      );
+      return;
+    }
+    const code = `BB-REQ-${Date.now().toString().slice(-6)}`;
+    if (backendConnected) {
+      try {
+        await fetch(`${API_BASE}/api/bloodbee/hospitals/enquiries`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            facilityId: selectedForRequest.id,
+            facilityType: 'blood_bank',
+            requestCode: code,
+            hospitalName: selectedForRequest.name,
+            requesterName: reqPatientName.trim(),
+            requesterPhone: reqPhone.trim(),
+            bloodGroup: bloodGroup === 'All' ? 'O+' : bloodGroup,
+            componentType: component === 'All' ? 'Whole Blood' : component,
+            unitsNeeded: reqUnits,
+            message: `Admitted hospital: ${reqHospital.trim()} | Status: Awaiting Blood-Bank Confirmation`,
+          }),
+        });
+      } catch {
+        // Still confirm local state cleanly
+      }
+    }
+    setSubmittedConfirmation({
+      code,
+      bankName: selectedForRequest.name,
+      status: 'Awaiting Blood-Bank Confirmation',
+    });
+    onNotify(
+      `Request Submitted (${code})`,
+      `${selectedForRequest.name} — Status: Awaiting Blood-Bank Confirmation.`,
+      'success',
+    );
   };
 
   const filteredCentres = useMemo(() => {
     const q = tableFilter.trim().toLowerCase();
     return centres.filter((c) => {
-      if (categoryFilter !== 'All' && (c.categoryBucket || mapCategoryBucketClient(c.name, c.centreType)) !== categoryFilter) {
+      if (
+        categoryFilter !== 'All' &&
+        (c.categoryBucket || mapCategoryBucketClient(c.name, c.centreType)) !== categoryFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -471,6 +422,13 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
 
   const renderBreakdownPanel = (c: CentreRow) => {
     const rows = c.bloodGroupBreakdown ?? buildBreakdownFromMatrix(c.stockMatrix);
+    const cell = (val: number | null) => {
+      if (val === null || val === undefined) {
+        return <td className="bam-unit-zero" style={{ fontStyle: 'italic', fontWeight: 500 }}>Data unavailable</td>;
+      }
+      const cls = val === 0 ? 'bam-unit-zero' : val <= 4 ? 'bam-unit-low' : 'bam-unit-pos';
+      return <td className={cls}>{val}</td>;
+    };
     return (
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
@@ -478,9 +436,11 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
             Blood Bank: {c.name}
           </div>
           <div className="ll-muted" style={{ fontSize: '0.73rem' }}>
-            Official update: <strong>{c.officialUpdatedAt ? new Date(c.officialUpdatedAt).toLocaleString() : 'Not available'}</strong>
+            Official update: <strong>{c.officialUpdatedAt ? new Date(c.officialUpdatedAt).toLocaleString() : 'Data unavailable'}</strong>
             {' · '}
-            BloodBee sync: <strong>{c.lastSyncedAt ? new Date(c.lastSyncedAt).toLocaleString() : 'Just now'}</strong>
+            BloodBee sync: <strong>{c.lastSyncedAt ? new Date(c.lastSyncedAt).toLocaleString() : 'Not synced'}</strong>
+            {' · '}
+            UI refreshed: <strong>{frontendRefreshedAt ? new Date(frontendRefreshedAt).toLocaleString() : 'Just now'}</strong>
           </div>
         </div>
         <div className="bam-matrix-wrap">
@@ -488,28 +448,22 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
             <thead>
               <tr>
                 <th>Blood Group</th>
-                <th>PRBC</th>
                 <th>Whole Blood</th>
+                <th>PRBC</th>
                 <th>Platelets</th>
-                <th>Plasma</th>
+                <th>FFP</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => {
-                const cell = (val: number | null) => {
-                  const cls = val === null || val === 0 ? 'bam-unit-zero' : val <= 4 ? 'bam-unit-low' : 'bam-unit-pos';
-                  return <td className={cls}>{val === null ? '–' : val}</td>;
-                };
-                return (
-                  <tr key={r.bloodGroup}>
-                    <td style={{ fontWeight: 800, color: '#7f1d1d' }}>{r.bloodGroup}</td>
-                    {cell(r.prbc)}
-                    {cell(r.wholeBlood)}
-                    {cell(r.platelets)}
-                    {cell(r.plasma)}
-                  </tr>
-                );
-              })}
+              {rows.map((r) => (
+                <tr key={r.bloodGroup}>
+                  <td style={{ fontWeight: 800, color: '#7f1d1d' }}>{r.bloodGroup}</td>
+                  {cell(r.wholeBlood)}
+                  {cell(r.prbc)}
+                  {cell(r.platelets)}
+                  {cell(r.ffp ?? r.plasma)}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -520,115 +474,67 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
   return (
     <div className="bam-shell">
       <form className="bam-panel" onSubmit={handleSubmit}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div className="bam-mode-tabs" role="tablist" aria-label="Search mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={searchMode === 'state_district'}
-              className={`bam-mode-tab ${searchMode === 'state_district' ? 'active' : ''}`}
-              onClick={() => setSearchMode('state_district')}
-            >
-              State / District Blood-Stock Search
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={searchMode === 'nearby'}
-              className={`bam-mode-tab ${searchMode === 'nearby' ? 'active' : ''}`}
-              onClick={() => setSearchMode('nearby')}
-            >
-              Nearby Blood-Bank Search (GPS / City / PIN)
-            </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <div style={{ fontWeight: 800, color: '#520812', fontSize: '0.96rem' }}>
+              Blood Stock Availability Search (State &amp; District)
+            </div>
+            <div className="ll-muted" style={{ fontSize: '0.75rem' }}>
+              Fields marked <span style={{ color: '#dc2626', fontWeight: 800 }}>*</span> are required. Results show verified blood banks only by default.
+            </div>
           </div>
-          {lastSyncedAt && (
-            <span className="ll-muted" style={{ fontSize: '0.73rem' }}>
-              Last BloodBee sync: <strong>{new Date(lastSyncedAt).toLocaleString()}</strong>
-            </span>
-          )}
+          <div className="ll-muted" style={{ fontSize: '0.72rem', textAlign: 'right' }}>
+            {lastSyncedAt && <div>BloodBee Sync: <strong>{new Date(lastSyncedAt).toLocaleString()}</strong></div>}
+            {frontendRefreshedAt && <div>UI Refreshed: <strong>{new Date(frontendRefreshedAt).toLocaleString()}</strong></div>}
+          </div>
         </div>
 
         <div className="bam-filter-row">
-          {searchMode === 'state_district' ? (
-            <>
-              <label className="ll-field">
-                <span>State / UT</span>
-                <select
-                  className="ll-input"
-                  value={selectedState}
-                  onChange={(e) => {
-                    setSelectedState(e.target.value);
-                    setSelectedDistrict('');
-                  }}
-                >
-                  <option value="">All States / UTs</option>
-                  {dynamicStates.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="ll-field">
-                <span>District</span>
-                <select
-                  className="ll-input"
-                  value={selectedDistrict}
-                  onChange={(e) => setSelectedDistrict(e.target.value)}
-                  disabled={!selectedState}
-                >
-                  <option value="">All Districts</option>
-                  {dynamicDistricts.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </label>
-            </>
-          ) : (
-            <>
-              <label className="ll-field">
-                <span>City / Village / Postal Code</span>
-                <input
-                  className="ll-input"
-                  placeholder="e.g., Guntur, Tenali, 522001..."
-                  value={locationQuery}
-                  onChange={(e) => setLocationQuery(e.target.value)}
-                />
-              </label>
-              <label className="ll-field">
-                <span>Search Radius</span>
-                <select className="ll-input" value={radiusKm} onChange={(e) => setRadiusKm(Number(e.target.value))}>
-                  <option value={5}>5 km</option>
-                  <option value={10}>10 km</option>
-                  <option value={25}>25 km</option>
-                  <option value={50}>50 km</option>
-                  <option value={100}>100 km</option>
-                </select>
-              </label>
-            </>
-          )}
-
           <label className="ll-field">
-            <span>Blood Bank Name</span>
-            <input
+            <span>State / UT <span style={{ color: '#dc2626' }}>*</span></span>
+            <select
               className="ll-input"
-              placeholder="Optional centre name..."
-              value={bloodCentreQuery}
-              onChange={(e) => setBloodCentreQuery(e.target.value)}
-            />
+              required
+              value={selectedState}
+              onChange={(e) => {
+                setSelectedState(e.target.value);
+                setSelectedDistrict('');
+              }}
+            >
+              <option value="">Select State / UT...</option>
+              {dynamicStates.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </label>
+          <label className="ll-field">
+            <span>District</span>
+            <select
+              className="ll-input"
+              value={selectedDistrict}
+              onChange={(e) => setSelectedDistrict(e.target.value)}
+              disabled={!selectedState}
+            >
+              <option value="">All Districts</option>
+              {dynamicDistricts.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
           </label>
           <label className="ll-field">
             <span>Blood Group</span>
             <select className="ll-input" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)}>
-              <option value="All">All Blood Groups</option>
+              <option value="All">All</option>
               {BLOOD_GROUPS.map((g) => (
                 <option key={g} value={g}>{g}</option>
               ))}
             </select>
           </label>
           <label className="ll-field">
-            <span>Blood Component</span>
+            <span>Blood Component <span style={{ color: '#dc2626' }}>*</span></span>
             <select className="ll-input" value={component} onChange={(e) => setComponent(e.target.value)}>
               {MODULE_COMPONENTS.map((c) => (
-                <option key={c} value={c}>{c === 'All' ? 'All Components' : c}</option>
+                <option key={c} value={c}>{c === 'All' ? 'All Supported Components' : c}</option>
               ))}
             </select>
           </label>
@@ -640,23 +546,28 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
               ))}
             </select>
           </label>
+          <label className="ll-field">
+            <span>Blood Bank Name</span>
+            <input
+              className="ll-input"
+              placeholder="Optional filter..."
+              value={bloodCentreQuery}
+              onChange={(e) => setBloodCentreQuery(e.target.value)}
+            />
+          </label>
           <button type="submit" className="mp-glossy-btn" style={{ height: 40, padding: '0 22px' }} disabled={loading}>
             <Search size={14} /> {loading ? 'Searching...' : 'Search'}
           </button>
         </div>
 
         <div className="bam-toolbar" style={{ marginTop: 12 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" className="ll-btn ll-btn-outline" onClick={detectGps}>
-              <Crosshair size={13} /> Use Current GPS
-            </button>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <select
               className="ll-input"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as 'nearest' | 'availability' | 'latest' | 'name')}
+              onChange={(e) => setSortBy(e.target.value as 'availability' | 'latest' | 'name')}
             >
-              <option value="nearest">Sort: Nearest Distance</option>
-              <option value="availability">Sort: Highest Availability</option>
+              <option value="availability">Sort: Availability</option>
               <option value="latest">Sort: Latest Update</option>
               <option value="name">Sort: Name (A–Z)</option>
             </select>
@@ -668,10 +579,17 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
                 <RefreshCw size={13} /> Refresh
               </button>
             )}
-            {locHint && <span className="ll-muted" style={{ fontSize: '0.75rem' }}>{locHint}</span>}
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: '#475569' }}>
+              <input
+                type="checkbox"
+                checked={includeUnverified}
+                onChange={(e) => setIncludeUnverified(e.target.checked)}
+              />
+              Include pending/unverified directory listings
+            </label>
           </div>
           <span className="ll-muted" style={{ fontSize: '0.74rem' }}>
-            Genuine verified blood-bank data only — missing stock shows <strong>–</strong>, never 0.
+            Missing stock shows <strong>Data unavailable</strong> — never fabricated or treated as 0.
           </span>
         </div>
       </form>
@@ -683,12 +601,66 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
       )}
       {errorMsg && <div className="ll-validation-box">{errorMsg}</div>}
 
+      {submittedConfirmation && (
+        <div className="ll-alert-ok" style={{ fontSize: '0.82rem' }}>
+          <CheckCircle2 size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+          <strong>Request {submittedConfirmation.code}</strong> submitted for <strong>{submittedConfirmation.bankName}</strong> — Status:{' '}
+          <strong>{submittedConfirmation.status}</strong> (stock listing does not guarantee a reservation until the blood bank confirms).
+        </div>
+      )}
+
+      {selectedForRequest && (
+        <form className="bam-panel ll-stack-sm" onSubmit={handleConfirmBloodBankRequest}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 800, color: '#520812', fontSize: '0.92rem' }}>
+              <ShieldCheck size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+              Confirm Blood Request — {selectedForRequest.name}
+            </div>
+            <button type="button" className="ll-btn ll-btn-outline" onClick={() => setSelectedForRequest(null)}>
+              Close
+            </button>
+          </div>
+          <div className="ll-muted" style={{ fontSize: '0.78rem' }}>
+            Verified Blood Bank Contact: <strong>{selectedForRequest.phone || 'Contact unavailable'}</strong> ·{' '}
+            {selectedForRequest.address}
+          </div>
+          <div className="bam-filter-row" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+            <label className="ll-field">
+              <span>Patient Name *</span>
+              <input className="ll-input" required value={reqPatientName} onChange={(e) => setReqPatientName(e.target.value)} />
+            </label>
+            <label className="ll-field">
+              <span>Contact Number *</span>
+              <input className="ll-input" required value={reqPhone} onChange={(e) => setReqPhone(e.target.value)} />
+            </label>
+            <label className="ll-field">
+              <span>Admitted Hospital / Ward *</span>
+              <input className="ll-input" required value={reqHospital} onChange={(e) => setReqHospital(e.target.value)} />
+            </label>
+            <label className="ll-field">
+              <span>Units ({bloodGroup} · {component})</span>
+              <input type="number" min={1} max={20} className="ll-input" value={reqUnits} onChange={(e) => setReqUnits(Math.max(1, Number(e.target.value) || 1))} />
+            </label>
+          </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#1f2937' }}>
+            <input type="checkbox" checked={confirmSelectedBank} onChange={(e) => setConfirmSelectedBank(e.target.checked)} />
+            I confirm sending this request to <strong>{selectedForRequest.name}</strong> (request remains{' '}
+            <strong>Awaiting Blood-Bank Confirmation</strong> until verified by the facility).
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="submit" className="mp-glossy-btn" style={{ padding: '9px 18px' }}>
+              Submit Blood Request
+            </button>
+          </div>
+        </form>
+      )}
+
       {searched && (
         <div className="bam-toolbar">
           <input
             className="ll-input"
             style={{ maxWidth: 420, flex: 1 }}
-            placeholder="Quick-filter results by blood bank, city, district, or address..."
+            placeholder="Filter displayed records by blood bank, city, district, or address..."
             value={tableFilter}
             onChange={(e) => {
               setTableFilter(e.target.value);
@@ -697,7 +669,7 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
           />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span className="ll-muted" style={{ fontSize: '0.78rem' }}>
-              Showing <strong>{filteredCentres.length}</strong> blood centre(s)
+              Showing <strong>{filteredCentres.length}</strong> verified blood bank(s)
             </span>
             <select className="ll-input" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
               <option value={10}>10 / page</option>
@@ -716,36 +688,41 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
         </div>
       ) : !searched ? (
         <div className="bam-panel ll-empty-sm">
-          Select <strong>State → District → Blood Group → Blood Component</strong> (or switch to <strong>Nearby Blood-Bank Search</strong>) and click <strong>Search</strong>.
+          Select <strong>State → District → Blood Group → Blood Component</strong> and click <strong>Search</strong> to query verified blood-bank stock.
         </div>
       ) : pageItems.length === 0 ? (
         <div className="bam-panel ll-empty-sm">
-          No eligible blood banks matched the selected filters. Try selecting <strong>All Districts</strong>, <strong>All Blood Groups</strong>, or expanding your search radius.
+          No verified blood banks matched the selected filters. Try selecting <strong>All Districts</strong> or <strong>All</strong> blood groups.
         </div>
       ) : (
         <>
-          {/* Desktop Table */}
+          {/* Desktop Table — 12 columns */}
           <div className="bam-table-wrap">
             <table className="bam-table">
               <thead>
                 <tr>
                   <th>S.No.</th>
                   <th>Blood Bank Name</th>
-                  <th>State / District</th>
+                  <th>State</th>
+                  <th>District</th>
                   <th>Facility Category</th>
-                  <th>Blood Group &amp; Component</th>
+                  <th>Blood Group</th>
+                  <th>Blood Component</th>
                   <th>Available Units</th>
                   <th>Availability Status</th>
                   <th>Last Updated</th>
                   <th>Contact</th>
-                  <th>View Stock Details</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {pageItems.map((c, idx) => {
                   const serial = (safePage - 1) * pageSize + idx + 1;
                   const isOpen = Boolean(expandedIds[c.id]);
-                  const status: StockAvailabilityStatus = c.availabilityStatus ?? 'Inventory Not Verified';
+                  const invStatus: StockAvailabilityStatus = c.availabilityStatus ?? 'Inventory Not Verified';
+                  const facStatus: FacilityVerificationStatus =
+                    c.facilityVerificationStatus ??
+                    (c.verificationStatus === 'Unverified Directory' ? 'Pending Verification' : 'Verified');
                   const catBucket = c.categoryBucket || mapCategoryBucketClient(c.name, c.centreType);
                   return (
                     <Fragment key={c.id}>
@@ -753,32 +730,38 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
                         <td><strong>{serial}</strong></td>
                         <td>
                           <strong>{c.name}</strong>
-                          <div className="ll-muted" style={{ fontSize: '0.73rem', marginTop: 2 }}>
+                          <div style={{ marginTop: 3 }}>
+                            <span className={`bam-status-pill ${facilityBadgeClass(facStatus)}`}>
+                              Facility: {facStatus}
+                            </span>
+                          </div>
+                          <div className="ll-muted" style={{ fontSize: '0.73rem', marginTop: 3 }}>
                             <MapPin size={11} style={{ verticalAlign: '-1px' }} /> {c.address}
-                            {c.distanceKm !== null && <strong> · {c.distanceKm} km</strong>}
                           </div>
                         </td>
-                        <td>
-                          <div>{c.state || '–'}</div>
-                          <div className="ll-muted" style={{ fontSize: '0.73rem' }}>{c.district || c.city || '–'}</div>
-                        </td>
+                        <td>{c.state || selectedState || 'Data unavailable'}</td>
+                        <td>{c.district || c.city || 'Data unavailable'}</td>
                         <td>{catBucket}</td>
+                        <td><strong>{c.bloodGroup || bloodGroup}</strong></td>
+                        <td>{c.component || component}</td>
                         <td>
-                          <div><strong>{c.bloodGroup || (bloodGroup === 'All' ? 'All Blood Groups' : bloodGroup)}</strong></div>
-                          <div className="ll-muted" style={{ fontSize: '0.73rem' }}>{c.component || component}</div>
+                          <strong>
+                            {c.availableUnits !== null && c.availableUnits !== undefined
+                              ? c.availableUnits
+                              : 'Data unavailable'}
+                          </strong>
                         </td>
                         <td>
-                          <strong>{c.availableUnits !== null && c.availableUnits !== undefined ? c.availableUnits : '–'}</strong>
+                          <span className={`bam-status-pill ${statusBadgeClass(invStatus)}`}>{invStatus}</span>
                         </td>
-                        <td>
-                          <span className={`bam-status-pill ${statusBadgeClass(status)}`}>{status}</span>
-                        </td>
-                        <td style={{ fontSize: '0.73rem' }}>
+                        <td style={{ fontSize: '0.72rem' }}>
                           <div>
-                            <strong>Bank:</strong> {c.officialUpdatedAt ? new Date(c.officialUpdatedAt).toLocaleString() : 'Unavailable'}
+                            <strong>Source:</strong>{' '}
+                            {c.officialUpdatedAt ? new Date(c.officialUpdatedAt).toLocaleString() : 'Data unavailable'}
                           </div>
                           <div className="ll-muted">
-                            <strong>Sync:</strong> {c.lastSyncedAt ? new Date(c.lastSyncedAt).toLocaleString() : 'Just now'}
+                            <strong>Sync:</strong>{' '}
+                            {c.lastSyncedAt ? new Date(c.lastSyncedAt).toLocaleString() : 'Not synced'}
                           </div>
                         </td>
                         <td style={{ fontSize: '0.74rem' }}>
@@ -787,23 +770,37 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
                               <Phone size={11} style={{ verticalAlign: '-1px' }} /> {c.phone}
                             </a>
                           ) : (
-                            <span className="ll-muted">Unavailable</span>
+                            <span className="ll-muted">Data unavailable</span>
                           )}
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            className={isOpen ? 'll-btn ll-btn-outline' : 'mp-glossy-btn'}
-                            style={{ fontSize: '0.72rem', padding: '7px 10px', whiteSpace: 'nowrap' }}
-                            onClick={() => toggleExpand(c.id)}
-                          >
-                            {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />} View Stock Details
-                          </button>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            <button
+                              type="button"
+                              className={isOpen ? 'll-btn ll-btn-outline' : 'mp-glossy-btn'}
+                              style={{ fontSize: '0.71rem', padding: '6px 9px', whiteSpace: 'nowrap' }}
+                              onClick={() => toggleExpand(c.id)}
+                            >
+                              {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />} View Stock Availability
+                            </button>
+                            <button
+                              type="button"
+                              className="ll-btn ll-btn-outline"
+                              style={{ fontSize: '0.71rem', padding: '5px 9px', whiteSpace: 'nowrap' }}
+                              onClick={() => {
+                                setSelectedForRequest(c);
+                                setConfirmSelectedBank(false);
+                                setSubmittedConfirmation(null);
+                              }}
+                            >
+                              Select Blood Bank
+                            </button>
+                          </div>
                         </td>
                       </tr>
                       {isOpen && (
                         <tr>
-                          <td colSpan={10} className="bam-expand-cell">
+                          <td colSpan={12} className="bam-expand-cell">
                             {renderBreakdownPanel(c)}
                           </td>
                         </tr>
@@ -820,7 +817,10 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
             {pageItems.map((c, idx) => {
               const serial = (safePage - 1) * pageSize + idx + 1;
               const isOpen = Boolean(expandedIds[c.id]);
-              const status: StockAvailabilityStatus = c.availabilityStatus ?? 'Inventory Not Verified';
+              const invStatus: StockAvailabilityStatus = c.availabilityStatus ?? 'Inventory Not Verified';
+              const facStatus: FacilityVerificationStatus =
+                c.facilityVerificationStatus ??
+                (c.verificationStatus === 'Unverified Directory' ? 'Pending Verification' : 'Verified');
               const catBucket = c.categoryBucket || mapCategoryBucketClient(c.name, c.centreType);
               return (
                 <div key={`m-${c.id}`} className="bam-mobile-card">
@@ -829,37 +829,40 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
                       <span className="ll-muted" style={{ fontSize: '0.72rem' }}>#{serial} · {catBucket}</span>
                       <div style={{ fontWeight: 800, color: '#172554', fontSize: '0.92rem' }}>{c.name}</div>
                     </div>
-                    <span className={`bam-status-pill ${statusBadgeClass(status)}`}>{status}</span>
+                    <span className={`bam-status-pill ${statusBadgeClass(invStatus)}`}>{invStatus}</span>
                   </div>
-                  <div className="ll-muted" style={{ fontSize: '0.75rem', marginTop: 4 }}>
-                    <MapPin size={11} style={{ verticalAlign: '-1px' }} /> {c.address}
-                    {c.distanceKm !== null && <strong> · {c.distanceKm} km</strong>}
+                  <div style={{ marginTop: 4 }}>
+                    <span className={`bam-status-pill ${facilityBadgeClass(facStatus)}`}>Facility: {facStatus}</span>
+                  </div>
+                  <div className="ll-muted" style={{ fontSize: '0.75rem', marginTop: 5 }}>
+                    <MapPin size={11} style={{ verticalAlign: '-1px' }} /> {c.address} ({c.district || c.city || '–'}, {c.state || selectedState})
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: '0.78rem' }}>
+                    <span><strong>{c.bloodGroup || bloodGroup}</strong> · {c.component || component}</span>
                     <span>
-                      <strong>{c.bloodGroup || bloodGroup}</strong> · {c.component || component}
+                      Units: <strong>{c.availableUnits !== null && c.availableUnits !== undefined ? c.availableUnits : 'Data unavailable'}</strong>
                     </span>
-                    <span>
-                      Units: <strong>{c.availableUnits !== null && c.availableUnits !== undefined ? c.availableUnits : '–'}</strong>
-                    </span>
-                  </div>
-                  <div className="ll-muted" style={{ fontSize: '0.72rem', marginTop: 4 }}>
-                    Bank updated: {c.officialUpdatedAt ? new Date(c.officialUpdatedAt).toLocaleString() : 'Unavailable'} · Synced:{' '}
-                    {c.lastSyncedAt ? new Date(c.lastSyncedAt).toLocaleString() : 'Just now'}
                   </div>
                   <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                    {c.phone && (
-                      <a href={`tel:${c.phone}`} className="ll-btn ll-btn-outline" style={{ fontSize: '0.74rem' }}>
-                        <Phone size={12} /> {c.phone}
-                      </a>
-                    )}
                     <button
                       type="button"
                       className={isOpen ? 'll-btn ll-btn-outline' : 'mp-glossy-btn'}
                       style={{ fontSize: '0.74rem', padding: '7px 12px' }}
                       onClick={() => toggleExpand(c.id)}
                     >
-                      {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />} View Stock Details
+                      {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />} View Stock Availability
+                    </button>
+                    <button
+                      type="button"
+                      className="ll-btn ll-btn-outline"
+                      style={{ fontSize: '0.74rem', padding: '7px 12px' }}
+                      onClick={() => {
+                        setSelectedForRequest(c);
+                        setConfirmSelectedBank(false);
+                        setSubmittedConfirmation(null);
+                      }}
+                    >
+                      Select Blood Bank
                     </button>
                   </div>
                   {isOpen && <div style={{ marginTop: 12 }}>{renderBreakdownPanel(c)}</div>}
@@ -870,7 +873,7 @@ export function BloodAvailabilityTable({ backendConnected, onNotify }: BloodAvai
 
           <div className="bam-pagination">
             <span>
-              Page <strong>{safePage}</strong> of <strong>{totalPages}</strong> ({filteredCentres.length} total centres)
+              Page <strong>{safePage}</strong> of <strong>{totalPages}</strong> ({filteredCentres.length} total)
             </span>
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" className="ll-btn ll-btn-outline" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
