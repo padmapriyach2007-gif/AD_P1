@@ -535,3 +535,70 @@ ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS updated_count INTEGER N
 ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS unchanged_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS conflict_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS duration_ms INTEGER;
+
+-- ===========================================================================
+-- Global Verified Blood Facility Registry & Verification Audit Trail
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS global_verified_facilities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  external_registry_id TEXT UNIQUE,
+  country_code TEXT NOT NULL DEFAULT 'IN',
+  country TEXT NOT NULL DEFAULT 'India',
+  state_province TEXT,
+  district TEXT,
+  city_town_village TEXT,
+  facility_name TEXT NOT NULL,
+  facility_address TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL CHECK (lat BETWEEN -90 AND 90),
+  lng DOUBLE PRECISION NOT NULL CHECK (lng BETWEEN -180 AND 180),
+  phone TEXT,
+  facility_category TEXT NOT NULL CHECK (facility_category IN (
+    'Registered Blood Bank',
+    'Licensed Blood Centre',
+    'Verified Hospital Blood Bank',
+    'Verified Blood Storage Centre',
+    'Confirmed Blood-Supply Hospital',
+    'Unverified Facility'
+  )),
+  verification_level TEXT NOT NULL DEFAULT 'UNVERIFIED' CHECK (verification_level IN (
+    'LEVEL_1_BLOOD_BANK',
+    'LEVEL_2_HOSPITAL_BLOOD_BANK',
+    'LEVEL_3_BLOOD_STORAGE_CENTRE',
+    'UNVERIFIED'
+  )),
+  registration_authority TEXT,
+  license_number TEXT,
+  verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN (
+    'verified',
+    'unverified',
+    'suspended',
+    'expired',
+    'rejected',
+    'duplicate'
+  )),
+  verification_evidence TEXT,
+  verified_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  inventory_integration_status TEXT NOT NULL DEFAULT 'Inventory Not Connected',
+  last_inventory_sync_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_gvf_coords ON global_verified_facilities (lat, lng);
+CREATE INDEX IF NOT EXISTS idx_gvf_status ON global_verified_facilities (verification_status, verification_level, country_code);
+
+CREATE TABLE IF NOT EXISTS facility_verification_audit (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  facility_id UUID NOT NULL REFERENCES global_verified_facilities(id) ON DELETE CASCADE,
+  action TEXT NOT NULL CHECK (action IN ('approved','rejected','suspended','expired','flagged_duplicate','updated')),
+  previous_status TEXT,
+  new_status TEXT NOT NULL,
+  verification_level TEXT,
+  evidence_note TEXT NOT NULL DEFAULT '',
+  reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fva_facility ON facility_verification_audit (facility_id, created_at DESC);

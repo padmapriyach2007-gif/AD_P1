@@ -224,6 +224,30 @@ function buildLeafletSrcDoc(
 </html>`;
 }
 
+function isExcludedHealthcareFacility(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  const excluded = [
+    'dental', 'dentist', 'orthodontic', 'eye hospital', 'eye clinic', 'ophthalm',
+    'veterinary', 'vet clinic', 'animal hospital', 'diagnostic', 'pathology',
+    'pharmacy', 'chemist', 'medical store', 'physiotherapy', 'homeopathy', 'blood donation camp',
+  ];
+  return excluded.some((kw) => low.includes(kw));
+}
+
+function isConfirmedBloodServiceName(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  return (
+    low.includes('blood bank') ||
+    low.includes('blood centre') ||
+    low.includes('blood center') ||
+    low.includes('blood storage') ||
+    low.includes('transfusion') ||
+    low.includes('red cross') ||
+    low.includes('rakth') ||
+    low.includes('rakt')
+  );
+}
+
 function normalizeNameKey(name: string, lat: number, lng: number): string {
   return `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '')}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
 }
@@ -245,7 +269,8 @@ export function UnifiedBloodAvailabilitySearch({
 }: UnifiedBloodAvailabilitySearchProps) {
   const [facilityFilter, setFacilityFilter] = useState<FacilityFilter>('all');
   const [radiusKm, setRadiusKm] = useState<number>(25);
-  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
+  const [distanceUnit, setDistanceUnit] = useState<'km' | 'miles'>('km');
+  const [verifiedOnly, setVerifiedOnly] = useState<boolean>(true);
   const [filterBg, setFilterBg] = useState<BloodGroup>(bloodGroup);
   const [filterComp, setFilterComp] = useState<string>(componentType);
   const [minUnits, setMinUnits] = useState<number>(0);
@@ -359,13 +384,9 @@ export function UnifiedBloodAvailabilitySearch({
     try {
       const delta = Math.min(0.9, rad / 111);
       const viewbox = `${origin.lng - delta},${origin.lat + delta},${origin.lng + delta},${origin.lat - delta}`;
-      const [bbRes, hospRes] = await Promise.all([
+      const [bbRes] = await Promise.all([
         fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&limit=15&bounded=1&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent('blood bank')}`,
-          { signal: AbortSignal.timeout(10000) },
-        ),
-        fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&limit=15&bounded=1&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent('hospital')}`,
+          `https://nominatim.openstreetmap.org/search?format=json&limit=25&bounded=1&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent('blood bank')}`,
           { signal: AbortSignal.timeout(10000) },
         ),
       ]);
@@ -373,9 +394,7 @@ export function UnifiedBloodAvailabilitySearch({
       const bbRows = bbRes.ok
         ? ((await bbRes.json()) as Array<{ place_id: number; display_name: string; lat: string; lon: string }>)
         : [];
-      const hospRows = hospRes.ok
-        ? ((await hospRes.json()) as Array<{ place_id: number; display_name: string; lat: string; lon: string }>)
-        : [];
+      const hospRows: Array<{ place_id: number; display_name: string; lat: string; lon: string }> = [];
 
       const seen = new Set<string>();
       const raw: UnifiedFacilityItem[] = [];
@@ -389,6 +408,7 @@ export function UnifiedBloodAvailabilitySearch({
           const rLng = Number(r.lon);
           if (!Number.isFinite(rLat) || !Number.isFinite(rLng)) continue;
           const name = r.display_name.split(',')[0]?.trim() || (kind === 'hospital' ? 'Hospital' : 'Blood Bank');
+          if (isExcludedHealthcareFacility(name) || !isConfirmedBloodServiceName(name)) continue;
           const key = normalizeNameKey(name, rLat, rLng);
           if (seen.has(key)) continue;
           seen.add(key);
@@ -1040,9 +1060,18 @@ export function UnifiedBloodAvailabilitySearch({
             if (activeCoords) void runUnifiedSearch(activeCoords, facilityFilter, r, verifiedOnly, filterBg, filterComp, minUnits, sortBy);
           }}
         >
-          {[5, 10, 25, 50, 100].map((r) => (
+          {[5, 10, 25, 50, 100, 200].map((r) => (
             <option key={r} value={r}>{r} km</option>
           ))}
+        </select>
+        <select
+          className="ll-input"
+          value={distanceUnit}
+          aria-label="Distance Unit"
+          onChange={(e) => setDistanceUnit(e.target.value as 'km' | 'miles')}
+        >
+          <option value="km">km</option>
+          <option value="miles">miles</option>
         </select>
         <label className="ll-check-inline">
           <input
@@ -1133,7 +1162,21 @@ export function UnifiedBloodAvailabilitySearch({
         <div className="ll-empty-sm">Click <strong>Use My GPS</strong> or enter a location above to discover real nearby facilities.</div>
       ) : results.length === 0 ? (
         <div className="ll-empty-sm">
-          No matching facilities found within {radiusKm} km. Try expanding the search radius or disabling &ldquo;Verified stock only&rdquo;.
+          <div>No verified blood banks or blood-supply hospitals were found within this search radius.</div>
+          {radiusKm < 200 && activeCoords && (
+            <button
+              type="button"
+              className="ll-btn ll-btn-outline"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                const nextRad = radiusKm < 50 ? 50 : radiusKm < 100 ? 100 : 200;
+                setRadiusKm(nextRad);
+                void runUnifiedSearch(activeCoords, facilityFilter, nextRad, verifiedOnly, filterBg, filterComp, minUnits, sortBy);
+              }}
+            >
+              Expand Search Radius to {radiusKm < 50 ? 50 : radiusKm < 100 ? 100 : 200} km
+            </button>
+          )}
         </div>
       ) : (
         <div className="bam-table-wrap">

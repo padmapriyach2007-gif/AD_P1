@@ -3159,6 +3159,26 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
     )
 
 
+def _is_excluded_non_blood_facility(name: str) -> bool:
+    low = name.strip().lower()
+    excluded = (
+        "dental", "dentist", "orthodontic", "eye hospital", "eye clinic", "ophthalm",
+        "veterinary", "vet clinic", "animal hospital", "diagnostic", "pathology",
+        "pharmacy", "chemist", "medical store", "physiotherapy", "homeopathy", "blood donation camp",
+    )
+    return any(kw in low for kw in excluded)
+
+
+def _is_confirmed_blood_facility(fac: dict[str, Any]) -> bool:
+    if fac.get("inventoryState") == "verified" or fac.get("isRegistered"):
+        return True
+    name = str(fac.get("name") or "").lower()
+    return any(
+        kw in name
+        for kw in ("blood bank", "blood centre", "blood center", "blood storage", "transfusion", "red cross", "rakt")
+    )
+
+
 def _fetch_unified_availability(
     lat: float,
     lng: float,
@@ -3215,6 +3235,8 @@ def _fetch_unified_availability(
         if f_lat == 0.0 and f_lng == 0.0:
             continue
         name = str(f.get("name") or "Medical Facility").strip()
+        if _is_excluded_non_blood_facility(name) or not _is_confirmed_blood_facility(f):
+            continue
         norm_key = f"{''.join(ch for ch in name.lower() if ch.isalnum())}:{f_lat:.3f}:{f_lng:.3f}"
         if norm_key in seen_norm:
             continue
@@ -3613,7 +3635,7 @@ def _render_unified_availability_section(
         )
         radius_sel = loc_c2.selectbox(
             "Radius",
-            [5, 10, 25, 50, 100],
+            [5, 10, 25, 50, 100, 200],
             index=2,
             format_func=lambda r: f"{r} km",
             label_visibility="collapsed",
@@ -3721,7 +3743,14 @@ def _render_unified_availability_section(
 
         items = res_bundle.get("facilities") or []
         if not items:
-            st.info(f"No matching facilities found within {radius_sel} km. Try expanding the radius or unchecking Verified.")
+            st.warning("No verified blood banks or blood-supply hospitals were found within this search radius.")
+            if int(radius_sel) < 200 and st.session_state.center:
+                next_r = 50 if int(radius_sel) < 50 else (100 if int(radius_sel) < 100 else 200)
+                if st.button(f"Expand Search Radius to {next_r} km", key="uba_expand_rad_btn"):
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        st.session_state.center[0], st.session_state.center[1], next_r, sel_bg_f, sel_comp_f, units, st.session_state.uba_filter, ver_only, int(sel_min_u), sel_sort
+                    )
+                    st.rerun()
             return
 
         # 8-Column Blood Availability Table + Expandable 12-Column Inventory Matrix

@@ -32,6 +32,12 @@ import {
   classifySyncedAvailability,
   reconcileSnapshotRecords,
 } from '../dist/services/inventorySyncEngine.js';
+import {
+  classifyGlobalFacility,
+  classifyGlobalInventoryStatus,
+  getCountryRegistryMetadata,
+  isExcludedNonBloodFacility,
+} from '../dist/services/globalFacilityVerification.js';
 
 test('ABO/Rh compatibility matrix handles all 8 blood groups accurately', () => {
   assert.equal(BLOOD_GROUPS.length, 8);
@@ -334,4 +340,77 @@ test('Automatic inventory sync replaces snapshots authoritatively, skips unchang
   assert.equal(classifySyncedAvailability(0, 'Verified', t2, 120, nowMs), 'Out of Stock');
   assert.equal(classifySyncedAvailability(10, 'Stale', '2026-12-23T01:00:00Z', 120, nowMs), 'Availability Unverified');
   assert.equal(classifySyncedAvailability(null, 'Unavailable', null, 120, nowMs), 'Data Temporarily Unavailable');
+});
+
+test('Global blood facility verification excludes dental/eye/vet/general hospitals and separates facility vs inventory status', () => {
+  // Excluded non-blood facilities (even if nearby in Guntur, London, or a small village)
+  assert.equal(isExcludedNonBloodFacility('Sri Sai Dental Hospital', false), true);
+  assert.equal(isExcludedNonBloodFacility('City Eye Hospital & Laser Centre', false), true);
+  assert.equal(isExcludedNonBloodFacility('Metro Veterinary Clinic', false), true);
+  assert.equal(isExcludedNonBloodFacility('Apex Diagnostic Lab & Pharmacy', false), true);
+
+  // Unverified general hospital or OSM-only name alone MUST NOT pass
+  const unverifiedGeneral = classifyGlobalFacility({
+    facilityName: 'General City Hospital',
+    hasOfficialRegistryId: false,
+    hasLicenseNumber: false,
+    hasAdminVerification: false,
+    isHospitalBloodBankConfirmed: false,
+    isStorageCentreConfirmed: false,
+    verificationStatus: 'unverified',
+  });
+  assert.equal(unverifiedGeneral.eligibleForPatientSearch, false);
+  assert.equal(unverifiedGeneral.verificationLevel, 'UNVERIFIED');
+
+  // Level 1: Verified Blood Bank
+  const level1 = classifyGlobalFacility({
+    facilityName: 'Red Cross Blood Bank, Guntur',
+    hasOfficialRegistryId: true,
+    hasLicenseNumber: true,
+    hasAdminVerification: true,
+    isHospitalBloodBankConfirmed: false,
+    isStorageCentreConfirmed: false,
+    verificationStatus: 'verified',
+  });
+  assert.equal(level1.eligibleForPatientSearch, true);
+  assert.equal(level1.verificationLevel, 'LEVEL_1_BLOOD_BANK');
+
+  // Level 2: Verified Hospital Blood Bank
+  const level2 = classifyGlobalFacility({
+    facilityName: 'St. Thomas Hospital Blood Bank, London',
+    hasOfficialRegistryId: false,
+    hasLicenseNumber: true,
+    hasAdminVerification: true,
+    isHospitalBloodBankConfirmed: true,
+    isStorageCentreConfirmed: false,
+    verificationStatus: 'verified',
+  });
+  assert.equal(level2.eligibleForPatientSearch, true);
+  assert.equal(level2.verificationLevel, 'LEVEL_2_HOSPITAL_BLOOD_BANK');
+
+  // Level 3: Verified Blood Storage Centre (including small towns / villages)
+  const level3 = classifyGlobalFacility({
+    facilityName: 'Rural Community Blood Storage Centre',
+    hasOfficialRegistryId: true,
+    hasLicenseNumber: false,
+    hasAdminVerification: true,
+    isHospitalBloodBankConfirmed: false,
+    isStorageCentreConfirmed: true,
+    verificationStatus: 'verified',
+  });
+  assert.equal(level3.eligibleForPatientSearch, true);
+  assert.equal(level3.verificationLevel, 'LEVEL_3_BLOOD_STORAGE_CENTRE');
+
+  // Separate inventory status
+  assert.equal(classifyGlobalInventoryStatus({ connected: false, availableUnits: null, isFresh: false }), 'Inventory Not Connected');
+  assert.equal(classifyGlobalInventoryStatus({ connected: true, availableUnits: 10, isFresh: false }), 'Inventory Data Stale');
+  assert.equal(classifyGlobalInventoryStatus({ connected: true, availableUnits: 0, isFresh: true }), 'Verified Out of Stock');
+  assert.equal(classifyGlobalInventoryStatus({ connected: true, availableUnits: 3, isFresh: true }), 'Verified Limited Stock');
+  assert.equal(classifyGlobalInventoryStatus({ connected: true, availableUnits: 14, isFresh: true }), 'Verified Inventory Available');
+
+  // Country-aware registry coverage metadata
+  assert.equal(getCountryRegistryMetadata('IN').authority.includes('e-RaktKosh'), true);
+  assert.equal(getCountryRegistryMetadata('GB').authority.includes('NHS'), true);
+  assert.equal(getCountryRegistryMetadata('SG').authority.includes('HSA'), true);
+  assert.equal(getCountryRegistryMetadata('ZZ').countryCode, 'ZZ');
 });
