@@ -434,3 +434,54 @@ CREATE TABLE IF NOT EXISTS inventory_sync_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sync_logs_time ON inventory_sync_logs (synced_at DESC);
+
+-- ===========================================================================
+-- Patient-Controlled Blood Request & Status History (8 Official Statuses)
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS patient_blood_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_code TEXT NOT NULL UNIQUE,
+  patient_name TEXT NOT NULL,
+  contact_phone TEXT NOT NULL,
+  admitted_hospital_ward TEXT NOT NULL,
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL CHECK (component_type IN ('Whole Blood','PRBC','Platelets','Plasma','FFP','Cryoprecipitate')),
+  units_required INTEGER NOT NULL CHECK (units_required BETWEEN 1 AND 50),
+  emergency_level TEXT NOT NULL CHECK (emergency_level IN ('Critical Emergency','Urgent','Normal')),
+  patient_lat DOUBLE PRECISION CHECK (patient_lat IS NULL OR (patient_lat BETWEEN -90 AND 90)),
+  patient_lng DOUBLE PRECISION CHECK (patient_lng IS NULL OR (patient_lng BETWEEN -180 AND 180)),
+  patient_location_label TEXT,
+  recipient_type TEXT NOT NULL CHECK (recipient_type IN ('donor','blood_bank','hospital')),
+  recipient_id TEXT NOT NULL,
+  recipient_name TEXT NOT NULL,
+  recipient_address TEXT,
+  recipient_phone TEXT,
+  status TEXT NOT NULL DEFAULT 'Request Submitted' CHECK (status IN (
+    'Request Submitted',
+    'Awaiting Donor / Blood Bank Confirmation',
+    'Accepted',
+    'Blood Reserved',
+    'Ready for Collection',
+    'Completed',
+    'Rejected',
+    'Cancelled'
+  )),
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_pbr_status ON patient_blood_requests (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pbr_phone ON patient_blood_requests (contact_phone);
+
+CREATE TABLE IF NOT EXISTS patient_request_status_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES patient_blood_requests(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT 'patient',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_pbr_hist_req ON patient_request_status_history (request_id, created_at ASC);

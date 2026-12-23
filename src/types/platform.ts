@@ -175,6 +175,7 @@ export type PlatformView =
   | 'blood_request'
   | 'bloodbee_hub'
   | 'availability_dashboard'
+  | 'donor_availability'
   | 'compat_guide'
   | 'home'
   | 'inventory'

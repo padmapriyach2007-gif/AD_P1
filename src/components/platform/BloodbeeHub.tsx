@@ -149,8 +149,12 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     setReqError(null);
-    if (!patientName.trim() || contactPhone.replace(/\D/g, '').length < 6 || !hospitalName.trim() || !city.trim()) {
-      setReqError('Please enter patient name, valid contact number, hospital name, and city.');
+    if (!patientName.trim() || contactPhone.replace(/\D/g, '').length < 6 || !hospitalName.trim() || !wardDept.trim() || !city.trim()) {
+      setReqError(
+        !hospitalName.trim() || !wardDept.trim()
+          ? 'Please enter the admitted hospital and ward to continue.'
+          : 'Please enter patient name, valid contact number, hospital/ward, and city.',
+      );
       return;
     }
 
@@ -415,7 +419,7 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               <label className="ll-field"><span>Hospital Name *</span><input className="ll-input" required placeholder="e.g., Apollo Hospitals" value={hospitalName} onChange={(e) => setHospitalName(e.target.value)} /></label>
               <label className="ll-field"><span>Hospital Address</span><input className="ll-input" placeholder="Street, landmark, or area" value={hospitalAddress} onChange={(e) => setHospitalAddress(e.target.value)} /></label>
               <label className="ll-field"><span>Admission # (optional)</span><input className="ll-input" placeholder="e.g., ADM-402 / Bed 7" value={admissionNo} onChange={(e) => setAdmissionNo(e.target.value)} /></label>
-              <label className="ll-field"><span>Ward / Department</span><input className="ll-input" placeholder="e.g., ICU / Surgery" value={wardDept} onChange={(e) => setWardDept(e.target.value)} /></label>
+              <label className="ll-field"><span>Admitted Hospital / Ward <span style={{ color: '#dc2626' }}>*</span></span><input className="ll-input" required placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward" value={wardDept} onChange={(e) => setWardDept(e.target.value)} /></label>
               <label className="ll-field"><span>Doctor&apos;s Name</span><input className="ll-input" placeholder="e.g., Dr. Rao" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} /></label>
               <label className="ll-field"><span>Doctor Contact (optional)</span><input type="tel" className="ll-input" placeholder="Optional" value={doctorPhone} onChange={(e) => setDoctorPhone(e.target.value)} /></label>
               <label className="ll-field"><span>Country</span><input className="ll-input" value={country} onChange={(e) => setCountry(e.target.value)} /></label>
@@ -432,7 +436,7 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               <button
                 type="button"
                 className="ll-btn ll-btn-outline"
-                disabled={!(patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6)}
+                disabled={!(patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6 && wardDept.trim().length >= 2)}
                 onClick={() => setShowFinderFlashcard(true)}
               >
                 Finding Blood Near You →
@@ -443,9 +447,9 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
             </div>
           </form>
 
-          {!(patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6) && (
+          {!(patientName.trim().length >= 2 && contactPhone.replace(/\D/g, '').length >= 6 && wardDept.trim().length >= 2) && (
             <div className="ll-card ll-alert-warn" style={{ fontSize: '0.84rem' }}>
-              Complete the <strong>Blood Group, Component, Units, Patient Name, and Contact Number</strong> above to enable <strong>Finding Blood Near You</strong>.
+              Please enter the <strong>patient name, contact number, and admitted hospital and ward</strong> above to continue.
             </div>
           )}
 

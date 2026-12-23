@@ -3939,19 +3939,176 @@ def _render_blood_bank_finder() -> None:
             top_r.markdown(
                 f'<div style="text-align:right;"><span class="uba-fc-pill">'
                 f'🩸 {html.escape(bg)} · {html.escape(comp)} ({units} unit{"s" if units != 1 else ""}) · '
-                f'{html.escape(fc_emerg)} · {html.escape(fc_name or "Patient")}'
+                f'{html.escape(fc_emerg)} · {html.escape(fc_name or "Patient")} · 🏥 {html.escape(fc_hosp or "Hospital Required")}'
                 f'</span></div>',
                 unsafe_allow_html=True,
             )
-            _render_unified_availability_section(
-                bg=bg,
-                comp=comp,
-                units=units,
-                patient_name=fc_name or "Patient",
-                contact_phone=fc_phone,
-                emergency_level=fc_emerg,
-                hospital_hint=fc_hosp,
-            )
+
+            # 8-Tab BloodBee Main Navigation Structure
+            nav_tabs = [
+                ("find", "Find Blood Near You"),
+                ("donors", "Donor Availability"),
+                ("hospitals", "Nearby Hospitals"),
+                ("banks", "Nearby Blood Banks"),
+                ("requests", "My Blood Requests"),
+                ("map", "Internal Tracking Map"),
+                ("dashboard", "Dashboard"),
+                ("profile", "Profile"),
+            ]
+            cur_nav = st.session_state.get("bb_platform_nav", "find")
+            n_cols = st.columns(4)
+            for n_idx, (n_key, n_lbl) in enumerate(nav_tabs):
+                if n_cols[n_idx % 4].button(
+                    n_lbl,
+                    key=f"bb_nav_{n_key}",
+                    type="primary" if cur_nav == n_key else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.bb_platform_nav = n_key
+                    if n_key == "hospitals":
+                        st.session_state.uba_filter = "hospital"
+                    elif n_key == "banks":
+                        st.session_state.uba_filter = "blood_bank"
+                    elif n_key == "find":
+                        st.session_state.uba_filter = "all"
+                    st.rerun()
+
+            if cur_nav in ("find", "hospitals", "banks"):
+                _render_unified_availability_section(
+                    bg=bg,
+                    comp=comp,
+                    units=units,
+                    patient_name=fc_name or "Patient",
+                    contact_phone=fc_phone,
+                    emergency_level=fc_emerg,
+                    hospital_hint=fc_hosp,
+                )
+            elif cur_nav == "donors":
+                st.markdown("### 🩸 DONOR AVAILABILITY")
+                st.caption(
+                    "Privacy-safe BloodBee donors who opted into emergency discovery. "
+                    "Exact residential addresses and private contact details are never exposed publicly."
+                )
+                da1, da2, da3 = st.columns([1.2, 1.1, 1.1])
+                da_bg = da1.selectbox("Blood Group", ["ALL"] + list(BLOOD_GROUPS), key="da_tab_bg")
+                da_rad = da2.selectbox("Distance", [5, 10, 25, 50, 100], index=3, format_func=lambda r: f"Within {r} km", key="da_tab_rad")
+                da_avail = da3.checkbox("Available Now Only", value=True, key="da_tab_avail")
+                donor_rows: list[dict[str, Any]] = []
+                if API_BASE_URL:
+                    try:
+                        p_q: dict[str, Any] = {
+                            "bloodGroup": da_bg,
+                            "component": comp,
+                            "radiusKm": da_rad,
+                            "onlyAvailable": "true" if da_avail else "false",
+                        }
+                        if st.session_state.center:
+                            p_q["lat"] = st.session_state.center[0]
+                            p_q["lng"] = st.session_state.center[1]
+                        dr = requests.get(f"{API_BASE_URL}/api/v2/donors/available", params=p_q, timeout=8)
+                        if dr.ok:
+                            donor_rows = list((_safe_json(dr) or {}).get("donors") or [])
+                    except Exception:
+                        pass
+                if not donor_rows:
+                    st.info(
+                        "No consented available donors found in the database for these filters. "
+                        "Donors appear here only after registering and opting into emergency discovery (never fake donors)."
+                    )
+                else:
+                    for d_item in donor_rows:
+                        with st.container(border=True):
+                            dc1, dc2 = st.columns([3, 1.2], vertical_alignment="center")
+                            dc1.markdown(
+                                f"**{d_item['donorCode']}** · `{d_item['bloodGroup']}` · "
+                                f"{'Available' if d_item.get('availableForEmergency') else 'Paused'}"
+                            )
+                            dc1.caption(
+                                f"📍 {d_item.get('approximateLocation') or 'Approximate area'}"
+                                + (f" (~{d_item['distanceKm']} km)" if d_item.get("distanceKm") is not None else "")
+                                + f" · {d_item.get('eligibilityStatus', '')}"
+                            )
+                            if dc2.button("Request Donor", key=f"da_req_{d_item['id']}", type="primary", use_container_width=True):
+                                req_code = f"BB-REQ-{dt.datetime.now().strftime('%Y%m%d')}-{str(abs(hash((d_item['id'], dt.datetime.now().timestamp()))))[:4]}"
+                                st.session_state.setdefault("bb_patient_requests", []).insert(
+                                    0,
+                                    {
+                                        "requestCode": req_code,
+                                        "recipientName": d_item["donorCode"],
+                                        "recipientType": "donor",
+                                        "bloodGroup": d_item["bloodGroup"],
+                                        "component": comp,
+                                        "units": units,
+                                        "hospitalWard": fc_hosp,
+                                        "status": "Request Submitted",
+                                        "createdAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                                    },
+                                )
+                                st.success(f"Direct request **{req_code}** sent only to **{d_item['donorCode']}**.")
+            elif cur_nav == "requests":
+                st.markdown("### 📋 My Blood Requests")
+                reqs = st.session_state.get("bb_patient_requests", [])
+                enqs = st.session_state.get("uba_enquiries", [])
+                pbr_statuses = [
+                    "Request Submitted",
+                    "Awaiting Donor / Blood Bank Confirmation",
+                    "Accepted",
+                    "Blood Reserved",
+                    "Ready for Collection",
+                    "Completed",
+                    "Rejected",
+                    "Cancelled",
+                ]
+                if not reqs and not enqs:
+                    st.info("No blood requests submitted yet. Select a specific donor, blood bank, or hospital to submit a request.")
+                for r_idx, rq in enumerate(reqs):
+                    with st.container(border=True):
+                        rc1, rc2 = st.columns([2.4, 1.4], vertical_alignment="center")
+                        rc1.markdown(f"**{rq['requestCode']}** → **{rq['recipientName']}** (`{rq['recipientType']}`)")
+                        rc1.caption(f"🩸 {rq['bloodGroup']} · {rq['component']} ({rq['units']} u) · 🏥 {rq['hospitalWard']} · 🕒 {rq['createdAt']}")
+                        cur_st = rq.get("status", "Request Submitted")
+                        s_idx = pbr_statuses.index(cur_st) if cur_st in pbr_statuses else 0
+                        new_st = rc2.selectbox("Status", pbr_statuses, index=s_idx, key=f"bb_rq_st_{r_idx}", label_visibility="collapsed")
+                        if new_st != cur_st:
+                            rq["status"] = new_st
+                            st.rerun()
+                for enq in enqs:
+                    st.caption(f"Enquiry **{enq['enquiryCode']}** · {enq['facilityName']} · Status: `{enq['status']}`")
+            elif cur_nav == "map":
+                st.markdown("### 🗺️ Internal BloodBee Tracking Map")
+                st.caption("Interactive OpenStreetMap + OSRM map rendered directly inside BloodBee (no external redirect).")
+                bundle_items = (st.session_state.get("uba_results_bundle") or {}).get("facilities") or []
+                map_facs = [
+                    {
+                        "id": f_i["id"],
+                        "placeId": f_i.get("placeId") or f_i["id"],
+                        "name": f_i["name"],
+                        "kind": "hospital" if f_i.get("facilityType") == "hospital" else "blood_bank",
+                        "coords": {"lat": float(f_i["lat"]), "lng": float(f_i["lng"])},
+                        "address": f_i.get("address") or "Address unavailable",
+                        "phone": f_i.get("phone"),
+                        "inventoryState": "verified" if f_i.get("verified") else "unavailable",
+                        "compatibleUnitsAvailable": int(f_i.get("availableUnits") or 0),
+                        "distanceKm": f_i.get("roadDistanceKm") or f_i.get("straightLineKm") or 0.0,
+                    }
+                    for f_i in bundle_items
+                ]
+                fmap = build_folium_map(st.session_state.center, map_facs, map_view=st.session_state.map_view)
+                st_folium(fmap, key="bb_internal_tracking_map", height=500, use_container_width=True, returned_objects=[])
+            elif cur_nav == "dashboard":
+                st.markdown("### 📊 Patient Emergency Overview")
+                bundle_items = (st.session_state.get("uba_results_bundle") or {}).get("facilities") or []
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Blood Requirement", f"{bg} · {units}u", comp)
+                m2.metric("Admitted Hospital", fc_hosp[:22] + ("…" if len(fc_hosp) > 22 else ""), fc_emerg)
+                m3.metric("Discovered Facilities", str(len(bundle_items)))
+                m4.metric("My Requests", str(len(st.session_state.get("bb_patient_requests", []))))
+            else:
+                st.markdown("### 👤 Patient Request Profile")
+                st.write(f"**Patient Name:** {fc_name or 'Not set'}")
+                st.write(f"**Contact Number:** {fc_phone or 'Not set'}")
+                st.write(f"**Admitted Hospital / Ward:** {fc_hosp or 'Not set'}")
+                st.write(f"**Active Location:** {st.session_state.location_label or 'Not set'}")
         return
 
     with st.container(border=True):
@@ -4070,15 +4227,16 @@ def _render_blood_bank_finder() -> None:
         name_ok = len(prev_name.strip()) >= 2
         phone_digits_prev = "".join(ch for ch in prev_phone_raw if ch.isdigit())
         phone_ok_prev = len(phone_digits_prev) >= 6
-        done_cnt = int(name_ok) + int(phone_ok_prev)
-        badge_cls = "ready" if done_cnt == 2 else "todo"
-        badge_txt = "✓ Ready to Search" if done_cnt == 2 else f"{done_cnt} of 2 Required Done"
+        hosp_ok_prev = len(prev_hosp.strip()) >= 2
+        done_cnt = int(name_ok) + int(phone_ok_prev) + int(hosp_ok_prev)
+        badge_cls = "ready" if done_cnt == 3 else "todo"
+        badge_txt = "✓ Ready to Search" if done_cnt == 3 else f"{done_cnt} of 3 Required Done"
 
         with st.container(key="uba_patient_card"):
             st.markdown(
                 f'<div class="uba-p-head">'
                 f'<div><div class="uba-p-title">👤 4. Patient Information</div>'
-                f'<p class="uba-p-sub">Just 2 quick details so hospitals &amp; blood banks can confirm stock and reach you fast.</p></div>'
+                f'<p class="uba-p-sub">Required details so hospitals &amp; blood banks can confirm stock and reach you fast.</p></div>'
                 f'<span class="uba-p-badge {badge_cls}">{badge_txt}</span>'
                 f'</div>',
                 unsafe_allow_html=True,
@@ -4148,14 +4306,18 @@ def _render_blood_bank_finder() -> None:
                         st.rerun()
             p_emerg = str(st.session_state.get("uba_emergency_level", prev_emerg))
 
-            # Optional details cleanly separated
+            # Mandatory Admitted Hospital / Ward
             p_hosp = st.text_input(
-                "Admitted Hospital / Ward (optional)",
+                "Admitted Hospital / Ward (Required) *",
                 value=prev_hosp,
                 placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward",
-                help="Optional — also helps pre-fill your nearby location search below.",
+                help="Required — enter the hospital and ward where blood is needed.",
                 key="uba_hospital_hint_in",
             )
+            if len(p_hosp.strip()) >= 2:
+                st.markdown('<div class="uba-p-hint ok">✓ Admitted hospital &amp; ward entered</div>', unsafe_allow_html=True)
+            else:
+                st.markdown('<div class="uba-p-hint warn">Please enter the admitted hospital and ward to continue.</div>', unsafe_allow_html=True)
 
             p_phone_full = (
                 p_phone_local.strip()
@@ -4174,32 +4336,61 @@ def _render_blood_bank_finder() -> None:
                 missing_now.append("Patient Full Name")
             if len(local_digits) < 6:
                 missing_now.append("Contact Number (6+ digits)")
+            if len(p_hosp.strip()) < 2:
+                missing_now.append("Admitted Hospital / Ward")
 
             if not missing_now:
                 st.markdown(
                     f'<div class="uba-p-summary ok">✅ Ready to search: <strong>{html.escape(bg)} · {html.escape(comp)}</strong> '
                     f'({int(custom_u)} unit{"s" if int(custom_u) != 1 else ""}) · <strong>{html.escape(p_emerg)}</strong> · '
-                    f'Patient: <strong>{html.escape(p_name.strip())}</strong> ({html.escape(p_phone_full)})</div>',
+                    f'Patient: <strong>{html.escape(p_name.strip())}</strong> ({html.escape(p_phone_full)}) · 🏥 {html.escape(p_hosp.strip())}</div>',
                     unsafe_allow_html=True,
                 )
             else:
                 st.markdown(
                     f'<div class="uba-p-summary todo">Almost ready — please add: <strong>{html.escape(", ".join(missing_now))}</strong> '
-                    f'to unlock <strong>Find Available Blood Near You</strong> below.</div>',
+                    f'to unlock <strong>Find Blood Near You</strong>.</div>',
                     unsafe_allow_html=True,
                 )
 
-    ready_for_flashcard = len(p_name.strip()) >= 2 and len("".join(ch for ch in p_phone_local if ch.isdigit())) >= 6
+    ready_for_flashcard = (
+        len(p_name.strip()) >= 2
+        and len("".join(ch for ch in p_phone_local if ch.isdigit())) >= 6
+        and len(p_hosp.strip()) >= 2
+    )
     if st.button(
         "🔍 Finding Blood Near You →",
         key="uba_open_flashcard_btn",
         type="primary",
-        disabled=not ready_for_flashcard,
         use_container_width=True,
     ):
-        st.session_state.uba_selected_facility = None
-        st.session_state.uba_open_flashcard = True
-        st.rerun()
+        if not p_hosp.strip():
+            st.error("Please enter the admitted hospital and ward to continue.")
+        elif not ready_for_flashcard:
+            st.error("Please enter Patient Full Name, valid Contact Number (6+ digits), and Admitted Hospital / Ward to continue.")
+        else:
+            st.session_state.uba_selected_facility = None
+            st.session_state.uba_open_flashcard = True
+            st.session_state.bb_platform_nav = "find"
+            # Automatically geocode & discover nearby real hospitals & blood banks when clicking Find Blood Near You
+            if not st.session_state.center and p_hosp.strip():
+                geo_h = geocode_query(p_hosp.strip())
+                if geo_h:
+                    st.session_state.center = (geo_h["lat"], geo_h["lng"])
+                    st.session_state.location_label = geo_h["label"]
+            if st.session_state.center:
+                with st.spinner("Discovering real nearby hospitals, blood banks, and verified stock..."):
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        st.session_state.center[0],
+                        st.session_state.center[1],
+                        25,
+                        bg,
+                        comp,
+                        int(custom_u),
+                        facility_filter="all",
+                        verified_only=False,
+                    )
+            st.rerun()
 
 
 def _patient_missing_fields(p: dict[str, Any]) -> list[str]:
