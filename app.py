@@ -10,6 +10,7 @@ from typing import Any
 import folium
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 from streamlit_folium import st_folium
 
 # ---------------------------------------------------------------------------
@@ -667,6 +668,7 @@ def geocode_query(query: str) -> dict[str, Any] | None:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def reverse_geocode_coords(lat: float, lng: float) -> str:
+    """Convert GPS coordinates into a full readable address (Street, Locality, City/Village, District, State, Postal, Country)."""
     if GOOGLE_SERVER_KEY:
         try:
             r = requests.get(
@@ -678,34 +680,93 @@ def reverse_geocode_coords(lat: float, lng: float) -> str:
                 payload = _safe_json(r)
                 results = payload.get("results") if isinstance(payload, dict) else None
                 if isinstance(results, list) and results:
-                    comps = results[0].get("address_components") or []
-                    city = next((c.get("long_name") for c in comps if "locality" in c.get("types", [])), None)
-                    country = next((c.get("long_name") for c in comps if "country" in c.get("types", [])), None)
-                    label = ", ".join(filter(None, [city, country]))
-                    if label:
-                        return label
+                    fmt = results[0].get("formatted_address")
+                    if isinstance(fmt, str) and fmt.strip():
+                        return fmt.strip()
         except Exception:
             pass
 
     try:
         r = requests.get(
             f"{NOMINATIM_BASE}/reverse",
-            params={"lat": lat, "lon": lng, "format": "jsonv2", "zoom": 12},
+            params={"lat": lat, "lon": lng, "format": "jsonv2", "zoom": 16, "addressdetails": 1},
             headers=NOMINATIM_HEADERS,
-            timeout=8,
+            timeout=9,
         )
         if r.ok:
             payload = _safe_json(r)
-            addr = payload.get("address") if isinstance(payload, dict) else {}
-            if isinstance(addr, dict):
-                city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state")
-                country = addr.get("country")
-                label = ", ".join(filter(None, [city, country]))
-                if label:
-                    return label
+            if isinstance(payload, dict):
+                addr = payload.get("address") or {}
+                if isinstance(addr, dict):
+                    parts = [
+                        addr.get("road") or addr.get("pedestrian") or addr.get("neighbourhood"),
+                        addr.get("suburb") or addr.get("locality") or addr.get("quarter"),
+                        addr.get("village") or addr.get("town") or addr.get("city") or addr.get("municipality"),
+                        addr.get("state_district") or addr.get("county"),
+                        addr.get("state") or addr.get("province"),
+                        addr.get("postcode"),
+                        addr.get("country"),
+                    ]
+                    deduped: list[str] = []
+                    for p in parts:
+                        if p and p not in deduped:
+                            deduped.append(str(p))
+                    if deduped:
+                        return ", ".join(deduped)
+                disp = payload.get("display_name")
+                if isinstance(disp, str) and disp.strip():
+                    return disp.strip()
     except Exception:
         pass
-    return f"{lat:.4f}, {lng:.4f}"
+    return f"{lat:.5f}, {lng:.5f}"
+
+
+def _process_url_coordinates() -> None:
+    """Validate and apply ?lat=<LAT>&lng=<LNG> URL coordinates on page load."""
+    qp = st.query_params
+    if "ws" in qp and qp["ws"] in ("request", "donor", "availability_dashboard"):
+        if st.session_state.get("intake_workspace", "none") == "none":
+            st.session_state.intake_workspace = str(qp["ws"])
+
+    has_lat = "lat" in qp
+    has_lng = "lng" in qp
+    if not has_lat and not has_lng:
+        return
+    if has_lat != has_lng:
+        st.session_state.uba_url_coord_error = "Incomplete URL coordinates: both ?lat= and ?lng= are required."
+        return
+    try:
+        qlat = float(str(qp["lat"]))
+        qlng = float(str(qp["lng"]))
+    except ValueError:
+        st.session_state.uba_url_coord_error = "Invalid URL coordinates: latitude and longitude must be numbers."
+        return
+    if not (-90.0 <= qlat <= 90.0 and -180.0 <= qlng <= 180.0):
+        st.session_state.uba_url_coord_error = "Out-of-range URL coordinates: latitude must be -90..90 and longitude -180..180."
+        return
+
+    st.session_state.uba_url_coord_error = None
+    coord_sig = f"{qlat:.6f},{qlng:.6f}"
+    gps_fill = str(qp.get("gps_fill", "0")) == "1"
+    if st.session_state.get("uba_last_url_sig") == coord_sig and not gps_fill:
+        return
+
+    st.session_state.uba_last_url_sig = coord_sig
+    addr = reverse_geocode_coords(qlat, qlng)
+    st.session_state.uba_gps_coords = (qlat, qlng)
+    st.session_state.center = (qlat, qlng)
+    st.session_state.location_label = addr
+    st.session_state.uba_location_source = "gps"
+    st.session_state.uba_gps_detected_address = addr
+    # Populate hospital/ward field if empty or explicitly triggered via Use Current GPS
+    if gps_fill or not str(st.session_state.get("uba_hospital_hint", "")).strip():
+        st.session_state.uba_hospital_hint = addr
+        st.session_state.uba_hospital_hint_in = addr
+    if "gps_fill" in qp:
+        try:
+            del st.query_params["gps_fill"]
+        except Exception:
+            pass
 
 
 def _classify_name_and_types(name: str, types: list[str], hint: str = "") -> str:
@@ -1859,6 +1920,9 @@ def _run_blood_request_match(
 
 def render_blood_request_dashboard() -> None:
     """Dedicated initial screen with Quantum-Realm-style REQUEST BLOOD / QUICK DONOR cards."""
+    _process_url_coordinates()
+    if st.session_state.get("uba_url_coord_error"):
+        st.error(st.session_state["uba_url_coord_error"])
     facilities: list[dict[str, Any]] = st.session_state.facilities
     saved = st.session_state.get("saved_blood_request") or {}
     ws = st.session_state.get("intake_workspace", "none")
@@ -4332,8 +4396,8 @@ def _render_blood_bank_finder() -> None:
                         st.rerun()
             p_emerg = str(st.session_state.get("uba_emergency_level", prev_emerg))
 
-            # Mandatory Admitted Hospital / Ward + integrated Use Current GPS button on First Screen
-            h_col1, h_col2 = st.columns([2.8, 1.2], vertical_alignment="bottom")
+            # Mandatory Admitted Hospital / Ward + real browser Geolocation GPS button on First Screen
+            h_col1, h_col2 = st.columns([2.7, 1.3], vertical_alignment="bottom")
             p_hosp = h_col1.text_input(
                 "Admitted Hospital / Ward (Required) *",
                 value=prev_hosp,
@@ -4341,25 +4405,117 @@ def _render_blood_bank_finder() -> None:
                 help="Required — enter the hospital and ward where blood is needed, or click Use Current GPS.",
                 key="uba_hospital_hint_in",
             )
-            if h_col2.button("📍 Use Current GPS", key="uba_first_gps_btn", use_container_width=True):
-                qp = st.query_params
-                if "lat" in qp and "lng" in qp:
-                    try:
-                        qlat, qlng = float(qp["lat"]), float(qp["lng"])
-                        if -90 <= qlat <= 90 and -180 <= qlng <= 180:
-                            rev_addr = reverse_geocode_coords(qlat, qlng)
-                            st.session_state.uba_gps_coords = (qlat, qlng)
-                            st.session_state.center = (qlat, qlng)
-                            st.session_state.location_label = rev_addr
-                            st.session_state.uba_location_source = "gps"
-                            st.session_state.uba_hospital_hint = rev_addr
-                            st.session_state.uba_hospital_hint_in = rev_addr
-                            st.rerun()
-                    except ValueError:
-                        pass
-                st.info(
-                    "Allow browser location or pass `?lat=<LAT>&lng=<LNG>` in the URL to auto-fill your current address; "
-                    "you can also type your hospital and ward directly."
+            gps_detected_addr = st.session_state.get("uba_gps_detected_address")
+            gps_detected_coords = st.session_state.get("uba_gps_coords")
+            with h_col2:
+                init_label = "✓ Location detected" if gps_detected_coords else "📍 Use Current GPS"
+                components.html(
+                    f"""
+                    <!doctype html>
+                    <html>
+                    <head>
+                    <style>
+                      html, body {{ margin: 0; padding: 0; background: transparent; font-family: system-ui, -apple-system, sans-serif; }}
+                      .gps-wrap {{ display: flex; flex-direction: column; gap: 4px; }}
+                      .gps-btn {{
+                        width: 100%; height: 42px; border-radius: 11px; border: 1px solid #fecaca;
+                        background: linear-gradient(180deg, #fff5f6 0%, #fee2e2 100%);
+                        color: #991b1b; font-weight: 800; font-size: 13px; cursor: pointer;
+                        box-shadow: 0 3px 10px rgba(185, 28, 28, 0.14);
+                        transition: all 160ms ease;
+                      }}
+                      .gps-btn:hover {{ filter: brightness(0.97); border-color: #ef4444; }}
+                      .gps-btn.ok {{ background: linear-gradient(180deg, #f0fdf4 0%, #dcfce7 100%); color: #166534; border-color: #86efac; }}
+                      .gps-btn.err {{ background: #fef2f2; color: #991b1b; border-color: #fca5a5; }}
+                      .gps-msg {{ font-size: 11px; color: #991b1b; line-height: 1.25; }}
+                    </style>
+                    </head>
+                    <body>
+                      <div class="gps-wrap">
+                        <button id="gpsBtn" type="button" class="gps-btn {'ok' if gps_detected_coords else ''}" onclick="requestGps()">{init_label}</button>
+                        <div id="gpsMsg" class="gps-msg"></div>
+                      </div>
+                      <script>
+                        function getGeo() {{
+                          if (navigator && navigator.geolocation) return navigator.geolocation;
+                          try {{
+                            if (window.parent && window.parent.navigator && window.parent.navigator.geolocation) {{
+                              return window.parent.navigator.geolocation;
+                            }}
+                          }} catch (e) {{}}
+                          return null;
+                        }}
+                        function requestGps() {{
+                          var btn = document.getElementById('gpsBtn');
+                          var msg = document.getElementById('gpsMsg');
+                          msg.textContent = '';
+                          if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {{
+                            btn.className = 'gps-btn err';
+                            btn.textContent = '⚠ Location unavailable (Retry)';
+                            msg.textContent = 'HTTPS is required for browser GPS.';
+                            return;
+                          }}
+                          var geo = getGeo();
+                          if (!geo) {{
+                            btn.className = 'gps-btn err';
+                            btn.textContent = '⚠ Location unavailable';
+                            msg.textContent = 'Geolocation is not supported by this browser.';
+                            return;
+                          }}
+                          btn.className = 'gps-btn';
+                          btn.textContent = '⏳ Detecting your location...';
+                          btn.disabled = true;
+                          geo.getCurrentPosition(
+                            function(pos) {{
+                              var lat = pos.coords.latitude.toFixed(6);
+                              var lng = pos.coords.longitude.toFixed(6);
+                              btn.className = 'gps-btn ok';
+                              btn.textContent = '✓ Location detected';
+                              btn.disabled = false;
+                              try {{
+                                var targetWin = window.top || window.parent || window;
+                                var u = new URL(targetWin.location.href);
+                                u.searchParams.set('lat', lat);
+                                u.searchParams.set('lng', lng);
+                                u.searchParams.set('gps_fill', '1');
+                                u.searchParams.set('ws', 'request');
+                                targetWin.location.href = u.toString();
+                              }} catch (err) {{
+                                var u2 = new URL(window.parent.location.href);
+                                u2.searchParams.set('lat', lat);
+                                u2.searchParams.set('lng', lng);
+                                u2.searchParams.set('gps_fill', '1');
+                                u2.searchParams.set('ws', 'request');
+                                window.parent.location.href = u2.toString();
+                              }}
+                            }},
+                            function(err) {{
+                              btn.disabled = false;
+                              btn.className = 'gps-btn err';
+                              btn.textContent = '⚠ Retry Location';
+                              if (err && err.code === 1) {{
+                                msg.textContent = 'Permission denied. Allow location access and click Retry.';
+                              }} else if (err && err.code === 2) {{
+                                msg.textContent = 'GPS unavailable on this device. Enter address manually.';
+                              }} else if (err && err.code === 3) {{
+                                msg.textContent = 'Location request timed out. Click Retry Location.';
+                              }} else {{
+                                msg.textContent = (err && err.message) ? err.message : 'Location unavailable.';
+                              }}
+                            }},
+                            {{ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }}
+                          );
+                        }}
+                      </script>
+                    </body>
+                    </html>
+                    """,
+                    height=68,
+                )
+            if gps_detected_addr and gps_detected_coords:
+                st.caption(
+                    f"📍 Detected GPS Address: **{gps_detected_addr}** "
+                    f"({gps_detected_coords[0]:.5f}, {gps_detected_coords[1]:.5f}) — editable above."
                 )
             if len(p_hosp.strip()) >= 2:
                 st.markdown('<div class="uba-p-hint ok">✓ Admitted hospital &amp; ward entered</div>', unsafe_allow_html=True)

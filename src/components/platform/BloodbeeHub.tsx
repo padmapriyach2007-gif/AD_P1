@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Crosshair,
@@ -108,41 +108,162 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
   const [submittingReq, setSubmittingReq] = useState(false);
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [locSource, setLocSource] = useState<'manual' | 'gps'>('manual');
-  const [locatingFirst, setLocatingFirst] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'detecting' | 'detected' | 'unavailable'>('idle');
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsAddress, setGpsAddress] = useState<string | null>(null);
+
+  const formatStructuredAddress = (
+    addr?: {
+      road?: string;
+      pedestrian?: string;
+      neighbourhood?: string;
+      suburb?: string;
+      quarter?: string;
+      city_district?: string;
+      village?: string;
+      town?: string;
+      city?: string;
+      municipality?: string;
+      state_district?: string;
+      county?: string;
+      state?: string;
+      postcode?: string;
+      country?: string;
+    },
+    displayName?: string,
+  ): string => {
+    if (!addr) return displayName?.trim() || '';
+    const street = addr.road || addr.pedestrian || addr.neighbourhood || '';
+    const loc = addr.suburb || addr.quarter || addr.city_district || '';
+    const townCity = addr.village || addr.town || addr.city || addr.municipality || '';
+    const district = addr.state_district || addr.county || '';
+    const parts: string[] = [];
+    for (const part of [street, loc, townCity, district, addr.state, addr.postcode, addr.country]) {
+      const cleaned = part?.trim();
+      if (cleaned && !parts.includes(cleaned)) parts.push(cleaned);
+    }
+    return parts.join(', ') || displayName?.trim() || '';
+  };
+
+  const reverseGeocodeCoords = async (coords: { lat: number; lng: number }, overwriteWard: boolean) => {
+    try {
+      const r = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=16&addressdetails=1`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = (await r.json()) as {
+        display_name?: string;
+        address?: {
+          road?: string;
+          pedestrian?: string;
+          neighbourhood?: string;
+          suburb?: string;
+          quarter?: string;
+          city_district?: string;
+          village?: string;
+          town?: string;
+          city?: string;
+          municipality?: string;
+          state_district?: string;
+          county?: string;
+          state?: string;
+          postcode?: string;
+          country?: string;
+        };
+      };
+      const formatted = formatStructuredAddress(d.address, d.display_name);
+      if (!formatted) throw new Error('Empty reverse geocode address');
+      setGpsAddress(formatted);
+      setGpsStatus('detected');
+      setGpsError(null);
+      setWardDept((prev) => (overwriteWard || !prev.trim() ? formatted : prev));
+      const detectedCity = d.address?.village || d.address?.town || d.address?.city || d.address?.municipality || '';
+      const detectedLocality = d.address?.suburb || d.address?.neighbourhood || d.address?.quarter || '';
+      if (detectedCity) setCity((prev) => prev || detectedCity);
+      if (detectedLocality) setLocality((prev) => prev || detectedLocality);
+      if (d.address?.state) setStateName((prev) => prev || d.address!.state!);
+      if (d.address?.country) setCountry((prev) => prev || d.address!.country!);
+    } catch {
+      setGpsStatus('detected');
+      setGpsAddress(null);
+      setGpsError(
+        'GPS coordinates captured, but readable address lookup failed. Please type your hospital, ward, or locality manually.',
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rawLat = params.get('lat');
+    const rawLng = params.get('lng');
+    if (rawLat === null && rawLng === null) return;
+
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      if (!rawLat || !rawLng) {
+        setGpsStatus('unavailable');
+        setGpsError('Incomplete URL coordinates: both ?lat=<LAT>&lng=<LNG> are required.');
+        return;
+      }
+      const lat = Number(rawLat);
+      const lng = Number(rawLng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        setGpsStatus('unavailable');
+        setGpsError('Invalid URL coordinates: latitude must be -90..90 and longitude -180..180.');
+        return;
+      }
+      const coords = { lat, lng };
+      setGpsCoords(coords);
+      setLocSource('gps');
+      setGpsStatus('detecting');
+      setGpsError(null);
+      const shouldFill = params.get('gps_fill') === '1';
+      await reverseGeocodeCoords(coords, shouldFill);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleFirstScreenGps = () => {
-    if (!navigator.geolocation) {
-      onNotify('GPS unavailable', 'Browser geolocation is unavailable; enter hospital & ward manually.', 'warning');
+    if (typeof window !== 'undefined' && !window.isSecureContext && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      setGpsStatus('unavailable');
+      setGpsError('Browser geolocation requires HTTPS (or localhost). Enter your hospital or locality manually.');
       return;
     }
-    setLocatingFirst(true);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('unavailable');
+      setGpsError('Your browser does not support geolocation. Please enter your hospital or locality manually.');
+      onNotify('GPS unavailable', 'Browser geolocation is unsupported; enter hospital & ward manually.', 'warning');
+      return;
+    }
+    setGpsStatus('detecting');
+    setGpsError(null);
     navigator.geolocation.getCurrentPosition(
-      async (pos) => {
+      (pos) => {
         const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         setGpsCoords(coords);
         setLocSource('gps');
-        try {
-          const r = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}`,
-            { signal: AbortSignal.timeout(7000) },
-          );
-          if (r.ok) {
-            const d = (await r.json()) as { display_name?: string; address?: { city?: string; state?: string } };
-            if (d.display_name) setWardDept(d.display_name);
-            if (d.address?.city && !city) setCity(d.address.city);
-            if (d.address?.state && !stateName) setStateName(d.address.state);
-          }
-        } catch {
-          setWardDept(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
-        } finally {
-          setLocatingFirst(false);
+        void reverseGeocodeCoords(coords, true);
+      },
+      (err) => {
+        setGpsStatus('unavailable');
+        if (err.code === 1) {
+          setGpsError('Location permission denied. Allow location access in browser settings or enter your address manually.');
+          onNotify('GPS permission denied', 'Allow location access or type your admitted hospital manually.', 'warning');
+        } else if (err.code === 2) {
+          setGpsError('GPS position unavailable. Check device location services or type your address manually.');
+        } else if (err.code === 3) {
+          setGpsError('Location request timed out. Click Retry Location or type your address manually.');
+        } else {
+          setGpsError('Unable to detect location. Enter your admitted hospital and ward manually.');
         }
       },
-      () => {
-        setLocatingFirst(false);
-        onNotify('GPS permission denied', 'Enter your admitted hospital and ward manually.', 'warning');
-      },
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
     );
   };
 
@@ -463,10 +584,10 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
               <label className="ll-field"><span>Admission # (optional)</span><input className="ll-input" placeholder="e.g., ADM-402 / Bed 7" value={admissionNo} onChange={(e) => setAdmissionNo(e.target.value)} /></label>
               <label className="ll-field">
                 <span>Admitted Hospital / Ward <span style={{ color: '#dc2626' }}>*</span></span>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <input
                     className="ll-input"
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, minWidth: 200 }}
                     required
                     placeholder="e.g., Apollo Hospitals, Jubilee Hills — ICU Ward"
                     value={wardDept}
@@ -479,11 +600,39 @@ export function BloodbeeHub({ backendConnected, onNotify }: BloodbeeHubProps) {
                     type="button"
                     className="ll-btn ll-btn-outline"
                     style={{ whiteSpace: 'nowrap' }}
+                    disabled={gpsStatus === 'detecting'}
                     onClick={handleFirstScreenGps}
                   >
-                    <Crosshair size={13} /> {locatingFirst ? 'Locating...' : 'Use Current GPS'}
+                    <Crosshair size={13} />{' '}
+                    {gpsStatus === 'detecting'
+                      ? 'Detecting your location...'
+                      : gpsStatus === 'detected'
+                        ? 'Location detected'
+                        : gpsStatus === 'unavailable'
+                          ? 'Location unavailable'
+                          : 'Use Current GPS'}
                   </button>
+                  {gpsStatus === 'unavailable' && (
+                    <button
+                      type="button"
+                      className="ll-btn ll-btn-outline"
+                      style={{ whiteSpace: 'nowrap' }}
+                      onClick={handleFirstScreenGps}
+                    >
+                      Retry Location
+                    </button>
+                  )}
                 </div>
+                {gpsAddress && (
+                  <small className="ll-muted" style={{ display: 'block', marginTop: 4, color: '#15803d', fontSize: '0.73rem' }}>
+                    Detected address (editable): {gpsAddress}
+                  </small>
+                )}
+                {gpsError && (
+                  <small style={{ display: 'block', marginTop: 4, color: '#b91c1c', fontSize: '0.73rem' }}>
+                    {gpsError}
+                  </small>
+                )}
               </label>
               <label className="ll-field"><span>Doctor&apos;s Name</span><input className="ll-input" placeholder="e.g., Dr. Rao" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} /></label>
               <label className="ll-field"><span>Doctor Contact (optional)</span><input type="tel" className="ll-input" placeholder="Optional" value={doctorPhone} onChange={(e) => setDoctorPhone(e.target.value)} /></label>
