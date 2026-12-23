@@ -1,4 +1,5 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { io } from 'socket.io-client';
 import {
   ArrowLeft,
   Building2,
@@ -490,6 +491,21 @@ export function UnifiedBloodAvailabilitySearch({
     }
   };
 
+  useEffect(() => {
+    if (!backendConnected) return;
+    const socket = io(API_BASE, { transports: ['websocket', 'polling'] });
+    socket.on('inventory:synced', (ev: { lastSyncedAt?: string }) => {
+      if (ev?.lastSyncedAt) setLastSyncedAt(ev.lastSyncedAt);
+      if (activeCoords) {
+        void runUnifiedSearch(activeCoords);
+      }
+    });
+    return () => {
+      socket.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backendConnected, activeCoords]);
+
   const detectGps = () => {
     if (!navigator.geolocation) {
       setLocStatus('GPS unavailable in this browser — enter a hospital, area, city, or PIN code manually.');
@@ -904,7 +920,7 @@ export function UnifiedBloodAvailabilitySearch({
         </div>
         {lastSyncedAt && (
           <span className="ll-muted" style={{ fontSize: '0.74rem' }}>
-            Synced {new Date(lastSyncedAt).toLocaleTimeString()}
+            Last synchronized: {new Date(lastSyncedAt).toLocaleString()}
           </span>
         )}
       </div>

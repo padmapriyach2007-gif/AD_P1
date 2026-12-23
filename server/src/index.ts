@@ -21,6 +21,8 @@ import { createBloodbeeRouter } from './routes/bloodbee.js';
 import { createAvailabilityDashboardRouter } from './routes/availabilityDashboard.js';
 import { bloodAvailabilityModuleRouter } from './routes/bloodAvailabilityModule.js';
 import { createBloodbeePlatformRouter } from './routes/bloodbeePlatform.js';
+import { InventorySyncEngine } from './services/inventorySyncEngine.js';
+import { createInventorySyncRouter } from './routes/inventorySync.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -31,6 +33,8 @@ const io = new SocketIOServer(httpServer, {
     methods: ['GET', 'POST', 'PUT', 'PATCH'],
   },
 });
+
+const inventorySyncEngine = new InventorySyncEngine(io);
 
 io.on('connection', (socket) => {
   socket.on('join:donor', (donorId: string) => {
@@ -90,6 +94,7 @@ app.use('/api/bloodbee', createBloodbeeRouter(io));
 app.use('/api/availability-dashboard', googleProxyLimiter, createAvailabilityDashboardRouter(io));
 app.use('/api/blood-availability', googleProxyLimiter, bloodAvailabilityModuleRouter);
 app.use('/api/v2', googleProxyLimiter, createBloodbeePlatformRouter(io));
+app.use('/api/sync', createInventorySyncRouter(inventorySyncEngine));
 
 app.use(errorHandler);
 
@@ -98,4 +103,5 @@ httpServer.listen(env.port, () => {
   console.log(
     `[bloodlink-server] Google Maps server key: ${hasGoogleMapsServerKey() ? 'CONFIGURED' : 'NOT SET'}`,
   );
+  inventorySyncEngine.start();
 });

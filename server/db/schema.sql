@@ -485,3 +485,53 @@ CREATE TABLE IF NOT EXISTS patient_request_status_history (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pbr_hist_req ON patient_request_status_history (request_id, created_at ASC);
+
+-- ===========================================================================
+-- Automatic Real-Time Blood Inventory Synchronization Tables
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS inventory_sync_sources (
+  source_name TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  sync_interval_minutes INTEGER NOT NULL DEFAULT 10 CHECK (sync_interval_minutes BETWEEN 1 AND 1440),
+  supports_webhooks BOOLEAN NOT NULL DEFAULT FALSE,
+  connection_status TEXT NOT NULL DEFAULT 'unconfigured' CHECK (connection_status IN ('connected','unconfigured','error','rate_limited')),
+  last_sync_started_at TIMESTAMPTZ,
+  last_successful_sync_at TIMESTAMPTZ,
+  last_error TEXT,
+  records_synced_total INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS synchronized_blood_inventory (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_name TEXT NOT NULL,
+  external_bank_id TEXT NOT NULL,
+  blood_bank_id UUID REFERENCES blood_banks(id) ON DELETE SET NULL,
+  bank_name TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT 'Address unavailable',
+  city TEXT,
+  state TEXT,
+  lat DOUBLE PRECISION CHECK (lat IS NULL OR (lat BETWEEN -90 AND 90)),
+  lng DOUBLE PRECISION CHECK (lng IS NULL OR (lng BETWEEN -180 AND 180)),
+  phone TEXT,
+  blood_group TEXT NOT NULL CHECK (blood_group IN ('O+','O-','A+','A-','B+','B-','AB+','AB-')),
+  component_type TEXT NOT NULL,
+  available_units INTEGER CHECK (available_units IS NULL OR available_units >= 0),
+  source_reported_status TEXT NOT NULL DEFAULT 'Available',
+  source_updated_at TIMESTAMPTZ,
+  last_synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  verification_status TEXT NOT NULL DEFAULT 'Verified' CHECK (verification_status IN ('Verified','Stale','Unverified','Unavailable')),
+  conflict_flag BOOLEAN NOT NULL DEFAULT FALSE,
+  conflict_note TEXT,
+  raw_hash TEXT NOT NULL,
+  UNIQUE (source_name, external_bank_id, blood_group, component_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_inv_lookup ON synchronized_blood_inventory (blood_group, component_type, verification_status);
+CREATE INDEX IF NOT EXISTS idx_sync_inv_bank ON synchronized_blood_inventory (bank_name, last_synced_at DESC);
+
+ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS updated_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS unchanged_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS conflict_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE inventory_sync_logs ADD COLUMN IF NOT EXISTS duration_ms INTEGER;

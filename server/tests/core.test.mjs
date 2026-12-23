@@ -28,6 +28,10 @@ import {
   classifyAvailability,
   isStockFresh,
 } from '../dist/services/eraktkosh.js';
+import {
+  classifySyncedAvailability,
+  reconcileSnapshotRecords,
+} from '../dist/services/inventorySyncEngine.js';
 
 test('ABO/Rh compatibility matrix handles all 8 blood groups accurately', () => {
   assert.equal(BLOOD_GROUPS.length, 8);
@@ -239,4 +243,95 @@ test('Component-specific compatibility uses reverse ABO rules for Plasma/FFP and
   assert.equal(BLOODBEE_REQUEST_STATUSES.length, 8);
   assert.ok(generateBloodbeeCode('BB-REQ').startsWith('BB-REQ-'));
   assert.ok(generateBloodbeeCode('BB-DNR').startsWith('BB-DNR-'));
+});
+
+test('Automatic inventory sync replaces snapshots authoritatively, skips unchanged, and flags multi-source conflicts', () => {
+  const t1 = '2026-12-23T10:00:00Z';
+  const t2 = '2026-12-23T10:15:00Z';
+  const base = {
+    sourceName: 'eraktkosh',
+    externalBankId: 'bank-101',
+    bankName: 'City Central Blood Bank',
+    address: 'Main Rd',
+    city: 'Guntur',
+    state: 'Andhra Pradesh',
+    lat: 16.3,
+    lng: 80.4,
+    phone: '0863-2222222',
+    componentType: 'PRBC',
+    sourceReportedStatus: 'Available',
+    sourceUpdatedAt: t1,
+    verified: true,
+  };
+
+  // Step 1: Initial official snapshot (A+ 12, B+ 8, O+ 15)
+  const initialMap = new Map();
+  const r1 = reconcileSnapshotRecords(
+    initialMap,
+    [
+      { ...base, bloodGroup: 'A+', availableUnits: 12 },
+      { ...base, bloodGroup: 'B+', availableUnits: 8 },
+      { ...base, bloodGroup: 'O+', availableUnits: 15 },
+    ],
+    120,
+    t1,
+  );
+  assert.equal(r1.updatedCount, 3);
+  assert.equal(r1.unchangedCount, 0);
+
+  // Build existing DB map from r1
+  for (const rec of r1.recordsToUpsert) {
+    initialMap.set(
+      `${rec.sourceName}:${rec.externalBankId}:${rec.bloodGroup}:${rec.componentType}`,
+      { rawHash: rec.rawHash, availableUnits: rec.availableUnits, sourceName: rec.sourceName, bankName: rec.bankName },
+    );
+  }
+
+  // Step 2: Identical re-sync skips all 3 records
+  const rUnchanged = reconcileSnapshotRecords(
+    initialMap,
+    [
+      { ...base, bloodGroup: 'A+', availableUnits: 12 },
+      { ...base, bloodGroup: 'B+', availableUnits: 8 },
+      { ...base, bloodGroup: 'O+', availableUnits: 15 },
+    ],
+    120,
+    t2,
+  );
+  assert.equal(rUnchanged.updatedCount, 0);
+  assert.equal(rUnchanged.unchangedCount, 3);
+
+  // Step 3: Official bank updates (A+ 9, B+ 11, O+ 6) -> MUST replace, never add!
+  const r2 = reconcileSnapshotRecords(
+    initialMap,
+    [
+      { ...base, bloodGroup: 'A+', availableUnits: 9, sourceUpdatedAt: t2 },
+      { ...base, bloodGroup: 'B+', availableUnits: 11, sourceUpdatedAt: t2 },
+      { ...base, bloodGroup: 'O+', availableUnits: 6, sourceUpdatedAt: t2 },
+    ],
+    120,
+    t2,
+  );
+  assert.equal(r2.updatedCount, 3);
+  assert.equal(r2.recordsToUpsert.find((x) => x.bloodGroup === 'A+')?.availableUnits, 9);
+  assert.equal(r2.recordsToUpsert.find((x) => x.bloodGroup === 'B+')?.availableUnits, 11);
+  assert.equal(r2.recordsToUpsert.find((x) => x.bloodGroup === 'O+')?.availableUnits, 6);
+
+  // Step 4: Multi-source conflict (state_portal reports 4 for A+ vs eraktkosh 12) -> flags conflict
+  const rConflict = reconcileSnapshotRecords(
+    initialMap,
+    [{ ...base, sourceName: 'state_portal', externalBankId: 'sp-1', bloodGroup: 'A+', availableUnits: 4, sourceUpdatedAt: t2 }],
+    120,
+    t2,
+  );
+  assert.equal(rConflict.conflictCount, 1);
+  assert.equal(rConflict.recordsToUpsert[0].conflictFlag, true);
+
+  // Step 5: Availability safety labels never show green Available for stale or unverified
+  const nowMs = Date.parse(t2);
+  assert.equal(classifySyncedAvailability(9, 'Verified', t2, 120, nowMs), 'Available');
+  assert.equal(classifySyncedAvailability(3, 'Verified', t2, 120, nowMs), 'Limited Stock');
+  assert.equal(classifySyncedAvailability(0, 'Verified', t2, 120, nowMs), 'Out of Stock');
+  assert.equal(classifySyncedAvailability(10, 'Stale', '2026-12-23T01:00:00Z', 120, nowMs), 'Availability Unverified');
+  assert.equal(classifySyncedAvailability(null, 'Unavailable', null, 120, nowMs), 'Data Temporarily Unavailable');
 });

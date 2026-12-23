@@ -37,6 +37,7 @@ import { t } from '../../services/i18n';
 import { QrBadge } from './QrBadge';
 import { StockBarChart, TrendLineChart } from './AnalyticsCharts';
 import { VoiceRequestPanel } from './VoiceRequestPanel';
+import { SyncMonitorPanel } from './SyncMonitorPanel';
 
 interface RoleWorkspaceViewProps {
   currentUser: AuthUser;
@@ -608,6 +609,8 @@ export function RoleWorkspaceView(props: RoleWorkspaceViewProps) {
               </div>
             </div>
           </div>
+
+          <SyncMonitorPanel currentUser={props.currentUser} />
 
           <div className="ll-card">
             <h3 className="ll-card-title" style={{ marginBottom: 10 }}>

@@ -3585,9 +3585,18 @@ def _render_unified_availability_section(
     # Main "Find Available Blood Near You" Search Card
     with st.container(border=True):
         st.markdown("### Find Available Blood Near You")
+        sync_ts = (st.session_state.get("uba_results_bundle") or {}).get("lastSyncedAt")
+        if not sync_ts and API_BASE_URL:
+            try:
+                sr = requests.get(f"{API_BASE_URL}/api/sync/status", timeout=4)
+                if sr.ok:
+                    sync_ts = ((_safe_json(sr) or {}).get("stats") or {}).get("lastSyncedAt")
+            except Exception:
+                pass
         st.caption(
             f"Unified search across verified hospitals with blood inventory and licensed blood banks for "
             f"**{bg} · {comp} ({units} unit(s))** — Patient: **{patient_name}** ({emergency_level})."
+            + (f" · **Last synchronized:** `{sync_ts}`" if sync_ts else " · **Last synchronized:** Awaiting authorized source sync")
         )
 
         # Check URL query params for GPS coordinates shared from browser
