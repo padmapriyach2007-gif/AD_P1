@@ -2356,7 +2356,7 @@ def _fetch_bam_results(
         "Latest Update": "latest",
         "Name (A–Z)": "name",
     }
-    sync_ts = datetime.now(timezone.utc).isoformat()
+    sync_ts = dt.datetime.now(dt.timezone.utc).isoformat()
     if API_BASE_URL:
         try:
             r = requests.post(
@@ -2555,7 +2555,7 @@ def _render_bam_table_module() -> None:
                     st.session_state.bam_centres = rows
                     st.session_state.bam_limitation = lim_note
                     st.session_state.bam_last_sync = sync_ts
-                    st.session_state.bam_ui_refreshed = datetime.now(timezone.utc).isoformat()
+                    st.session_state.bam_ui_refreshed = dt.datetime.now(dt.timezone.utc).isoformat()
                 st.session_state.bam_searched = True
                 st.session_state.bam_page = 1
                 st.rerun()
@@ -2608,7 +2608,7 @@ def _render_bam_table_module() -> None:
             st.session_state.bam_centres = rows
             st.session_state.bam_limitation = lim_note
             st.session_state.bam_last_sync = sync_ts
-            st.session_state.bam_ui_refreshed = datetime.now(timezone.utc).isoformat()
+            st.session_state.bam_ui_refreshed = dt.datetime.now(dt.timezone.utc).isoformat()
         st.rerun()
 
     if not filtered_rows:
