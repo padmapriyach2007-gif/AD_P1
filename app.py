@@ -6054,11 +6054,40 @@ def render_donor_page() -> None:
         with st.container(border=True):
             st.markdown("#### 1. Mandatory Donor Details")
             avail = st.toggle("Availability Status: Available for Emergency Matching", value=bool(dp.get("availableForEmergency", True)), key="dnr_avail_toggle")
-            c1, c2 = st.columns(2)
-            full_name = c1.text_input("Full Name *", value=dp.get("fullName", ""), placeholder="e.g., Rahul Verma", key="dnr_full_name")
-            current_bg = dp.get("bloodGroup", "O+")
-            bg_index = BLOOD_GROUPS.index(current_bg) if current_bg in BLOOD_GROUPS else 0
-            bg = c2.selectbox("Blood Group *", BLOOD_GROUPS, index=bg_index, key="dnr_bg")
+            full_name = st.text_input("Full Name *", value=dp.get("fullName", ""), placeholder="e.g., Rahul Verma", key="dnr_full_name")
+
+            if "dnr_selected_bg" not in st.session_state:
+                st.session_state.dnr_selected_bg = dp.get("bloodGroup", "O+") if dp.get("bloodGroup", "O+") in BLOOD_GROUPS else "O+"
+            bg = str(st.session_state.dnr_selected_bg)
+
+            st.markdown("**Select Your Blood Group \\*** (click a blood bag card)")
+            bag_order = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+            for row_start in (0, 4):
+                b_cols = st.columns(4)
+                for c_idx, g in enumerate(bag_order[row_start : row_start + 4]):
+                    is_sel = bg == g
+                    is_neg = g.endswith("-")
+                    rh_txt = "RH-NEGATIVE" if is_neg else "RH-POSITIVE"
+                    rh_bg = "#eff6ff" if is_neg else "#fef2f2"
+                    rh_fg = "#1e40af" if is_neg else "#991b1b"
+                    card_bg = "linear-gradient(160deg, #fff1f2 0%, #ffe4e6 100%)" if is_sel else "#ffffff"
+                    card_border = "2px solid #C8102E" if is_sel else "1px solid #f1d4d8"
+                    with b_cols[c_idx]:
+                        st.markdown(
+                            f'<div style="text-align:center;padding:10px 6px 6px;border-radius:14px;background:{card_bg};border:{card_border};margin-bottom:6px;">'
+                            f'{_blood_bag_svg(g, is_plasma=False, width=62, suffix=f"dnr-{g}")}'
+                            f'<div style="margin-top:4px;"><span style="font-size:0.62rem;font-weight:800;padding:2px 7px;border-radius:999px;background:{rh_bg};color:{rh_fg};">{rh_txt}</span></div>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+                        if st.button(
+                            f"✓ {g}" if is_sel else g,
+                            key=f"dnr_bg_card_{g}",
+                            type="primary" if is_sel else "secondary",
+                            use_container_width=True,
+                        ):
+                            st.session_state.dnr_selected_bg = g
+                            st.rerun()
 
             c3, c4 = st.columns(2)
             age = c3.number_input("Age (years) *", min_value=16, max_value=80, value=int(dp.get("age") or 25), key="dnr_age")

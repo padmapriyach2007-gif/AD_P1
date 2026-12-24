@@ -12,6 +12,7 @@ import {
 import type { BloodGroup } from '../../types/bloodlink';
 import { ALL_BLOOD_GROUPS, getCompatibleDonorGroupsForComponent } from '../../services/compatibility';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { BloodBagSvg } from './BloodCompatibilityGuide';
 import '../../styles/donorTab.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -508,19 +509,69 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
 
         {/* 1. Mandatory Details */}
         <div className="ll-field-label">1. Mandatory Donor Details</div>
+        <div className="ll-field" style={{ marginBottom: 8 }}>
+          <span>Select Your Blood Group <span style={{ color: '#dc2626' }}>*</span></span>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))',
+              gap: 10,
+              marginTop: 6,
+            }}
+          >
+            {ALL_BLOOD_GROUPS.map((g) => {
+              const selected = bloodGroup === g;
+              const isNeg = g.endsWith('-');
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setBloodGroup(g)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '10px 8px',
+                    borderRadius: 14,
+                    cursor: 'pointer',
+                    background: selected
+                      ? 'linear-gradient(160deg, #fff1f2 0%, #ffe4e6 100%)'
+                      : '#ffffff',
+                    border: selected ? '2px solid #C8102E' : '1px solid #f1d4d8',
+                    boxShadow: selected
+                      ? '0 8px 20px rgba(200, 16, 46, 0.16)'
+                      : '0 2px 8px rgba(15, 23, 42, 0.04)',
+                    transition: 'all 180ms ease',
+                  }}
+                >
+                  <BloodBagSvg group={g} size={62} />
+                  <span
+                    style={{
+                      fontSize: '0.62rem',
+                      fontWeight: 800,
+                      padding: '2px 7px',
+                      borderRadius: 999,
+                      background: isNeg ? '#eff6ff' : '#fef2f2',
+                      color: isNeg ? '#1e40af' : '#991b1b',
+                      border: `1px solid ${isNeg ? '#bfdbfe' : '#fecaca'}`,
+                    }}
+                  >
+                    {isNeg ? 'RH-NEGATIVE' : 'RH-POSITIVE'}
+                  </span>
+                  <strong style={{ fontSize: '0.88rem', color: selected ? '#C8102E' : '#252B36' }}>
+                    {selected ? `✓ ${g}` : g}
+                  </strong>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="ll-form-grid">
           <label className="ll-field">
             <span>Full Name <span style={{ color: '#dc2626' }}>*</span></span>
             <input className="ll-input" required placeholder="e.g., Rahul Verma" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-          </label>
-
-          <label className="ll-field">
-            <span>Blood Group <span style={{ color: '#dc2626' }}>*</span></span>
-            <select className="ll-input" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value as BloodGroup)}>
-              {ALL_BLOOD_GROUPS.map((g) => (
-                <option key={g} value={g}>{g}</option>
-              ))}
-            </select>
           </label>
 
           <label className="ll-field">

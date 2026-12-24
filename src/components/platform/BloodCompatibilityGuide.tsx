@@ -10,7 +10,7 @@ import {
 
 type GuideTab = 'rbc' | 'plasma' | 'whole';
 
-function BloodBagSvg({
+export function BloodBagSvg({
   group,
   isPlasma = false,
   size = 96,
