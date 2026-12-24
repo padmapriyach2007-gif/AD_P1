@@ -3427,11 +3427,6 @@ def _render_compatibility_guide_visual(selected_default: str) -> None:
         f'</div></div></div>',
         unsafe_allow_html=True,
     )
-    st.warning(
-        "**Medical Disclaimer:** Red blood cell, plasma, and whole blood compatibility rules differ. "
-        "Final transfusion compatibility must always be confirmed by qualified hospital personnel through "
-        "laboratory blood grouping, antibody screening, and crossmatching."
-    )
 
 
 def _is_excluded_non_blood_facility(name: str) -> bool:

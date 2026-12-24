@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, Info, ShieldAlert } from 'lucide-react';
+import { BookOpen, Info } from 'lucide-react';
 import type { BloodGroup } from '../../types/bloodlink';
 import {
   ALL_BLOOD_GROUPS,
@@ -259,11 +259,6 @@ export function BloodCompatibilityGuide() {
             <strong>Whole Blood Consideration:</strong> Whole blood contains <em>both</em> red blood cells and donor plasma antibodies, so its compatibility is stricter than packed red blood cells (PRBC) alone. ABO-identical whole blood is strongly preferred except in clinician-approved emergencies.
           </div>
         </div>
-      </div>
-
-      <div className="cg-disclaimer">
-        <ShieldAlert size={15} style={{ verticalAlign: '-3px', marginRight: 6 }} />
-        <strong>Medical Disclaimer:</strong> Red blood cell, plasma, and whole blood compatibility rules differ. The charts above provide educational reference only. <strong>Final transfusion compatibility must always be confirmed by qualified hospital personnel through laboratory blood grouping, antibody screening, and crossmatching.</strong>
       </div>
     </div>
   );
