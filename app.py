@@ -6217,12 +6217,14 @@ def render_donor_page() -> None:
                     "(or FAST2SMS_API_KEY / MSG91_AUTH_KEY) in Streamlit Secrets to send real SMS OTPs.",
                 )
 
-            p1, p2, p3, p4 = st.columns([1.45, 0.85, 0.95, 0.85], vertical_alignment="bottom")
+            p1, p2, p3, p4 = st.columns([1.45, 0.95, 0.85, 0.85], vertical_alignment="bottom")
             phone = p1.text_input("Mobile Number (OTP Verified) *", value=dp.get("phone", ""), placeholder="+91 98765 43210", key="dnr_phone")
             if st.session_state.get("dnr_phone_verified_num") != _normalize_e164(phone) and st.session_state.get("dnr_phone_verified"):
                 st.session_state.dnr_phone_verified = False
 
-            if p2.button("Send OTP", key="dnr_send_otp", type="primary", use_container_width=True):
+            otp_code = p2.text_input("OTP Code", max_chars=6, placeholder="6 digits", key="dnr_otp_code")
+
+            if p3.button("Send OTP", key="dnr_send_otp", type="primary", use_container_width=True):
                 if len("".join(ch for ch in phone if ch.isdigit())) < 6:
                     st.warning("Enter a valid mobile number first.")
                 elif API_BASE_URL:
@@ -6257,7 +6259,6 @@ def render_donor_page() -> None:
                     else:
                         st.warning(sms_msg)
 
-            otp_code = p3.text_input("OTP Code", max_chars=6, placeholder="6 digits", key="dnr_otp_code")
             if p4.button("Verify OTP", key="dnr_verify_otp", use_container_width=True, disabled=not otp_code.strip()):
                 if API_BASE_URL:
                     try:
