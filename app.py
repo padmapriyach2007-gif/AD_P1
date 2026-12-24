@@ -5995,23 +5995,29 @@ def render_donor_page() -> None:
             background-color: #C8102E !important;
             border-color: #C8102E !important;
         }
-        .dnr-creative-hero {
+        .block-container .dnr-creative-hero {
             border-radius: 20px;
             padding: 20px 24px;
             margin-bottom: 14px;
-            color: #ffffff;
+            color: #FFFFFF !important;
             background: radial-gradient(circle at 88% 20%, rgba(255, 107, 120, 0.30), transparent 45%),
                         linear-gradient(135deg, #9f0e25 0%, #C8102E 55%, #E63950 100%);
             border: 1px solid rgba(255, 255, 255, 0.24);
             box-shadow: 0 12px 30px rgba(181, 18, 42, 0.22);
         }
-        .dnr-creative-hero h2 { margin: 8px 0 4px; color: #ffffff !important; font-weight: 800; }
-        .dnr-creative-hero p { margin: 0; color: #ffe4e6 !important; font-size: 0.9rem; }
-        .dnr-bg-pill {
+        .block-container .dnr-creative-hero h2,
+        .block-container .dnr-creative-hero p,
+        .block-container .dnr-creative-hero span,
+        .block-container .dnr-bg-pill {
+            color: #FFFFFF !important;
+        }
+        .block-container .dnr-creative-hero h2 { margin: 8px 0 4px; font-weight: 800; }
+        .block-container .dnr-creative-hero p { margin: 0; font-size: 0.9rem; opacity: 0.95; }
+        .block-container .dnr-bg-pill {
             display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px;
             border-radius: 999px; background: rgba(255, 255, 255, 0.16);
             border: 1px solid rgba(255, 255, 255, 0.32); font-size: 0.72rem;
-            font-weight: 700; letter-spacing: 0.06em; color: #ffffff;
+            font-weight: 700; letter-spacing: 0.06em;
         }
         .dnr-elig-chip {
             display: inline-block; padding: 4px 12px; border-radius: 999px;
