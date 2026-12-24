@@ -1834,6 +1834,432 @@ def build_folium_map(
     return m
 
 
+def render_live_navigation_map(
+    center: tuple[float, float] | None,
+    destination: dict[str, Any],
+    nearby_facilities: list[dict[str, Any]] | None = None,
+    donors: list[dict[str, Any]] | None = None,
+    emergency_requests: list[dict[str, Any]] | None = None,
+    route_bundle: dict[str, Any] | None = None,
+    travel_mode: str = "driving",
+    map_view: str = "Real World Satellite",
+    height: int = 540,
+) -> None:
+    """Render an interactive JS Leaflet live-GPS & turn-by-turn navigation component."""
+    if components is None:
+        fmap = build_folium_map(
+            center,
+            [destination] + (nearby_facilities or []),
+            donors=donors,
+            emergency_requests=emergency_requests,
+            route_bundle=route_bundle,
+            map_view=map_view,
+        )
+        st_folium(fmap, key=f"nav_fb_{destination.get('id','dest')}", height=height, use_container_width=True, returned_objects=[])
+        return
+
+    payload = {
+        "origin": {"lat": float(center[0]), "lng": float(center[1])} if center and _is_valid_coord(center[0], center[1]) else None,
+        "destination": destination,
+        "nearbyFacilities": [f for f in (nearby_facilities or []) if _is_valid_coord((f.get("coords") or {}).get("lat"), (f.get("coords") or {}).get("lng"))][:30],
+        "donors": (donors or [])[:30],
+        "emergencyRequests": [r for r in (emergency_requests or []) if _is_valid_coord(r.get("lat"), r.get("lng"))][:20],
+        "routeBundle": route_bundle,
+        "travelMode": "walking" if travel_mode == "walking" else "driving",
+        "initialMapView": "street" if map_view != "Real World Satellite" else "satellite",
+    }
+    payload_json = json.dumps(payload).replace("</", "<\\/")
+
+    html_doc = f"""
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <style>
+        * {{ box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }}
+        html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; }}
+        #nav-wrap {{ position: relative; width: 100%; height: {height}px; border-radius: 16px; overflow: hidden; border: 1.5px solid #fecaca; }}
+        #map {{ width: 100%; height: 100%; }}
+        .bb-top-bar {{
+          position: absolute; top: 12px; left: 12px; right: 60px; z-index: 900;
+          display: none; align-items: center; justify-content: space-between; gap: 10px;
+          background: linear-gradient(135deg, #991b1b 0%, #dc2626 100%);
+          color: #fff; padding: 10px 14px; border-radius: 14px;
+          box-shadow: 0 10px 26px rgba(15, 23, 42, 0.35);
+        }}
+        .bb-top-bar.active {{ display: flex; }}
+        .bb-turn-main {{ font-weight: 800; font-size: 14px; line-height: 1.25; }}
+        .bb-turn-sub {{ font-size: 11px; color: #fee2e2; margin-top: 2px; }}
+        .bb-fab-col {{
+          position: absolute; top: 12px; right: 12px; z-index: 900;
+          display: flex; flex-direction: column; gap: 7px;
+        }}
+        .bb-fab {{
+          width: 38px; height: 38px; border-radius: 11px; border: 1px solid #fecaca;
+          background: rgba(255, 255, 255, 0.95); color: #7f1d1d; font-size: 15px; font-weight: 800;
+          cursor: pointer; display: flex; align-items: center; justify-content: center;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+        }}
+        .bb-fab:hover {{ background: #fff1f2; }}
+        .bb-toast {{
+          position: absolute; top: 72px; left: 50%; transform: translateX(-50%); z-index: 950;
+          background: rgba(15, 23, 42, 0.9); color: #fff; padding: 7px 14px; border-radius: 999px;
+          font-size: 12px; font-weight: 700; display: none; white-space: nowrap;
+        }}
+        .bb-bottom-card {{
+          position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 900;
+          background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(10px);
+          border: 1.5px solid #fecaca; border-radius: 16px; padding: 11px 14px;
+          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.28);
+          display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+        }}
+        .bb-stat-title {{ font-size: 15px; font-weight: 800; color: #17243a; }}
+        .bb-stat-sub {{ font-size: 11.5px; color: #475569; margin-top: 2px; }}
+        .bb-btn-row {{ display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }}
+        .bb-btn-nav {{
+          border: none; border-radius: 11px; padding: 9px 15px; font-size: 12.5px; font-weight: 800;
+          cursor: pointer; color: #fff; background: linear-gradient(135deg, #e63950, #b5122a);
+          box-shadow: 0 6px 16px rgba(181, 18, 42, 0.28);
+        }}
+        .bb-btn-nav.stop {{ background: #1e293b; }}
+        .bb-btn-sec {{
+          border: 1px solid #f3a6b2; border-radius: 11px; padding: 8px 11px; font-size: 12px;
+          font-weight: 700; cursor: pointer; background: #fff1f2; color: #9f0e25;
+        }}
+        .bb-btn-sec.on {{ background: #991b1b; color: #fff; border-color: #991b1b; }}
+      </style>
+    </head>
+    <body>
+      <div id="nav-wrap">
+        <div id="map"></div>
+        <div id="top-turn" class="bb-top-bar">
+          <div>
+            <div id="turn-text" class="bb-turn-main">Ready to navigate</div>
+            <div id="turn-sub" class="bb-turn-sub">Follow road instructions</div>
+          </div>
+          <button id="voice-btn" class="bb-btn-sec" type="button" onclick="toggleVoice()">🔊 Voice: OFF</button>
+        </div>
+        <div id="toast" class="bb-toast"></div>
+        <div class="bb-fab-col">
+          <button class="bb-fab" type="button" title="Zoom In" onclick="map.zoomIn()">+</button>
+          <button class="bb-fab" type="button" title="Zoom Out" onclick="map.zoomOut()">−</button>
+          <button class="bb-fab" type="button" title="My Location / Live GPS" onclick="centerOnGps()">📍</button>
+          <button class="bb-fab" type="button" title="Recenter Route" onclick="recenterRoute()">🎯</button>
+          <button id="layer-btn" class="bb-fab" type="button" title="Switch Satellite / Street" onclick="toggleLayer()">🛰️</button>
+          <button class="bb-fab" type="button" title="Fullscreen" onclick="toggleFullscreen()">⛶</button>
+        </div>
+        <div class="bb-bottom-card">
+          <div>
+            <div id="journey-main" class="bb-stat-title">Calculating route...</div>
+            <div id="journey-sub" class="bb-stat-sub">GPS initializing...</div>
+          </div>
+          <div class="bb-btn-row">
+            <button id="nav-toggle-btn" class="bb-btn-nav" type="button" onclick="toggleNavigation()">▶ START NAVIGATION</button>
+          </div>
+        </div>
+      </div>
+
+      <script>
+        const DATA = {payload_json};
+        const dest = DATA.destination;
+        const destCoords = [dest.coords.lat, dest.coords.lng];
+        let originCoords = DATA.origin ? [DATA.origin.lat, DATA.origin.lng] : null;
+        let currentPos = originCoords;
+        let mapMode = DATA.initialMapView;
+        let isNavigating = false;
+        let voiceEnabled = false;
+        let followCamera = true;
+        let lastSpokenStep = '';
+        let watchId = null;
+        let offRouteCount = 0;
+        let lastRerouteTs = 0;
+        let activeRoutes = (DATA.routeBundle && DATA.routeBundle.routes) ? DATA.routeBundle.routes : [];
+        let selectedRouteIdx = (DATA.routeBundle && typeof DATA.routeBundle.shortestIndex === 'number') ? DATA.routeBundle.shortestIndex : 0;
+
+        const map = L.map('map', {{ zoomControl: false }}).setView(originCoords || destCoords, 15);
+        const satLayer = L.layerGroup([
+          L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{{z}}/{{y}}/{{x}}', {{ maxZoom: 19, attribution: 'Esri' }}),
+          L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{{z}}/{{y}}/{{x}}', {{ maxZoom: 19 }}),
+          L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{{z}}/{{y}}/{{x}}', {{ maxZoom: 19 }})
+        ]);
+        const streetLayer = L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{ maxZoom: 19, attribution: 'OpenStreetMap' }});
+        if (mapMode === 'satellite') satLayer.addTo(map); else streetLayer.addTo(map);
+
+        map.on('dragstart', () => {{ if (isNavigating) followCamera = false; }});
+
+        // Destination Marker
+        const destIcon = L.divIcon({{
+          html: '<div style="width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#dc2626;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;"><span style="transform:rotate(45deg);color:#fff;font-weight:800;font-size:14px;">+</span></div>',
+          iconSize: [30, 30], iconAnchor: [15, 30]
+        }});
+        L.marker(destCoords, {{ icon: destIcon }}).addTo(map).bindPopup('<b>' + dest.name + '</b><br/>' + (dest.address || ''));
+
+        // Nearby hospitals, blood banks, donors, emergency markers
+        (DATA.nearbyFacilities || []).forEach((f) => {{
+          if (!f.coords || f.id === dest.id) return;
+          const isH = f.kind === 'hospital';
+          const ic = L.divIcon({{
+            html: isH
+              ? '<div style="width:22px;height:22px;border-radius:6px;background:#1d6fe2;border:2px solid #fff;color:#fff;font-weight:800;font-size:11px;display:flex;align-items:center;justify-content:center;">H</div>'
+              : '<div style="width:22px;height:22px;border-radius:50%;background:#b91c1c;border:2px solid #fff;color:#fff;font-weight:800;font-size:11px;display:flex;align-items:center;justify-content:center;">B</div>',
+            iconSize: [22, 22], iconAnchor: [11, 11]
+          }});
+          L.marker([f.coords.lat, f.coords.lng], {{ icon: ic }}).addTo(map).bindPopup('<b>' + f.name + '</b><br/>' + (f.address || ''));
+        }});
+
+        (DATA.donors || []).forEach((d) => {{
+          if (!d.approximateCoords) return;
+          const pt = [d.approximateCoords.lat, d.approximateCoords.lng];
+          L.circle(pt, {{ radius: d.approxRadiusMeters || 1200, color: '#16a34a', weight: 1, fillOpacity: 0.12 }}).addTo(map);
+          L.circleMarker(pt, {{ radius: 6, color: '#fff', weight: 2, fillColor: '#16a34a', fillOpacity: 1 }}).addTo(map).bindPopup('Opt-in Donor (' + (d.bloodGroup || '') + ')');
+        }});
+
+        (DATA.emergencyRequests || []).forEach((r) => {{
+          L.circleMarker([r.lat, r.lng], {{ radius: 7, color: '#fff', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }}).addTo(map).bindPopup('Emergency: ' + (r.bloodGroup || '') + ' at ' + (r.hospitalName || ''));
+        }});
+
+        let gpsMarker = null;
+        let gpsAccuracyCircle = null;
+        const routeLayerGroup = L.layerGroup().addTo(map);
+
+        function showToast(msg) {{
+          const el = document.getElementById('toast');
+          el.textContent = msg;
+          el.style.display = 'block';
+          setTimeout(() => {{ el.style.display = 'none'; }}, 3600);
+        }}
+
+        function haversineM(a, b) {{
+          const R = 6371000;
+          const dLat = (b[0] - a[0]) * Math.PI / 180;
+          const dLng = (b[1] - a[1]) * Math.PI / 180;
+          const s = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * Math.PI / 180) * Math.cos(b[0] * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+          return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+        }}
+
+        function minDistToRouteM(pt, coords) {{
+          let min = Infinity;
+          for (let i = 0; i < coords.length; i++) {{
+            const d = haversineM(pt, coords[i]);
+            if (d < min) min = d;
+          }}
+          return min;
+        }}
+
+        function updateGpsMarker(lat, lng, acc, heading) {{
+          const pt = [lat, lng];
+          if (currentPos && haversineM(currentPos, pt) < 3) return;
+          currentPos = pt;
+          const arrow = (typeof heading === 'number' && !isNaN(heading))
+            ? 'transform:rotate(' + heading + 'deg);'
+            : '';
+          const gpsHtml = '<div style="width:20px;height:20px;border-radius:50%;background:#1d6fe2;border:3px solid #fff;box-shadow:0 0 0 7px rgba(29,111,226,0.28);' + arrow + '"></div>';
+          const icon = L.divIcon({{ html: gpsHtml, iconSize: [20, 20], iconAnchor: [10, 10] }});
+          if (!gpsMarker) {{
+            gpsMarker = L.marker(pt, {{ icon }}).addTo(map);
+          }} else {{
+            gpsMarker.setLatLng(pt);
+            gpsMarker.setIcon(icon);
+          }}
+          if (!gpsAccuracyCircle) {{
+            gpsAccuracyCircle = L.circle(pt, {{ radius: acc || 25, color: '#1d6fe2', weight: 1, fillOpacity: 0.12 }}).addTo(map);
+          }} else {{
+            gpsAccuracyCircle.setLatLng(pt);
+            if (acc) gpsAccuracyCircle.setRadius(acc);
+          }}
+          if (isNavigating && followCamera) {{
+            map.panTo(pt, {{ animate: true, duration: 0.6 }});
+          }}
+          checkDeviationAndProgress(pt);
+        }}
+
+        function renderRoutes() {{
+          routeLayerGroup.clearLayers();
+          if (!activeRoutes.length) {{
+            document.getElementById('journey-main').textContent = 'Road route unavailable — check GPS or destination';
+            return;
+          }}
+          activeRoutes.forEach((rt, i) => {{
+            if (!rt.coordinates || rt.coordinates.length < 2) return;
+            const isSel = i === selectedRouteIdx;
+            const line = L.polyline(rt.coordinates, {{
+              color: isSel ? '#dc2626' : '#2563eb',
+              weight: isSel ? 6 : 4,
+              opacity: isSel ? 0.94 : 0.55,
+              dashArray: isSel ? null : '8 6'
+            }}).addTo(routeLayerGroup);
+            line.on('click', () => {{
+              selectedRouteIdx = i;
+              renderRoutes();
+            }});
+          }});
+          const sel = activeRoutes[selectedRouteIdx] || activeRoutes[0];
+          const mins = Math.max(1, Math.round((sel.durationSeconds || 0) / 60));
+          const modeIcon = DATA.travelMode === 'walking' ? '🚶 Walking' : '🚗 Driving';
+          document.getElementById('journey-main').textContent = sel.distanceKm.toFixed(2) + ' km · ' + mins + ' min (' + modeIcon + ')';
+          const etaDate = new Date(Date.now() + mins * 60000);
+          document.getElementById('journey-sub').textContent = 'ETA ' + etaDate.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit' }}) + ' · ' + dest.name;
+          const nextStep = (sel.steps && sel.steps.length) ? sel.steps[0] : ('Head toward ' + dest.name);
+          document.getElementById('turn-text').textContent = nextStep;
+          document.getElementById('turn-sub').textContent = sel.distanceKm.toFixed(2) + ' km remaining · ' + mins + ' min';
+          if (isNavigating && voiceEnabled && nextStep !== lastSpokenStep && 'speechSynthesis' in window) {{
+            lastSpokenStep = nextStep;
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(nextStep));
+          }}
+        }}
+
+        async function fetchLiveRoute(startPt, notifyReroute) {{
+          try {{
+            const isWalk = DATA.travelMode === 'walking';
+            const prof = isWalk ? 'foot' : 'driving';
+            const base = isWalk ? 'https://routing.openstreetmap.de/routed-foot' : 'https://router.project-osrm.org';
+            const url = base + '/route/v1/' + prof + '/' + startPt[1].toFixed(6) + ',' + startPt[0].toFixed(6) + ';' + destCoords[1].toFixed(6) + ',' + destCoords[0].toFixed(6) + '?overview=full&geometries=geojson&alternatives=true&steps=true&continue_straight=true';
+            const r = await fetch(url);
+            const d = await r.json();
+            if (!d.routes || !d.routes.length) return;
+            activeRoutes = d.routes.map((rt, idx) => {{
+              const distKm = (rt.distance || 0) / 1000;
+              let durSec = rt.duration || 0;
+              if (isWalk && distKm > 0 && (durSec <= 0 || distKm / (durSec / 3600) > 6.5)) {{
+                durSec = (distKm / 4.8) * 3600;
+              }}
+              const steps = [];
+              (rt.legs || []).forEach((leg) => (leg.steps || []).forEach((s) => {{
+                const act = ((s.maneuver && s.maneuver.type) ? s.maneuver.type.replace(/_/g, ' ') : 'Continue') + ' ' + ((s.maneuver && s.maneuver.modifier) || '');
+                const rd = s.name ? (' onto ' + s.name) : '';
+                steps.push(act.trim() + rd + ' (' + Math.round(s.distance || 0) + ' m)');
+              }}));
+              return {{
+                index: idx,
+                distanceKm: distKm,
+                durationSeconds: durSec,
+                coordinates: (rt.geometry && rt.geometry.coordinates ? rt.geometry.coordinates : []).map((c) => [c[1], c[0]]),
+                steps: steps.slice(0, 18)
+              }};
+            }});
+            selectedRouteIdx = 0;
+            renderRoutes();
+            if (notifyReroute) showToast('Rerouted along updated road path');
+          }} catch (e) {{
+            // Preserve last valid route on temporary network failure
+          }}
+        }}
+
+        function checkDeviationAndProgress(pt) {{
+          const sel = activeRoutes[selectedRouteIdx];
+          if (!sel || !sel.coordinates || sel.coordinates.length < 2) return;
+          const devM = minDistToRouteM(pt, sel.coordinates);
+          if (isNavigating && devM > 65) {{
+            offRouteCount += 1;
+            const now = Date.now();
+            if (offRouteCount >= 2 && now - lastRerouteTs > 12000) {{
+              offRouteCount = 0;
+              lastRerouteTs = now;
+              showToast('Off route (' + Math.round(devM) + ' m) — recalculating...');
+              void fetchLiveRoute(pt, true);
+            }}
+          }} else {{
+            offRouteCount = 0;
+          }}
+        }}
+
+        function startWatchGps() {{
+          if (!navigator.geolocation) {{
+            document.getElementById('journey-sub').textContent = 'Geolocation not supported; using selected origin.';
+            return;
+          }}
+          if (watchId !== null) return;
+          watchId = navigator.geolocation.watchPosition(
+            (pos) => {{
+              const acc = pos.coords.accuracy ? Math.round(pos.coords.accuracy) : null;
+              updateGpsMarker(pos.coords.latitude, pos.coords.longitude, acc, pos.coords.heading);
+              if (!activeRoutes.length) void fetchLiveRoute([pos.coords.latitude, pos.coords.longitude], false);
+            }},
+            (err) => {{
+              showToast(err && err.code === 1 ? 'GPS permission denied' : 'Waiting for GPS signal...');
+            }},
+            {{ enableHighAccuracy: true, maximumAge: 4000, timeout: 10000 }}
+          );
+        }}
+
+        function toggleNavigation() {{
+          isNavigating = !isNavigating;
+          followCamera = true;
+          const btn = document.getElementById('nav-toggle-btn');
+          const topBar = document.getElementById('top-turn');
+          if (isNavigating) {{
+            btn.textContent = '■ STOP NAVIGATION';
+            btn.className = 'bb-btn-nav stop';
+            topBar.classList.add('active');
+            startWatchGps();
+            if (currentPos) map.setView(currentPos, 17, {{ animate: true }});
+          }} else {{
+            btn.textContent = '▶ START NAVIGATION';
+            btn.className = 'bb-btn-nav';
+            topBar.classList.remove('active');
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+          }}
+        }}
+
+        function toggleVoice() {{
+          voiceEnabled = !voiceEnabled;
+          const vb = document.getElementById('voice-btn');
+          vb.textContent = voiceEnabled ? '🔊 Voice: ON' : '🔊 Voice: OFF';
+          vb.classList.toggle('on', voiceEnabled);
+        }}
+
+        function centerOnGps() {{
+          followCamera = true;
+          startWatchGps();
+          if (currentPos) map.setView(currentPos, 16, {{ animate: true }});
+          else showToast('Requesting GPS fix...');
+        }}
+
+        function recenterRoute() {{
+          const sel = activeRoutes[selectedRouteIdx];
+          if (sel && sel.coordinates && sel.coordinates.length >= 2) {{
+            map.fitBounds(sel.coordinates, {{ padding: [44, 44] }});
+          }} else if (currentPos) {{
+            map.fitBounds([currentPos, destCoords], {{ padding: [44, 44] }});
+          }}
+        }}
+
+        function toggleLayer() {{
+          const lb = document.getElementById('layer-btn');
+          if (mapMode === 'satellite') {{
+            map.removeLayer(satLayer);
+            streetLayer.addTo(map);
+            mapMode = 'street';
+            lb.textContent = '🗺️';
+          }} else {{
+            map.removeLayer(streetLayer);
+            satLayer.addTo(map);
+            mapMode = 'satellite';
+            lb.textContent = '🛰️';
+          }}
+        }}
+
+        function toggleFullscreen() {{
+          const el = document.getElementById('nav-wrap');
+          if (!document.fullscreenElement) el.requestFullscreen && el.requestFullscreen();
+          else document.exitFullscreen && document.exitFullscreen();
+        }}
+
+        if (originCoords) updateGpsMarker(originCoords[0], originCoords[1], 30, null);
+        renderRoutes();
+        recenterRoute();
+        startWatchGps();
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html_doc, height=height + 6)
+
+
 def render_facility_card(
     fac: dict[str, Any],
     origin: tuple[float, float] | None,
@@ -4064,20 +4490,16 @@ def _render_unified_availability_section(
                 "compatibleUnitsAvailable": int(selected_fac.get("availableUnits") or 0),
                 "distanceKm": selected_fac.get("roadDistanceKm") or selected_fac.get("straightLineKm") or 0.0,
             }
-            fmap = build_folium_map(
+            render_live_navigation_map(
                 st.session_state.center,
-                [map_fac],
+                map_fac,
+                nearby_facilities=st.session_state.get("facilities") or [],
+                donors=st.session_state.get("donors_public") or [],
+                emergency_requests=st.session_state.get("emergency_requests") or [],
                 route_bundle=bundle,
-                route_mode="shortest",
-                nearest_ids={selected_fac["id"]},
+                travel_mode=travel_mode,
                 map_view=st.session_state.map_view,
-            )
-            st_folium(
-                fmap,
-                key=f"uba_map_{selected_fac['id']}_{travel_mode}",
-                height=440,
-                use_container_width=True,
-                returned_objects=[],
+                height=520,
             )
 
             if bundle and bundle.get("routes"):
