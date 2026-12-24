@@ -5920,18 +5920,82 @@ def render_donor_page() -> None:
         else "BloodBee Donor Registration"
     )
     st.markdown(
+        """
+        <style>
+        .st-key-dnr_scope div[data-testid="stVerticalBlockBorderWrapper"] {
+            background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 244, 246, 0.90) 100%) !important;
+            border: 1.5px solid rgba(220, 38, 38, 0.22) !important;
+            border-left: 4px solid #dc2626 !important;
+            border-radius: 20px !important;
+            box-shadow: 0 14px 36px rgba(139, 16, 28, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+            backdrop-filter: blur(12px) !important;
+            padding: 18px 20px !important;
+        }
+        .dnr-creative-hero {
+            position: relative;
+            overflow: hidden;
+            border-radius: 22px;
+            padding: 22px 26px;
+            margin-bottom: 16px;
+            color: #ffffff;
+            background: radial-gradient(circle at 88% 20%, rgba(255, 77, 109, 0.35), transparent 46%),
+                        linear-gradient(135deg, #3b040c 0%, #7f101d 52%, #b91c1c 100%);
+            border: 1px solid rgba(254, 202, 202, 0.35);
+            box-shadow: 0 16px 40px rgba(82, 8, 18, 0.32);
+        }
+        .dnr-creative-hero h2 {
+            margin: 8px 0 4px;
+            color: #ffffff !important;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+        }
+        .dnr-creative-hero p {
+            margin: 0;
+            color: #ffe4e6 !important;
+            font-size: 0.9rem;
+        }
+        .dnr-bg-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.32);
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            color: #ffffff;
+        }
+        .dnr-elig-chip {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 800;
+            margin-bottom: 6px;
+        }
+        .dnr-elig-ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .dnr-elig-warn { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
+        .dnr-elig-med { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(
         f"""
-        <div class="bl-donor-hero">
-            <span class="bl-badge blood">❤️ DONOR REGISTRATION</span>
+        <div class="dnr-creative-hero">
+            <span class="dnr-bg-pill">🩸 BLOODBEE • LIFE-SAVING DONOR NETWORK</span>
             <h2>{hero_heading}</h2>
-            <p>Simple, quick donor registration. Fields marked <span style="color:#fecaca;font-weight:800;">*</span> are mandatory.</p>
+            <p>Quick, privacy-first donor registration. Fields marked <strong style="color:#fecaca;">*</strong> are mandatory.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    left, right = st.columns([1.25, 0.85])
-    with left:
+    with st.container(key="dnr_scope"):
+      left, right = st.columns([1.25, 0.85])
+      with left:
         with st.container(border=True):
             st.markdown("#### 1. Mandatory Donor Details")
             avail = st.toggle("Availability Status: Available for Emergency Matching", value=bool(dp.get("availableForEmergency", True)), key="dnr_avail_toggle")
@@ -6061,73 +6125,78 @@ def render_donor_page() -> None:
                     st.session_state.donor_profile = updated
                     st.success(f"Donor profile saved ({bg}). Availability: {'Available' if avail else 'Unavailable'}.")
 
-    with right:
-        st.markdown("#### Automatic Eligibility Check")
-        days_since = None
-        days_left = 0
-        if not never_donated and last_str:
-            try:
-                last_d = dt.date.fromisoformat(last_str)
-                days_since = max(0, (dt.date.today() - last_d).days)
-                days_left = max(0, WHOLE_BLOOD_INTERVAL_DAYS - days_since)
-            except ValueError:
-                days_since = None
+      with right:
+        with st.container(border=True):
+            st.markdown("#### Automatic Eligibility Check")
+            days_since = None
+            days_left = 0
+            if not never_donated and last_str:
+                try:
+                    last_d = dt.date.fromisoformat(last_str)
+                    days_since = max(0, (dt.date.today() - last_d).days)
+                    days_left = max(0, WHOLE_BLOOD_INTERVAL_DAYS - days_since)
+                except ValueError:
+                    days_since = None
 
-        reasons: list[str] = []
-        if not (18 <= int(age) <= 65):
-            reasons.append("Age must be between 18 and 65 years.")
-        if int(weight) < 50:
-            reasons.append("Weight must be at least 50 kg.")
-        if days_left > 0:
-            reasons.append(f"90-day donation interval active ({days_left} day(s) remaining).")
+            reasons: list[str] = []
+            if not (18 <= int(age) <= 65):
+                reasons.append("Age must be between 18 and 65 years.")
+            if int(weight) < 50:
+                reasons.append("Weight must be at least 50 kg.")
+            if days_left > 0:
+                reasons.append(f"90-day donation interval active ({days_left} day(s) remaining).")
 
-        if not never_donated and days_since is None:
-            elig_status = "Medical Screening Required"
-            st.warning(f"Status: **{elig_status}** — Select Last Donation Date or check 'Never Donated'.")
-        elif reasons:
-            elig_status = "Temporarily Not Eligible"
-            st.warning(f"Status: **{elig_status}** — " + " ".join(reasons))
-        else:
-            elig_status = "Preliminary Eligible"
-            st.success(f"Status: **{elig_status}**")
-        if never_donated:
-            st.caption("Donation History: Never Donated (no 90-day recovery cooldown).")
-        elif days_since is not None:
-            st.caption(f"Days since last donation: **{days_since}** day(s) · 90-day interval remaining: **{days_left}** day(s).")
-        st.caption("Final eligibility is determined by medical screening at the blood bank.")
+            if not never_donated and days_since is None:
+                elig_status = "Medical Screening Required"
+                st.markdown(f'<span class="dnr-elig-chip dnr-elig-med">{elig_status}</span>', unsafe_allow_html=True)
+                st.warning("Select Last Donation Date or check 'Never Donated'.")
+            elif reasons:
+                elig_status = "Temporarily Not Eligible"
+                st.markdown(f'<span class="dnr-elig-chip dnr-elig-warn">{elig_status}</span>', unsafe_allow_html=True)
+                st.warning(" ".join(reasons))
+            else:
+                elig_status = "Preliminary Eligible"
+                st.markdown(f'<span class="dnr-elig-chip dnr-elig-ok">✓ {elig_status}</span>', unsafe_allow_html=True)
+                st.success(f"Blood Group **{bg}** — Preliminary criteria met.")
+            if never_donated:
+                st.caption("Donation History: Never Donated (no 90-day recovery cooldown).")
+            elif days_since is not None:
+                st.caption(f"Days since last donation: **{days_since}** day(s) · 90-day interval remaining: **{days_left}** day(s).")
+            st.caption("Final eligibility is determined by medical screening at the blood bank.")
 
-        compat_reqs = []
-        seen_req_ids: set[str] = set()
-        for r in st.session_state.emergency_requests:
-            rid = str(r.get("id") or r.get("requestCode") or r.get("hospitalName"))
-            if rid in seen_req_ids:
-                continue
-            seen_req_ids.add(rid)
-            if r.get("status") == "Active" and bg in COMPATIBLE_DONORS.get(r["bloodGroup"], []) and avail and consent:
-                compat_reqs.append((rid, r))
+        with st.container(border=True):
+            compat_reqs = []
+            seen_req_ids: set[str] = set()
+            for r in st.session_state.emergency_requests:
+                rid = str(r.get("id") or r.get("requestCode") or r.get("hospitalName"))
+                if rid in seen_req_ids:
+                    continue
+                seen_req_ids.add(rid)
+                if r.get("status") == "Active" and bg in COMPATIBLE_DONORS.get(r["bloodGroup"], []) and avail and consent:
+                    compat_reqs.append((rid, r))
 
-        st.markdown(f"#### Matching Emergency Requests ({len(compat_reqs)})")
-        if not compat_reqs:
-            st.caption(f"No active requests matching {bg} right now.")
-        dnr_resps = st.session_state.setdefault("dnr_sent_responses", {})
-        for rid, req in compat_reqs:
-            with st.container(border=True):
-                st.markdown(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req.get('contactPhone','')}")
-                rc1, rc2, rc3 = st.columns(3)
-                for col, r_type, r_lbl in ((rc1, "coming", "I Am Coming"), (rc2, "contact_me", "Contact Me"), (rc3, "not_available", "Unavailable")):
-                    if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True):
-                        if dnr_resps.get(rid) != r_type:
-                            dnr_resps[rid] = r_type
-                            if API_BASE_URL and dp.get("donorId"):
-                                try:
-                                    requests.post(
-                                        f"{API_BASE_URL}/api/platform/requests/{rid}/donor-response",
-                                        json={"donorId": dp["donorId"], "responseType": r_type, "message": f"{full_name} ({bg}): {r_lbl}"},
-                                        timeout=6,
-                                    )
-                                except Exception:
-                                    pass
-                            st.success(f"Recorded: {r_lbl}")
+            st.markdown(f"#### Matching Emergency Requests ({len(compat_reqs)})")
+            if not compat_reqs:
+                st.caption(f"No active requests matching {bg} right now.")
+            dnr_resps = st.session_state.setdefault("dnr_sent_responses", {})
+            for rid, req in compat_reqs:
+                with st.container(border=True):
+                    st.markdown(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req.get('contactPhone','')}")
+                    rc1, rc2, rc3 = st.columns(3)
+                    for col, r_type, r_lbl in ((rc1, "coming", "I Am Coming"), (rc2, "contact_me", "Contact Me"), (rc3, "not_available", "Unavailable")):
+                        if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True):
+                            if dnr_resps.get(rid) != r_type:
+                                dnr_resps[rid] = r_type
+                                if API_BASE_URL and dp.get("donorId"):
+                                    try:
+                                        requests.post(
+                                            f"{API_BASE_URL}/api/platform/requests/{rid}/donor-response",
+                                            json={"donorId": dp["donorId"], "responseType": r_type, "message": f"{full_name} ({bg}): {r_lbl}"},
+                                            timeout=6,
+                                        )
+                                    except Exception:
+                                        pass
+                                st.success(f"Recorded: {r_lbl}")
 
     centers = [f for f in st.session_state.facilities if f["kind"] != "hospital"][:4]
     if centers:
