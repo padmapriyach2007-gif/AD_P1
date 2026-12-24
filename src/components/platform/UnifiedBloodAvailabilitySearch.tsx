@@ -639,7 +639,11 @@ export function UnifiedBloodAvailabilitySearch({
     setRouteState(null);
     try {
       const profile = mode === 'walking' ? 'foot' : 'driving';
-      const url = `https://router.project-osrm.org/route/v1/${profile}/${activeCoords.lng},${activeCoords.lat};${dest.lng},${dest.lat}?overview=full&geometries=geojson&steps=true`;
+      const base =
+        mode === 'walking'
+          ? 'https://routing.openstreetmap.de/routed-foot'
+          : 'https://router.project-osrm.org';
+      const url = `${base}/route/v1/${profile}/${activeCoords.lng.toFixed(6)},${activeCoords.lat.toFixed(6)};${dest.lng.toFixed(6)},${dest.lat.toFixed(6)}?overview=full&geometries=geojson&steps=true`;
       const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
       const data = (await res.json()) as {
         routes?: Array<{
@@ -662,9 +666,16 @@ export function UnifiedBloodAvailabilitySearch({
           steps.push(`${action || 'Continue'}${road} (${Math.round(s.distance || 0)} m)`);
         }
       }
+      const distKm = (primary.distance || 0) / 1000;
+      let durSec = primary.duration || 0;
+      if (mode === 'walking' && distKm > 0 && (durSec <= 0 || distKm / (durSec / 3600) > 6.5)) {
+        durSec = (distKm / 4.8) * 3600;
+      } else if (mode === 'driving' && distKm > 0 && distKm < 5 && durSec > 0 && distKm / (durSec / 3600) > 55) {
+        durSec = (distKm / 28) * 3600;
+      }
       setRouteState({
-        distanceKm: Number(((primary.distance || 0) / 1000).toFixed(2)),
-        durationMinutes: Math.max(1, Math.round((primary.duration || 0) / 60)),
+        distanceKm: Number(distKm.toFixed(2)),
+        durationMinutes: Math.max(1, Math.round(durSec / 60)),
         coordinates: primary.geometry?.coordinates ?? [],
         steps: steps.slice(0, 14),
         profile: mode,

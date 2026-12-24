@@ -987,72 +987,154 @@ def fetch_osrm_routes(
     end_lng: float,
     profile: str = "driving",
 ) -> dict[str, Any] | None:
-    """Calculate real road-network routes, clearly separating shortest distance vs fastest time."""
-    osrm_profile = "foot" if profile == "walking" else "driving"
-    coords = f"{start_lng:.5f},{start_lat:.5f};{end_lng:.5f},{end_lat:.5f}"
-    try:
-        r = requests.get(
-            f"{OSRM_BASE}/route/v1/{osrm_profile}/{coords}",
-            params={
-                "overview": "full",
-                "geometries": "geojson",
-                "alternatives": "true",
-                "steps": "true",
-            },
-            timeout=12,
-        )
-        if not r.ok:
-            return None
-        data = _safe_json(r)
-        if not isinstance(data, dict) or data.get("code") != "Ok":
-            return None
-        raw_routes = data.get("routes") or []
-        if not raw_routes:
-            return None
-
-        parsed_routes: list[dict[str, Any]] = []
-        for idx, route in enumerate(raw_routes):
-            geom = (route.get("geometry") or {}).get("coordinates") or []
-            latlngs = [
-                [float(pt[1]), float(pt[0])]
-                for pt in geom
-                if isinstance(pt, list) and len(pt) >= 2
-            ]
-            steps: list[str] = []
-            for leg in route.get("legs") or []:
-                for step in leg.get("steps") or []:
-                    maneuver = step.get("maneuver") or {}
-                    mtype = str(maneuver.get("type") or "").replace("_", " ").strip()
-                    mod = str(maneuver.get("modifier") or "").strip()
-                    name = str(step.get("name") or "").strip()
-                    sdist = _safe_float(step.get("distance"), 0.0)
-                    if mtype == "arrive":
-                        steps.append("Arrive at destination")
-                    else:
-                        action = f"{mtype.title()} {mod}".strip()
-                        road = f" onto {name}" if name else ""
-                        steps.append(f"{action}{road} ({int(sdist)} m)")
-            parsed_routes.append(
-                {
-                    "index": idx,
-                    "distanceKm": _safe_float(route.get("distance")) / 1000.0,
-                    "durationSeconds": _safe_float(route.get("duration")),
-                    "durationText": format_duration(_safe_float(route.get("duration"))) or "—",
-                    "coordinates": latlngs,
-                    "steps": steps[:18],
-                }
+    """Calculate accurate driving or walking routes with realistic travel times."""
+    is_walk = profile == "walking"
+    # 1. Prefer Google Routes API when GOOGLE_SERVER_KEY is configured
+    if GOOGLE_SERVER_KEY:
+        try:
+            g_mode = "WALK" if is_walk else "DRIVE"
+            g_body: dict[str, Any] = {
+                "origin": {"location": {"latLng": {"latitude": start_lat, "longitude": start_lng}}},
+                "destination": {"location": {"latLng": {"latitude": end_lat, "longitude": end_lng}}},
+                "travelMode": g_mode,
+                "computeAlternativeRoutes": True,
+                "polylineQuality": "HIGH_QUALITY",
+            }
+            if not is_walk:
+                g_body["routingPreference"] = "TRAFFIC_AWARE"
+            gr = requests.post(
+                "https://routes.googleapis.com/directions/v2:computeRoutes",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Goog-Api-Key": GOOGLE_SERVER_KEY,
+                    "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters",
+                },
+                json=g_body,
+                timeout=12,
             )
+            if gr.ok:
+                gdata = _safe_json(gr) or {}
+                g_routes = gdata.get("routes") or []
+                if g_routes:
+                    parsed_g: list[dict[str, Any]] = []
+                    for idx, rt in enumerate(g_routes):
+                        dist_m = _safe_float(rt.get("distanceMeters"), 0.0)
+                        dur_str = str(rt.get("duration") or "0s").rstrip("s")
+                        dur_s = _safe_float(dur_str, 0.0)
+                        poly = str((rt.get("polyline") or {}).get("encodedPolyline") or "")
+                        latlngs = decode_polyline(poly) if poly else []
+                        steps = [
+                            f"{(s.get('navigationInstruction') or {}).get('instructions', 'Continue')} ({int(_safe_float(s.get('distanceMeters'), 0))} m)"
+                            for leg in (rt.get("legs") or [])
+                            for s in (leg.get("steps") or [])
+                        ]
+                        parsed_g.append(
+                            {
+                                "index": idx,
+                                "distanceKm": dist_m / 1000.0,
+                                "durationSeconds": dur_s,
+                                "durationText": format_duration(dur_s) or "—",
+                                "coordinates": latlngs,
+                                "steps": steps[:18],
+                            }
+                        )
+                    fastest = min(parsed_g, key=lambda x: x["durationSeconds"])
+                    shortest = min(parsed_g, key=lambda x: x["distanceKm"])
+                    return {
+                        "routes": parsed_g,
+                        "fastestIndex": fastest["index"],
+                        "shortestIndex": shortest["index"],
+                        "profile": profile,
+                        "source": f"Google Routes ({'Walking' if is_walk else 'Traffic-aware Driving'})",
+                    }
+        except Exception:
+            pass
 
-        fastest = min(parsed_routes, key=lambda x: x["durationSeconds"])
-        shortest = min(parsed_routes, key=lambda x: x["distanceKm"])
-        return {
-            "routes": parsed_routes,
-            "fastestIndex": fastest["index"],
-            "shortestIndex": shortest["index"],
-            "source": "OSRM road network",
-        }
-    except Exception:
-        return None
+    # 2. Dedicated OSM Foot / Car routing servers with OSRM fallback
+    osrm_profile = "foot" if is_walk else "driving"
+    coords = f"{start_lng:.6f},{start_lat:.6f};{end_lng:.6f},{end_lat:.6f}"
+    candidate_bases = (
+        ["https://routing.openstreetmap.de/routed-foot", OSRM_BASE]
+        if is_walk
+        else [OSRM_BASE, "https://routing.openstreetmap.de/routed-car"]
+    )
+
+    for base_url in candidate_bases:
+        try:
+            r = requests.get(
+                f"{base_url}/route/v1/{osrm_profile}/{coords}",
+                params={
+                    "overview": "full",
+                    "geometries": "geojson",
+                    "alternatives": "true",
+                    "steps": "true",
+                },
+                timeout=10,
+            )
+            if not r.ok:
+                continue
+            data = _safe_json(r)
+            if not isinstance(data, dict) or data.get("code") != "Ok":
+                continue
+            raw_routes = data.get("routes") or []
+            if not raw_routes:
+                continue
+
+            parsed_routes: list[dict[str, Any]] = []
+            for idx, route in enumerate(raw_routes):
+                geom = (route.get("geometry") or {}).get("coordinates") or []
+                latlngs = [
+                    [float(pt[1]), float(pt[0])]
+                    for pt in geom
+                    if isinstance(pt, list) and len(pt) >= 2
+                ]
+                steps: list[str] = []
+                for leg in route.get("legs") or []:
+                    for step in leg.get("steps") or []:
+                        maneuver = step.get("maneuver") or {}
+                        mtype = str(maneuver.get("type") or "").replace("_", " ").strip()
+                        mod = str(maneuver.get("modifier") or "").strip()
+                        name = str(step.get("name") or "").strip()
+                        sdist = _safe_float(step.get("distance"), 0.0)
+                        if mtype == "arrive":
+                            steps.append("Arrive at destination")
+                        else:
+                            action = f"{mtype.title()} {mod}".strip()
+                            road = f" onto {name}" if name else ""
+                            steps.append(f"{action}{road} ({int(sdist)} m)")
+
+                dist_km = _safe_float(route.get("distance")) / 1000.0
+                dur_s = _safe_float(route.get("duration"))
+                # Sanity check: OSRM demo server often returns car duration even for foot;
+                # enforce realistic walking speed (~4.8 km/h) if implied walking speed > 6.5 km/h.
+                if is_walk and dist_km > 0 and (dur_s <= 0 or (dist_km / (dur_s / 3600.0)) > 6.5):
+                    dur_s = (dist_km / 4.8) * 3600.0
+                elif not is_walk and 0 < dist_km < 5.0 and dur_s > 0 and (dist_km / (dur_s / 3600.0)) > 55.0:
+                    dur_s = (dist_km / 28.0) * 3600.0
+
+                parsed_routes.append(
+                    {
+                        "index": idx,
+                        "distanceKm": dist_km,
+                        "durationSeconds": dur_s,
+                        "durationText": format_duration(dur_s) or "—",
+                        "coordinates": latlngs,
+                        "steps": steps[:18],
+                    }
+                )
+
+            fastest = min(parsed_routes, key=lambda x: x["durationSeconds"])
+            shortest = min(parsed_routes, key=lambda x: x["distanceKm"])
+            return {
+                "routes": parsed_routes,
+                "fastestIndex": fastest["index"],
+                "shortestIndex": shortest["index"],
+                "profile": profile,
+                "source": f"OSM {'Pedestrian' if is_walk else 'Road'} Network",
+            }
+        except Exception:
+            continue
+    return None
 
 
 @st.cache_data(ttl=45, show_spinner=False)
@@ -3922,7 +4004,9 @@ def _render_unified_availability_section(
                 key="uba_mode_radio",
             )
             st.session_state.uba_travel_mode = travel_mode
-            if mc2.button("Calculate Route", key="uba_calc_route", type="primary", use_container_width=True):
+            cur_bundle = st.session_state.get("uba_route_bundle")
+            mode_changed = cur_bundle is not None and cur_bundle.get("profile") != travel_mode
+            if (mc2.button("Calculate Route", key="uba_calc_route", type="primary", use_container_width=True) or mode_changed):
                 if st.session_state.center:
                     st.session_state.uba_route_bundle = fetch_osrm_routes(
                         st.session_state.center[0],
@@ -3969,8 +4053,10 @@ def _render_unified_availability_section(
             if bundle and bundle.get("routes"):
                 rt = bundle["routes"][bundle["shortestIndex"]]
                 rm1, rm2 = st.columns(2)
-                rm1.metric("Calculated Road Distance", format_distance(rt["distanceKm"]))
-                rm2.metric("Estimated Travel Time", rt["durationText"], "Live OSRM route")
+                dist_lbl = "Calculated Walking Distance" if travel_mode == "walking" else "Calculated Road Distance"
+                time_lbl = "Estimated Walking Time" if travel_mode == "walking" else "Estimated Driving Time"
+                rm1.metric(dist_lbl, format_distance(rt["distanceKm"]))
+                rm2.metric(time_lbl, rt["durationText"], str(bundle.get("source") or "Live route"))
                 if rt.get("steps"):
                     with st.expander("Turn-by-Turn Directions", expanded=False):
                         for s_i, s_txt in enumerate(rt["steps"], start=1):
