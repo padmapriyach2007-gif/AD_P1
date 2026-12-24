@@ -2609,9 +2609,11 @@ def render_blood_request_dashboard() -> None:
             .bl-ws-card {
                 position: relative;
                 overflow: hidden;
+                display: flex;
+                flex-direction: column;
                 border-radius: 26px;
                 padding: 36px 28px 28px 28px;
-                min-height: 290px;
+                min-height: 340px;
                 border: 1.5px solid transparent;
                 backdrop-filter: blur(18px) saturate(135%);
                 -webkit-backdrop-filter: blur(18px) saturate(135%);
@@ -2621,6 +2623,17 @@ def render_blood_request_dashboard() -> None:
                     inset 0 1px 0 rgba(255, 255, 255, 0.14);
                 transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
                 margin-bottom: 12px;
+            }
+            @media (min-width: 768px) {
+                .bl-ws-card {
+                    height: 368px;
+                    min-height: 368px;
+                }
+                .bl-ws-title {
+                    min-height: 3.35rem;
+                    display: flex;
+                    align-items: flex-start;
+                }
             }
             .bl-ws-card::after {
                 content: "";
@@ -2683,6 +2696,8 @@ def render_blood_request_dashboard() -> None:
                 font-size: 0.74rem;
                 font-weight: 800;
                 letter-spacing: 0.14em;
+                margin-top: auto;
+                padding-top: 8px;
             }
             .bl-ws-hint-rose { color: #fbcfe8 !important; }
             /* Glossy 3D ENTER WORKSPACE Buttons */
