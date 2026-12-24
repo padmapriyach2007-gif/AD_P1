@@ -787,6 +787,11 @@ def _process_url_coordinates() -> None:
 
     st.session_state.uba_url_coord_error = None
     coord_sig = f"{qlat:.6f},{qlng:.6f}"
+    if "acc" in qp:
+        try:
+            st.session_state.uba_gps_accuracy_m = max(1, int(float(str(qp["acc"]))))
+        except ValueError:
+            pass
     gps_fill = str(qp.get("gps_fill", "0")) == "1"
     if st.session_state.get("uba_last_url_sig") == coord_sig and not gps_fill:
         return
@@ -1068,6 +1073,7 @@ def fetch_osrm_routes(
                     "geometries": "geojson",
                     "alternatives": "true",
                     "steps": "true",
+                    "continue_straight": "true",
                 },
                 timeout=10,
             )
@@ -1521,6 +1527,14 @@ MAP_VIEW_OPTIONS: dict[str, dict[str, Any]] = {
 }
 
 
+def _is_valid_coord(lat_v: Any, lng_v: Any) -> bool:
+    try:
+        la, ln = float(lat_v), float(lng_v)
+        return -90.0 <= la <= 90.0 and -180.0 <= ln <= 180.0 and not (la == 0.0 and ln == 0.0)
+    except (TypeError, ValueError):
+        return False
+
+
 def build_folium_map(
     center: tuple[float, float] | None,
     facilities: list[dict[str, Any]],
@@ -1584,7 +1598,10 @@ def build_folium_map(
     except Exception:
         pass
 
-    # Shortest / Fastest + Alternative OSRM Routes
+    # Shortest / Fastest + Alternative Road-Following Routes
+    fit_points: list[list[float]] = []
+    if center and _is_valid_coord(center[0], center[1]):
+        fit_points.append([float(center[0]), float(center[1])])
     if route_bundle and route_bundle.get("routes"):
         primary_idx = (
             route_bundle.get("fastestIndex", 0)
@@ -1592,10 +1609,16 @@ def build_folium_map(
             else route_bundle.get("shortestIndex", 0)
         )
         for rt in route_bundle["routes"]:
-            coords = rt.get("coordinates") or []
+            coords = [
+                [float(pt[0]), float(pt[1])]
+                for pt in (rt.get("coordinates") or [])
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2 and _is_valid_coord(pt[0], pt[1])
+            ]
             if len(coords) < 2:
                 continue
             is_primary = rt["index"] == primary_idx
+            if is_primary:
+                fit_points.extend(coords)
             folium.PolyLine(
                 locations=coords,
                 color="#DC2626" if is_primary else "#2563EB",
@@ -1609,10 +1632,12 @@ def build_folium_map(
             ).add_to(m)
 
     # Current / Searched User Location (Blue dot)
-    if center:
+    if center and _is_valid_coord(center[0], center[1]):
+        acc_m = st.session_state.get("uba_gps_accuracy_m")
+        gps_tip = f"Current / Selected location (±{acc_m} m)" if acc_m else "Current / Selected location"
         folium.Marker(
             location=center,
-            tooltip="Current / Selected location",
+            tooltip=gps_tip,
             icon=folium.DivIcon(
                 html="""
                 <div style="width:20px;height:20px;border-radius:50%;background:#1D6FE2;
@@ -1706,6 +1731,9 @@ def build_folium_map(
         has_verified = fac.get("hasCompatibleVerifiedStock", False)
         is_top_bank = fac.get("id") in nearest_set
         f_lat, f_lng = fac["coords"]["lat"], fac["coords"]["lng"]
+        if not _is_valid_coord(f_lat, f_lng):
+            continue
+        fit_points.append([float(f_lat), float(f_lng)])
 
         if is_hospital:
             icon_html = """
@@ -1801,6 +1829,8 @@ def build_folium_map(
                 ).add_to(m)
 
     folium.LayerControl(position="topright", collapsed=True).add_to(m)
+    if len(fit_points) >= 2:
+        m.fit_bounds(fit_points, padding=(34, 34))
     return m
 
 
@@ -4022,6 +4052,16 @@ def _render_unified_availability_section(
                 mc3.button("No Phone", key="uba_no_phone", disabled=True, use_container_width=True)
 
             bundle = st.session_state.get("uba_route_bundle")
+            mv_col, _ = st.columns([1.8, 2.2])
+            sel_mv = mv_col.radio(
+                "Map View",
+                ["Real World Satellite", "OpenStreetMap"],
+                format_func=lambda x: "🛰️ Satellite View" if x == "Real World Satellite" else "🗺️ Street View",
+                horizontal=True,
+                index=0 if st.session_state.get("map_view", "Real World Satellite") == "Real World Satellite" else 1,
+                key="uba_map_view_switch",
+            )
+            st.session_state.map_view = sel_mv
             map_fac = {
                 "id": selected_fac["id"],
                 "placeId": selected_fac.get("placeId") or selected_fac["id"],
@@ -4930,14 +4970,16 @@ def _render_blood_bank_finder() -> None:
                             function(pos) {{
                               var lat = pos.coords.latitude.toFixed(6);
                               var lng = pos.coords.longitude.toFixed(6);
+                              var acc = pos.coords.accuracy ? String(Math.round(pos.coords.accuracy)) : '';
                               btn.className = 'gps-btn ok';
-                              btn.textContent = '✓ Location detected';
+                              btn.textContent = acc ? ('✓ Location detected (±' + acc + ' m)') : '✓ Location detected';
                               btn.disabled = false;
                               try {{
                                 var targetWin = window.top || window.parent || window;
                                 var u = new URL(targetWin.location.href);
                                 u.searchParams.set('lat', lat);
                                 u.searchParams.set('lng', lng);
+                                if (acc) u.searchParams.set('acc', acc);
                                 u.searchParams.set('gps_fill', '1');
                                 u.searchParams.set('ws', 'request');
                                 targetWin.location.href = u.toString();
@@ -4945,6 +4987,7 @@ def _render_blood_bank_finder() -> None:
                                 var u2 = new URL(window.parent.location.href);
                                 u2.searchParams.set('lat', lat);
                                 u2.searchParams.set('lng', lng);
+                                if (acc) u2.searchParams.set('acc', acc);
                                 u2.searchParams.set('gps_fill', '1');
                                 u2.searchParams.set('ws', 'request');
                                 window.parent.location.href = u2.toString();
