@@ -6298,17 +6298,10 @@ def render_donor_page() -> None:
             last_str = "" if never_donated else last_d_val.isoformat()
 
             consent = st.checkbox("I consent to receive emergency donor notifications *", value=bool(dp.get("consentNotifications", False)), key="dnr_consent")
-
-            with st.expander("2. Optional Details & Privacy Permissions (Never blocks registration)", expanded=False):
-                o1, o2 = st.columns(2)
-                pref_method = o1.selectbox("Preferred Notification Method", ["Phone Call", "SMS", "WhatsApp", "Email"], key="dnr_pref_method")
-                alt_phone = o2.text_input("Alternative Contact Details", placeholder="Optional backup phone/email", key="dnr_alt_phone")
-                add_notes = st.text_input("Additional Donor Preferences", placeholder="e.g., Available evenings / weekends", key="dnr_notes")
-                loc_share = st.checkbox(
-                    "Share approximate (~1.2 km) location on the public emergency map (exact address & phone are never exposed)",
-                    value=bool(dp.get("locationSharingEnabled", False)),
-                    key="dnr_loc_share",
-                )
+            pref_method = dp.get("preferredContactMethod", "Phone Call")
+            alt_phone = dp.get("altPhone", "")
+            add_notes = dp.get("additionalNotes", "")
+            loc_share = bool(dp.get("locationSharingEnabled", False))
 
             if st.button("Save Donor Profile", type="primary", key="dnr_save_btn", use_container_width=True):
                 if not full_name.strip() or len("".join(ch for ch in phone if ch.isdigit())) < 6 or not city.strip():
