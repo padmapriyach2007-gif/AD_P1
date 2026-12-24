@@ -6058,9 +6058,35 @@ def render_donor_page() -> None:
 
             if "dnr_selected_bg" not in st.session_state:
                 st.session_state.dnr_selected_bg = dp.get("bloodGroup", "O+") if dp.get("bloodGroup", "O+") in BLOOD_GROUPS else "O+"
+            if "dnr_comp_mode" not in st.session_state:
+                st.session_state.dnr_comp_mode = "rbc"
             bg = str(st.session_state.dnr_selected_bg)
+            dnr_comp_mode = str(st.session_state.dnr_comp_mode)
 
             st.markdown("**Select Your Blood Group \\*** (click a blood bag card)")
+            tc1, tc2, tc3 = st.columns(3)
+            for t_col, m_key, m_lbl in (
+                (tc1, "rbc", "RED BLOOD CELL"),
+                (tc2, "plasma", "PLASMA"),
+                (tc3, "whole", "WHOLE BLOOD"),
+            ):
+                if t_col.button(
+                    m_lbl,
+                    key=f"dnr_comp_tab_{m_key}",
+                    type="primary" if dnr_comp_mode == m_key else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.dnr_comp_mode = m_key
+                    st.rerun()
+
+            if dnr_comp_mode == "plasma":
+                st.caption("Plasma / FFP follows reverse ABO rules (AB = universal plasma donor, O = universal plasma recipient).")
+            elif dnr_comp_mode == "whole":
+                st.caption("Whole Blood contains both red cells and plasma — exact ABO/Rh match is preferred.")
+            else:
+                st.caption("Red Blood Cell (PRBC) ABO/Rh compatibility — O- is universal red-cell donor, AB+ is universal recipient.")
+
+            is_plasma_bag = dnr_comp_mode == "plasma"
             bag_order = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
             for row_start in (0, 4):
                 b_cols = st.columns(4)
@@ -6075,7 +6101,7 @@ def render_donor_page() -> None:
                     with b_cols[c_idx]:
                         st.markdown(
                             f'<div style="text-align:center;padding:10px 6px 6px;border-radius:14px;background:{card_bg};border:{card_border};margin-bottom:6px;">'
-                            f'{_blood_bag_svg(g, is_plasma=False, width=62, suffix=f"dnr-{g}")}'
+                            f'{_blood_bag_svg(g, is_plasma=is_plasma_bag, width=62, suffix=f"dnr-{dnr_comp_mode}-{g}")}'
                             f'<div style="margin-top:4px;"><span style="font-size:0.62rem;font-weight:800;padding:2px 7px;border-radius:999px;background:{rh_bg};color:{rh_fg};">{rh_txt}</span></div>'
                             f'</div>',
                             unsafe_allow_html=True,

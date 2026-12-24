@@ -145,6 +145,7 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
   const [otpHint, setOtpHint] = useState<string | null>(null);
   const [phoneVerified, setPhoneVerified] = useState(donorProfile?.phoneVerified ?? false);
   const [bloodGroup, setBloodGroup] = useState<BloodGroup>(donorProfile?.bloodGroup || 'O+');
+  const [compMode, setCompMode] = useState<'rbc' | 'plasma' | 'whole'>('rbc');
   const [age, setAge] = useState(donorProfile ? String(donorProfile.age) : '');
   const [weightKg, setWeightKg] = useState(donorProfile ? String(donorProfile.weightKg) : '');
   const [city, setCity] = useState(donorProfile?.city || '');
@@ -511,6 +512,31 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
         <div className="ll-field-label">1. Mandatory Donor Details</div>
         <div className="ll-field" style={{ marginBottom: 8 }}>
           <span>Select Your Blood Group <span style={{ color: '#dc2626' }}>*</span></span>
+          <div className="bam-mode-tabs" role="tablist" aria-label="Component type" style={{ marginTop: 6, marginBottom: 6 }}>
+            {([
+              ['rbc', 'RED BLOOD CELL'],
+              ['plasma', 'PLASMA'],
+              ['whole', 'WHOLE BLOOD'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={compMode === key}
+                className={`bam-mode-tab ${compMode === key ? 'active' : ''}`}
+                onClick={() => setCompMode(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <small className="ll-muted" style={{ fontSize: '0.74rem', marginBottom: 4 }}>
+            {compMode === 'plasma'
+              ? 'Plasma / FFP follows reverse ABO rules (AB = universal plasma donor, O = universal plasma recipient).'
+              : compMode === 'whole'
+                ? 'Whole Blood contains both red cells and plasma — exact ABO/Rh match is preferred.'
+                : 'Red Blood Cell (PRBC) ABO/Rh compatibility — O- is universal red-cell donor, AB+ is universal recipient.'}
+          </small>
           <div
             style={{
               display: 'grid',
@@ -545,7 +571,7 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
                     transition: 'all 180ms ease',
                   }}
                 >
-                  <BloodBagSvg group={g} size={62} />
+                  <BloodBagSvg group={g} isPlasma={compMode === 'plasma'} size={62} />
                   <span
                     style={{
                       fontSize: '0.62rem',
