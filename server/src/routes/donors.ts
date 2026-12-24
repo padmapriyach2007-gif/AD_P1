@@ -1,22 +1,23 @@
-import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db/pool.js';
 import { BLOOD_GROUPS, getCompatibleDonorGroups, haversineDistanceKm, isBloodGroup } from '../services/compatibility.js';
 import { assessDonorEligibility } from '../services/lifelink.js';
 import { coarsenDonorCoords } from '../services/privacy.js';
+import { generateSixDigitOtp, normalizeE164Phone, sendOtpSms } from '../services/smsOtp.js';
 
 export const donorsRouter = Router();
 
 interface OtpChallenge {
   otp: string;
   expiresAt: number;
+  sentAt: number;
 }
 const otpChallenges = new Map<string, OtpChallenge>();
 const verifiedPhones = new Map<string, number>();
 
 function normalizePhoneKey(raw: string): string {
-  return raw.replace(/[^\d+]/g, '');
+  return normalizeE164Phone(raw);
 }
 
 const baseDonorObjectSchema = z.object({
@@ -51,19 +52,42 @@ const donorSchema = baseDonorObjectSchema.refine(
   },
 );
 
-donorsRouter.post('/otp/send', (req, res) => {
+donorsRouter.post('/otp/send', async (req, res) => {
   const parsed = z.object({ phone: z.string().trim().min(6).max(40) }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Enter a valid mobile number to send OTP.' });
     return;
   }
   const key = normalizePhoneKey(parsed.data.phone);
-  const otp = String(crypto.randomInt(100000, 999999));
-  otpChallenges.set(key, { otp, expiresAt: Date.now() + 5 * 60_000 });
+  const existing = otpChallenges.get(key);
+  if (existing && Date.now() - existing.sentAt < 30_000) {
+    const waitSec = Math.ceil((30_000 - (Date.now() - existing.sentAt)) / 1000);
+    res.status(429).json({ error: `Please wait ${waitSec}s before requesting another OTP.` });
+    return;
+  }
+
+  const otp = generateSixDigitOtp();
+  const sms = await sendOtpSms(parsed.data.phone, otp);
+  if (!sms.dispatched && process.env.NODE_ENV === 'production') {
+    res.status(503).json({
+      sent: false,
+      smsDispatched: false,
+      provider: sms.provider,
+      error: sms.error || 'SMS OTP gateway is not configured on the server.',
+    });
+    return;
+  }
+
+  otpChallenges.set(key, { otp, expiresAt: Date.now() + 5 * 60_000, sentAt: Date.now() });
   res.json({
     sent: true,
+    smsDispatched: sms.dispatched,
+    provider: sms.provider,
+    phone: key,
     expiresInSeconds: 300,
-    ...(process.env.NODE_ENV !== 'production' ? { verificationCodeHint: otp } : {}),
+    ...(!sms.dispatched && process.env.NODE_ENV !== 'production'
+      ? { verificationCodeHint: otp, notice: sms.error }
+      : {}),
   });
 });
 

@@ -6058,35 +6058,147 @@ def render_donor_page() -> None:
             age = c3.number_input("Age (years) *", min_value=16, max_value=80, value=int(dp.get("age") or 25), key="dnr_age")
             weight = c4.number_input("Weight (kg) *", min_value=30, max_value=250, value=int(dp.get("weightKg") or 65), key="dnr_weight")
 
-            p1, p2, p3 = st.columns([1.6, 0.9, 1.1])
+            def _get_secret(k: str) -> str:
+                val = os.environ.get(k, "").strip()
+                if val:
+                    return val
+                try:
+                    return str(st.secrets.get(k, "")).strip()
+                except Exception:
+                    return ""
+
+            def _normalize_e164(raw_p: str) -> str:
+                c = raw_p.strip().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+                if c.startswith("+"):
+                    return c
+                digs = "".join(ch for ch in c if ch.isdigit())
+                return f"+91{digs}" if len(digs) == 10 else f"+{digs}"
+
+            def _send_direct_sms_otp(raw_p: str, code_str: str) -> tuple[bool, str]:
+                e164 = _normalize_e164(raw_p)
+                tw_sid = _get_secret("TWILIO_ACCOUNT_SID")
+                tw_tok = _get_secret("TWILIO_AUTH_TOKEN")
+                tw_from = _get_secret("TWILIO_FROM_NUMBER")
+                if tw_sid and tw_tok and tw_from:
+                    try:
+                        resp = requests.post(
+                            f"https://api.twilio.com/2010-04-01/Accounts/{tw_sid}/Messages.json",
+                            auth=(tw_sid, tw_tok),
+                            data={
+                                "To": e164,
+                                "From": tw_from,
+                                "Body": f"Your BloodBee Donor verification OTP is {code_str}. Valid for 5 minutes.",
+                            },
+                            timeout=10,
+                        )
+                        if resp.ok:
+                            return True, f"OTP sent via SMS to {e164}."
+                        return False, f"Twilio SMS failed (HTTP {resp.status_code})."
+                    except Exception as exc:
+                        return False, f"Twilio SMS error: {exc}"
+                f2s_key = _get_secret("FAST2SMS_API_KEY")
+                if f2s_key:
+                    try:
+                        digs10 = "".join(ch for ch in e164.replace("+91", "", 1) if ch.isdigit())
+                        resp = requests.post(
+                            "https://www.fast2sms.com/dev/bulkV2",
+                            headers={"authorization": f2s_key, "Content-Type": "application/json"},
+                            json={"route": "otp", "variables_values": code_str, "numbers": digs10},
+                            timeout=10,
+                        )
+                        if resp.ok:
+                            return True, f"OTP sent via SMS to {e164}."
+                        return False, f"Fast2SMS failed (HTTP {resp.status_code})."
+                    except Exception as exc:
+                        return False, f"Fast2SMS error: {exc}"
+                m91_key = _get_secret("MSG91_AUTH_KEY")
+                m91_tpl = _get_secret("MSG91_TEMPLATE_ID")
+                if m91_key and m91_tpl:
+                    try:
+                        mob_digs = "".join(ch for ch in e164 if ch.isdigit())
+                        resp = requests.post(
+                            "https://control.msg91.com/api/v5/otp",
+                            params={"template_id": m91_tpl, "mobile": mob_digs, "otp": code_str},
+                            headers={"authkey": m91_key},
+                            timeout=10,
+                        )
+                        if resp.ok:
+                            return True, f"OTP sent via SMS to {e164}."
+                        return False, f"MSG91 failed (HTTP {resp.status_code})."
+                    except Exception as exc:
+                        return False, f"MSG91 error: {exc}"
+                return (
+                    False,
+                    "SMS gateway not configured. Add TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + TWILIO_FROM_NUMBER "
+                    "(or FAST2SMS_API_KEY / MSG91_AUTH_KEY) in Streamlit Secrets to send real SMS OTPs.",
+                )
+
+            p1, p2, p3, p4 = st.columns([1.45, 0.85, 0.95, 0.85])
             phone = p1.text_input("Mobile Number (OTP Verified) *", value=dp.get("phone", ""), placeholder="+91 98765 43210", key="dnr_phone")
+            if st.session_state.get("dnr_phone_verified_num") != _normalize_e164(phone) and st.session_state.get("dnr_phone_verified"):
+                st.session_state.dnr_phone_verified = False
+
             if p2.button("Send OTP", key="dnr_send_otp", use_container_width=True):
                 if len("".join(ch for ch in phone if ch.isdigit())) < 6:
                     st.warning("Enter a valid mobile number first.")
                 elif API_BASE_URL:
                     try:
-                        r = requests.post(f"{API_BASE_URL}/api/donors/otp/send", json={"phone": phone.strip()}, timeout=6)
-                        if r.ok:
+                        r = requests.post(f"{API_BASE_URL}/api/donors/otp/send", json={"phone": phone.strip()}, timeout=10)
+                        data = _safe_json(r) or {}
+                        if r.ok and data.get("sent"):
                             st.session_state.dnr_otp_sent = True
-                            hint = (_safe_json(r) or {}).get("verificationCodeHint")
-                            st.info(f"OTP sent.{f' (Dev hint: {hint})' if hint else ''}")
+                            st.session_state.dnr_otp_phone = _normalize_e164(phone)
+                            hint = data.get("verificationCodeHint")
+                            if data.get("smsDispatched"):
+                                st.success(f"OTP sent via SMS to {data.get('phone', phone.strip())}.")
+                            else:
+                                st.info(f"OTP generated.{f' (Dev hint: {hint})' if hint else ''}")
                         else:
-                            st.error("Unable to send OTP.")
+                            st.error(str(data.get("error") or "Unable to send OTP."))
                     except Exception:
                         st.error("OTP service unreachable.")
                 else:
-                    st.info("OTP verification connects automatically when the BloodBee backend API is configured.")
+                    import secrets as _secrets
+                    otp_gen = f"{_secrets.randbelow(900000) + 100000}"
+                    ok_sms, sms_msg = _send_direct_sms_otp(phone, otp_gen)
+                    if ok_sms:
+                        st.session_state.dnr_otp_sent = True
+                        st.session_state.dnr_otp_phone = _normalize_e164(phone)
+                        st.session_state.dnr_otp_challenge = {
+                            "phone": _normalize_e164(phone),
+                            "otp": otp_gen,
+                            "expires": dt.datetime.now(dt.timezone.utc).timestamp() + 300,
+                        }
+                        st.success(sms_msg)
+                    else:
+                        st.warning(sms_msg)
+
             otp_code = p3.text_input("OTP Code", max_chars=6, placeholder="6 digits", key="dnr_otp_code")
-            if otp_code.strip() and API_BASE_URL and st.button("Verify OTP", key="dnr_verify_otp"):
-                try:
-                    vr = requests.post(f"{API_BASE_URL}/api/donors/otp/verify", json={"phone": phone.strip(), "otp": otp_code.strip()}, timeout=6)
-                    if vr.ok and (_safe_json(vr) or {}).get("verified"):
+            if p4.button("Verify OTP", key="dnr_verify_otp", use_container_width=True, disabled=not otp_code.strip()):
+                if API_BASE_URL:
+                    try:
+                        vr = requests.post(f"{API_BASE_URL}/api/donors/otp/verify", json={"phone": phone.strip(), "otp": otp_code.strip()}, timeout=8)
+                        vdata = _safe_json(vr) or {}
+                        if vr.ok and vdata.get("verified"):
+                            st.session_state.dnr_phone_verified = True
+                            st.session_state.dnr_phone_verified_num = _normalize_e164(phone)
+                            st.success("Mobile number verified.")
+                        else:
+                            st.error(str(vdata.get("error") or "Incorrect or expired OTP."))
+                    except Exception:
+                        st.error("OTP verification unreachable.")
+                else:
+                    ch = st.session_state.get("dnr_otp_challenge") or {}
+                    now_ts = dt.datetime.now(dt.timezone.utc).timestamp()
+                    if ch.get("phone") == _normalize_e164(phone) and ch.get("expires", 0) >= now_ts and ch.get("otp") == otp_code.strip():
                         st.session_state.dnr_phone_verified = True
+                        st.session_state.dnr_phone_verified_num = _normalize_e164(phone)
                         st.success("Mobile number verified.")
                     else:
-                        st.error("Incorrect or expired OTP.")
-                except Exception:
-                    st.error("OTP verification unreachable.")
+                        st.error("Incorrect or expired OTP. Request a new OTP.")
+
+            if st.session_state.get("dnr_phone_verified"):
+                st.success("✓ Mobile Number Verified")
 
             city = st.text_input("City / Current Location *", value=dp.get("city") or (st.session_state.location_label or ""), placeholder="e.g., Guntur, Andhra Pradesh", key="dnr_city")
 
