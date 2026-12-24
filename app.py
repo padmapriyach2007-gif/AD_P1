@@ -6068,6 +6068,26 @@ def render_donor_page() -> None:
             background-color: #C8102E !important;
             border-color: #C8102E !important;
         }
+        .st-key-dnr_scope div[data-baseweb="tab-list"] {
+            justify-content: center !important;
+            gap: 14px !important;
+            border-bottom: 1.5px solid #f7d6db !important;
+            margin-bottom: 16px !important;
+        }
+        .st-key-dnr_scope button[data-baseweb="tab"] {
+            font-weight: 700 !important;
+            font-size: 0.92rem !important;
+            color: #64748b !important;
+            padding: 10px 20px !important;
+            background: transparent !important;
+        }
+        .st-key-dnr_scope button[data-baseweb="tab"][aria-selected="true"] {
+            color: #C8102E !important;
+        }
+        .st-key-dnr_scope div[data-baseweb="tab-highlight"] {
+            background-color: #C8102E !important;
+            height: 3px !important;
+        }
         .block-container .dnr-creative-hero {
             border-radius: 20px;
             padding: 20px 24px;
@@ -6280,14 +6300,8 @@ def render_donor_page() -> None:
         return d_id
 
     with st.container(key="dnr_scope"):
-      dnr_tab_mode = st.radio(
-          "Donor Workspace",
-          ["Donor Registration & Matching", "Donor History & Admin Dashboard"],
-          horizontal=True,
-          label_visibility="collapsed",
-          key="dnr_sub_view_mode",
-      )
-      if dnr_tab_mode == "Donor History & Admin Dashboard":
+     tab_reg, tab_hist = st.tabs(["Donor Registration & Matching", "Donor History & Admin Dashboard"])
+     with tab_hist:
           with _donor_db_conn() as conn:
               all_dnrs = [dict(r) for r in conn.execute("SELECT * FROM donors ORDER BY created_at DESC").fetchall()]
               all_dons = [dict(r) for r in conn.execute("SELECT * FROM donations ORDER BY donation_date DESC LIMIT 25").fetchall()]
@@ -6337,8 +6351,8 @@ def render_donor_page() -> None:
                   st.markdown(f"**Donations ({len(d_hist)})** · **Eligibility Recalculations ({len(e_hist)})** · **Emergency Responses ({len(r_hist)})**")
                   for rh in r_hist[:5]:
                       st.caption(f"• {rh.get('response_timestamp','')[:16]} — {rh.get('required_blood_group')} at {rh.get('request_location')}: **{rh.get('donor_response')}** ({rh.get('fulfilment_status')})")
-          return
 
+     with tab_reg:
       left, right = st.columns([1.25, 0.85])
       with left:
         with st.container(border=True):
