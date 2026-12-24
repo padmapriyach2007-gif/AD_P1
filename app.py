@@ -4052,16 +4052,6 @@ def _render_unified_availability_section(
                 mc3.button("No Phone", key="uba_no_phone", disabled=True, use_container_width=True)
 
             bundle = st.session_state.get("uba_route_bundle")
-            mv_col, _ = st.columns([1.8, 2.2])
-            sel_mv = mv_col.radio(
-                "Map View",
-                ["Real World Satellite", "OpenStreetMap"],
-                format_func=lambda x: "🛰️ Satellite View" if x == "Real World Satellite" else "🗺️ Street View",
-                horizontal=True,
-                index=0 if st.session_state.get("map_view", "Real World Satellite") == "Real World Satellite" else 1,
-                key="uba_map_view_switch",
-            )
-            st.session_state.map_view = sel_mv
             map_fac = {
                 "id": selected_fac["id"],
                 "placeId": selected_fac.get("placeId") or selected_fac["id"],
