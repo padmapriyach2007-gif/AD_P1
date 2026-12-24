@@ -1,27 +1,96 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db/pool.js';
 import { BLOOD_GROUPS, getCompatibleDonorGroups, haversineDistanceKm, isBloodGroup } from '../services/compatibility.js';
+import { assessDonorEligibility } from '../services/lifelink.js';
 import { coarsenDonorCoords } from '../services/privacy.js';
 
 export const donorsRouter = Router();
 
-const donorSchema = z.object({
-  fullName: z.string().trim().min(2).max(160),
+interface OtpChallenge {
+  otp: string;
+  expiresAt: number;
+}
+const otpChallenges = new Map<string, OtpChallenge>();
+const verifiedPhones = new Map<string, number>();
+
+function normalizePhoneKey(raw: string): string {
+  return raw.replace(/[^\d+]/g, '');
+}
+
+const baseDonorObjectSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full Name is required.').max(160),
   bloodGroup: z.enum(BLOOD_GROUPS),
-  phone: z.string().trim().min(6).max(40),
+  phone: z.string().trim().min(6, 'Valid Mobile Number is required.').max(40),
+  age: z.number().int().min(16).max(80),
+  weightKg: z.number().min(30).max(250),
+  city: z.string().trim().min(2, 'City / Current Location is required.').max(120),
+  neverDonated: z.boolean().default(false),
+  lastDonationDate: z.string().trim().optional().nullable(),
+  consentNotifications: z.boolean().refine((v) => v === true, {
+    message: 'Consent to receive emergency donor notifications is required.',
+  }),
+  // Genuinely optional fields — never block registration
   email: z.string().trim().email().optional().nullable().or(z.literal('')),
-  city: z.string().trim().max(120).optional().nullable(),
   country: z.string().trim().max(120).optional().nullable(),
+  altPhone: z.string().trim().max(40).optional().nullable(),
   lat: z.number().finite().min(-90).max(90).optional().nullable(),
   lng: z.number().finite().min(-180).max(180).optional().nullable(),
-  age: z.number().int().min(16).max(80).optional().nullable(),
-  weightKg: z.number().min(30).max(250).optional().nullable(),
-  lastDonationDate: z.string().trim().optional().nullable(),
   availableForEmergency: z.boolean().default(true),
-  consentNotifications: z.boolean().default(false),
   locationSharingEnabled: z.boolean().default(false),
-  preferredContactMethod: z.enum(['Phone Call', 'SMS', 'WhatsApp', 'Email']).optional(),
+  preferredContactMethod: z.enum(['Phone Call', 'SMS', 'WhatsApp', 'Email']).optional().nullable(),
+  additionalNotes: z.string().trim().max(300).optional().nullable(),
+});
+
+const donorSchema = baseDonorObjectSchema.refine(
+  (d) => d.neverDonated || Boolean(d.lastDonationDate && d.lastDonationDate.trim().length > 0),
+  {
+    message: 'Select a Last Donation Date or choose "Never Donated".',
+    path: ['lastDonationDate'],
+  },
+);
+
+donorsRouter.post('/otp/send', (req, res) => {
+  const parsed = z.object({ phone: z.string().trim().min(6).max(40) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter a valid mobile number to send OTP.' });
+    return;
+  }
+  const key = normalizePhoneKey(parsed.data.phone);
+  const otp = String(crypto.randomInt(100000, 999999));
+  otpChallenges.set(key, { otp, expiresAt: Date.now() + 5 * 60_000 });
+  res.json({
+    sent: true,
+    expiresInSeconds: 300,
+    ...(process.env.NODE_ENV !== 'production' ? { verificationCodeHint: otp } : {}),
+  });
+});
+
+donorsRouter.post('/otp/verify', (req, res) => {
+  const parsed = z
+    .object({
+      phone: z.string().trim().min(6).max(40),
+      otp: z.string().trim().length(6),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter the 6-digit OTP.' });
+    return;
+  }
+  const key = normalizePhoneKey(parsed.data.phone);
+  const ch = otpChallenges.get(key);
+  if (!ch || ch.expiresAt < Date.now()) {
+    res.status(400).json({ error: 'OTP expired or not requested. Request a new OTP.' });
+    return;
+  }
+  if (ch.otp !== parsed.data.otp) {
+    res.status(400).json({ error: 'Incorrect OTP. Please try again.' });
+    return;
+  }
+  otpChallenges.delete(key);
+  verifiedPhones.set(key, Date.now() + 30 * 60_000);
+  res.json({ verified: true });
 });
 
 donorsRouter.get('/nearby', async (req, res, next) => {
@@ -164,6 +233,17 @@ donorsRouter.post('/register', async (req, res, next) => {
       return;
     }
     const d = parsed.data;
+    const phoneKey = normalizePhoneKey(d.phone);
+    const verifiedUntil = verifiedPhones.get(phoneKey) ?? 0;
+    const phoneOtpVerified = verifiedUntil > Date.now();
+    const effectiveLastDonation = d.neverDonated ? null : d.lastDonationDate || null;
+    const eligibility = assessDonorEligibility({
+      age: d.age,
+      weightKg: d.weightKg,
+      neverDonated: d.neverDonated,
+      lastDonationDate: effectiveLastDonation,
+    });
+
     const result = await query(
       `INSERT INTO donors
         (full_name, blood_group, phone, email, city, country, lat, lng, age, weight_kg, last_donation_date, available_for_emergency, consent_notifications, location_sharing_enabled)
@@ -177,19 +257,19 @@ donorsRouter.post('/register', async (req, res, next) => {
         d.bloodGroup,
         d.phone,
         d.email || null,
-        d.city ?? null,
+        d.city,
         d.country ?? null,
         d.lat ?? null,
         d.lng ?? null,
-        d.age ?? null,
-        d.weightKg ?? null,
-        d.lastDonationDate || null,
+        d.age,
+        d.weightKg,
+        effectiveLastDonation,
         d.availableForEmergency,
         d.consentNotifications,
         d.locationSharingEnabled,
       ],
     );
-    res.status(201).json({ donor: result.rows[0] });
+    res.status(201).json({ donor: result.rows[0], eligibility, phoneOtpVerified });
   } catch (err) {
     next(err);
   }
@@ -197,7 +277,7 @@ donorsRouter.post('/register', async (req, res, next) => {
 
 donorsRouter.patch('/:id', async (req, res, next) => {
   try {
-    const parsed = donorSchema.partial().safeParse(req.body);
+    const parsed = baseDonorObjectSchema.partial().safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid update fields.' });
       return;

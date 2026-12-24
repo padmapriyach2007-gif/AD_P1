@@ -66,6 +66,100 @@ export function calculateEligibility(
   };
 }
 
+export type DonorEligibilityStatus =
+  | 'Preliminary Eligible'
+  | 'Temporarily Not Eligible'
+  | 'Medical Screening Required';
+
+export interface DonorEligibilityAssessment {
+  status: DonorEligibilityStatus;
+  daysSinceLastDonation: number | null;
+  daysRemaining: number;
+  intervalDays: number;
+  nextEligibleDate: string | null;
+  reasons: string[];
+  disclaimer: string;
+}
+
+/**
+ * Automatic preliminary donor eligibility check (90-day interval, age 18-65, weight >= 50kg).
+ * Never claims final medical eligibility from form inputs alone.
+ */
+export function assessDonorEligibility(params: {
+  age: number | null | undefined;
+  weightKg: number | null | undefined;
+  neverDonated?: boolean;
+  lastDonationDate?: string | null;
+  intervalDays?: number;
+  nowDate?: Date;
+}): DonorEligibilityAssessment {
+  const intervalDays = params.intervalDays ?? 90;
+  const nowDate = params.nowDate ?? new Date();
+  const disclaimer =
+    'Preliminary check only — final eligibility is determined by medical screening at the blood bank.';
+  const reasons: string[] = [];
+
+  if (params.age === null || params.age === undefined || params.weightKg === null || params.weightKg === undefined) {
+    return {
+      status: 'Medical Screening Required',
+      daysSinceLastDonation: null,
+      daysRemaining: 0,
+      intervalDays,
+      nextEligibleDate: null,
+      reasons: ['Age and weight are required for preliminary eligibility assessment.'],
+      disclaimer,
+    };
+  }
+
+  let daysSinceLastDonation: number | null = null;
+  let daysRemaining = 0;
+  let nextEligibleDate: string | null = null;
+
+  if (!params.neverDonated && params.lastDonationDate) {
+    const last = new Date(params.lastDonationDate);
+    if (!Number.isNaN(last.getTime())) {
+      daysSinceLastDonation = Math.max(0, Math.floor((nowDate.getTime() - last.getTime()) / 86400000));
+      const elig = calculateEligibility(params.lastDonationDate, intervalDays, nowDate);
+      daysRemaining = elig.daysRemaining;
+      nextEligibleDate = elig.nextEligibleDate;
+      if (daysRemaining > 0) {
+        reasons.push(`90-day donation interval active (${daysRemaining} day(s) remaining until ${nextEligibleDate}).`);
+      }
+    } else {
+      reasons.push('Last donation date could not be verified.');
+      return {
+        status: 'Medical Screening Required',
+        daysSinceLastDonation: null,
+        daysRemaining: 0,
+        intervalDays,
+        nextEligibleDate: null,
+        reasons,
+        disclaimer,
+      };
+    }
+  }
+
+  if (params.age < 18 || params.age > 65) {
+    reasons.push(`Age (${params.age}) is outside the standard 18–65 year donation range.`);
+  }
+  if (params.weightKg < 50) {
+    reasons.push(`Weight (${params.weightKg} kg) is below the standard 50 kg minimum.`);
+  }
+
+  const status: DonorEligibilityStatus =
+    reasons.length > 0 ? 'Temporarily Not Eligible' : 'Preliminary Eligible';
+
+  return {
+    status,
+    daysSinceLastDonation,
+    daysRemaining,
+    intervalDays,
+    nextEligibleDate,
+    reasons,
+    disclaimer,
+  };
+}
+
 export function classifyStockLevel(units: number): StockLevel {
   if (units <= 0) return 'unavailable';
   if (units <= 3) return 'critical';

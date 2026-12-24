@@ -5917,61 +5917,114 @@ def render_donor_page() -> None:
     hero_heading = (
         f"Welcome back, {html.escape(str(dp['fullName']))}"
         if dp.get("isRegistered") and dp.get("fullName")
-        else "Become a BloodLink AI Donor"
+        else "BloodBee Donor Registration"
     )
     st.markdown(
         f"""
         <div class="bl-donor-hero">
-            <span class="bl-badge blood">❤️ DONOR COMMAND CENTER</span>
+            <span class="bl-badge blood">❤️ DONOR REGISTRATION</span>
             <h2>{hero_heading}</h2>
-            <p>Register your blood group, control approximate location sharing, verify eligibility, and respond to matching requests.</p>
+            <p>Simple, quick donor registration. Fields marked <span style="color:#fecaca;font-weight:800;">*</span> are mandatory.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    left, right = st.columns([1.2, 0.8])
+    left, right = st.columns([1.25, 0.85])
     with left:
-        with st.form("donor_profile_form"):
-            st.markdown("#### Donor Profile & Privacy Consent")
+        with st.container(border=True):
+            st.markdown("#### 1. Mandatory Donor Details")
+            avail = st.toggle("Availability Status: Available for Emergency Matching", value=bool(dp.get("availableForEmergency", True)), key="dnr_avail_toggle")
+            c1, c2 = st.columns(2)
+            full_name = c1.text_input("Full Name *", value=dp.get("fullName", ""), placeholder="e.g., Rahul Verma", key="dnr_full_name")
             current_bg = dp.get("bloodGroup", "O+")
             bg_index = BLOOD_GROUPS.index(current_bg) if current_bg in BLOOD_GROUPS else 0
-            bg = st.selectbox("Your Blood Group", BLOOD_GROUPS, index=bg_index)
-            c1, c2 = st.columns(2)
-            full_name = c1.text_input("Full Name *", value=dp["fullName"])
-            phone = c2.text_input("Phone Number *", value=dp["phone"])
-            c3, c4 = st.columns(2)
-            city = c3.text_input("City", value=dp["city"] or (st.session_state.location_label or ""))
-            country = c4.text_input("Country", value=dp["country"])
-            c5, c6 = st.columns(2)
-            age = c5.number_input("Age (years)", min_value=16, max_value=80, value=int(dp["age"] or 25))
-            weight = c6.number_input("Weight (kg)", min_value=30, max_value=250, value=int(dp["weightKg"] or 65))
-            last_str = st.text_input("Last Donation Date (YYYY-MM-DD, optional)", value=dp["lastDonationDate"])
-            avail = st.checkbox("Available for emergency matching", value=bool(dp["availableForEmergency"]))
-            consent = st.checkbox("I consent to receive emergency blood notifications", value=bool(dp["consentNotifications"]))
-            loc_share = st.checkbox(
-                "Share approximate (~1.2 km) location on the public map (never reveals exact address)",
-                value=bool(dp.get("locationSharingEnabled", False)),
-            )
+            bg = c2.selectbox("Blood Group *", BLOOD_GROUPS, index=bg_index, key="dnr_bg")
 
-            if st.form_submit_button("Save Donor Profile", type="primary"):
-                if not full_name.strip() or not phone.strip():
-                    st.error("Name and phone number are required.")
+            c3, c4 = st.columns(2)
+            age = c3.number_input("Age (years) *", min_value=16, max_value=80, value=int(dp.get("age") or 25), key="dnr_age")
+            weight = c4.number_input("Weight (kg) *", min_value=30, max_value=250, value=int(dp.get("weightKg") or 65), key="dnr_weight")
+
+            p1, p2, p3 = st.columns([1.6, 0.9, 1.1])
+            phone = p1.text_input("Mobile Number (OTP Verified) *", value=dp.get("phone", ""), placeholder="+91 98765 43210", key="dnr_phone")
+            if p2.button("Send OTP", key="dnr_send_otp", use_container_width=True):
+                if len("".join(ch for ch in phone if ch.isdigit())) < 6:
+                    st.warning("Enter a valid mobile number first.")
+                elif API_BASE_URL:
+                    try:
+                        r = requests.post(f"{API_BASE_URL}/api/donors/otp/send", json={"phone": phone.strip()}, timeout=6)
+                        if r.ok:
+                            st.session_state.dnr_otp_sent = True
+                            hint = (_safe_json(r) or {}).get("verificationCodeHint")
+                            st.info(f"OTP sent.{f' (Dev hint: {hint})' if hint else ''}")
+                        else:
+                            st.error("Unable to send OTP.")
+                    except Exception:
+                        st.error("OTP service unreachable.")
+                else:
+                    st.info("OTP verification connects automatically when the BloodBee backend API is configured.")
+            otp_code = p3.text_input("OTP Code", max_chars=6, placeholder="6 digits", key="dnr_otp_code")
+            if otp_code.strip() and API_BASE_URL and st.button("Verify OTP", key="dnr_verify_otp"):
+                try:
+                    vr = requests.post(f"{API_BASE_URL}/api/donors/otp/verify", json={"phone": phone.strip(), "otp": otp_code.strip()}, timeout=6)
+                    if vr.ok and (_safe_json(vr) or {}).get("verified"):
+                        st.session_state.dnr_phone_verified = True
+                        st.success("Mobile number verified.")
+                    else:
+                        st.error("Incorrect or expired OTP.")
+                except Exception:
+                    st.error("OTP verification unreachable.")
+
+            city = st.text_input("City / Current Location *", value=dp.get("city") or (st.session_state.location_label or ""), placeholder="e.g., Guntur, Andhra Pradesh", key="dnr_city")
+
+            d1, d2 = st.columns([1.3, 1.0])
+            never_donated = d2.checkbox("Never Donated", value=bool(dp.get("neverDonated", False)), key="dnr_never_donated")
+            default_last_d = dt.date.today() - dt.timedelta(days=120)
+            if dp.get("lastDonationDate"):
+                try:
+                    default_last_d = dt.date.fromisoformat(str(dp["lastDonationDate"]))
+                except ValueError:
+                    pass
+            last_d_val = d1.date_input("Last Donation Date *", value=default_last_d, max_value=dt.date.today(), disabled=never_donated, key="dnr_last_date")
+            last_str = "" if never_donated else last_d_val.isoformat()
+
+            consent = st.checkbox("I consent to receive emergency donor notifications *", value=bool(dp.get("consentNotifications", False)), key="dnr_consent")
+
+            with st.expander("2. Optional Details & Privacy Permissions (Never blocks registration)", expanded=False):
+                o1, o2 = st.columns(2)
+                pref_method = o1.selectbox("Preferred Notification Method", ["Phone Call", "SMS", "WhatsApp", "Email"], key="dnr_pref_method")
+                alt_phone = o2.text_input("Alternative Contact Details", placeholder="Optional backup phone/email", key="dnr_alt_phone")
+                add_notes = st.text_input("Additional Donor Preferences", placeholder="e.g., Available evenings / weekends", key="dnr_notes")
+                loc_share = st.checkbox(
+                    "Share approximate (~1.2 km) location on the public emergency map (exact address & phone are never exposed)",
+                    value=bool(dp.get("locationSharingEnabled", False)),
+                    key="dnr_loc_share",
+                )
+
+            if st.button("Save Donor Profile", type="primary", key="dnr_save_btn", use_container_width=True):
+                if not full_name.strip() or len("".join(ch for ch in phone if ch.isdigit())) < 6 or not city.strip():
+                    st.error("Full Name, valid Mobile Number, and City / Current Location are required.")
+                elif not consent:
+                    st.error("Please consent to receive emergency donor notifications to register.")
                 else:
                     updated = {
                         "isRegistered": True,
-                        "donorId": dp.get("donorId"),
+                        "donorId": dp.get("donorId") or f"dnr-{uuid.uuid4().hex[:6]}",
                         "fullName": full_name.strip(),
                         "bloodGroup": bg,
                         "phone": phone.strip(),
                         "city": city.strip(),
-                        "country": country.strip(),
+                        "country": dp.get("country", "India"),
                         "age": int(age),
                         "weightKg": int(weight),
-                        "lastDonationDate": last_str.strip(),
+                        "neverDonated": never_donated,
+                        "lastDonationDate": last_str,
                         "availableForEmergency": avail,
                         "consentNotifications": consent,
                         "locationSharingEnabled": loc_share,
+                        "preferredContactMethod": pref_method,
+                        "altPhone": alt_phone.strip(),
+                        "additionalNotes": add_notes.strip(),
                     }
                     if API_BASE_URL:
                         try:
@@ -5982,16 +6035,20 @@ def render_donor_page() -> None:
                                     "fullName": updated["fullName"],
                                     "bloodGroup": bg,
                                     "phone": updated["phone"],
-                                    "city": updated["city"] or None,
+                                    "city": updated["city"],
                                     "country": updated["country"] or None,
                                     "lat": center[0] if center else None,
                                     "lng": center[1] if center else None,
                                     "age": updated["age"],
                                     "weightKg": updated["weightKg"],
-                                    "lastDonationDate": updated["lastDonationDate"] or None,
+                                    "neverDonated": never_donated,
+                                    "lastDonationDate": last_str or None,
                                     "availableForEmergency": avail,
                                     "consentNotifications": consent,
                                     "locationSharingEnabled": loc_share,
+                                    "preferredContactMethod": pref_method,
+                                    "altPhone": alt_phone.strip() or None,
+                                    "additionalNotes": add_notes.strip() or None,
                                 },
                                 timeout=8,
                             )
@@ -6002,41 +6059,75 @@ def render_donor_page() -> None:
                         except Exception:
                             pass
                     st.session_state.donor_profile = updated
-                    st.success(f"Donor profile saved ({bg}). Approximate location sharing: {'ON' if loc_share else 'OFF'}.")
+                    st.success(f"Donor profile saved ({bg}). Availability: {'Available' if avail else 'Unavailable'}.")
 
     with right:
-        st.markdown("#### Quick Eligibility Check")
-        healthy = st.checkbox("Feeling healthy and well-rested today", value=True)
-        no_fever = st.checkbox("No fever, cold, or antibiotics (14 days)", value=True)
-        no_tattoo = st.checkbox("No tattoo/piercing/surgery (6 months)", value=True)
-
+        st.markdown("#### Automatic Eligibility Check")
+        days_since = None
         days_left = 0
-        if dp["lastDonationDate"]:
+        if not never_donated and last_str:
             try:
-                last_d = dt.date.fromisoformat(dp["lastDonationDate"])
-                next_d = last_d + dt.timedelta(days=WHOLE_BLOOD_INTERVAL_DAYS)
-                days_left = max(0, (next_d - dt.date.today()).days)
+                last_d = dt.date.fromisoformat(last_str)
+                days_since = max(0, (dt.date.today() - last_d).days)
+                days_left = max(0, WHOLE_BLOOD_INTERVAL_DAYS - days_since)
             except ValueError:
-                days_left = 0
+                days_since = None
 
-        eligible = 18 <= int(dp["age"]) <= 65 and int(dp["weightKg"]) >= 50 and healthy and no_fever and no_tattoo and days_left == 0
-        if eligible:
-            st.success("You appear eligible to donate! Final screening happens at the blood bank.")
-        elif days_left > 0:
-            st.warning(f"Recovery cooldown active: ~{days_left} day(s) remaining.")
+        reasons: list[str] = []
+        if not (18 <= int(age) <= 65):
+            reasons.append("Age must be between 18 and 65 years.")
+        if int(weight) < 50:
+            reasons.append("Weight must be at least 50 kg.")
+        if days_left > 0:
+            reasons.append(f"90-day donation interval active ({days_left} day(s) remaining).")
+
+        if not never_donated and days_since is None:
+            elig_status = "Medical Screening Required"
+            st.warning(f"Status: **{elig_status}** — Select Last Donation Date or check 'Never Donated'.")
+        elif reasons:
+            elig_status = "Temporarily Not Eligible"
+            st.warning(f"Status: **{elig_status}** — " + " ".join(reasons))
         else:
-            st.warning("Complete profile age (18–65), weight (≥50 kg), and health checks.")
+            elig_status = "Preliminary Eligible"
+            st.success(f"Status: **{elig_status}**")
+        if never_donated:
+            st.caption("Donation History: Never Donated (no 90-day recovery cooldown).")
+        elif days_since is not None:
+            st.caption(f"Days since last donation: **{days_since}** day(s) · 90-day interval remaining: **{days_left}** day(s).")
+        st.caption("Final eligibility is determined by medical screening at the blood bank.")
 
-        compat_reqs = [
-            r
-            for r in st.session_state.emergency_requests
-            if r.get("status") == "Active" and dp["bloodGroup"] in COMPATIBLE_DONORS.get(r["bloodGroup"], [])
-        ]
-        st.markdown(f"#### Compatible Active Requests ({len(compat_reqs)})")
+        compat_reqs = []
+        seen_req_ids: set[str] = set()
+        for r in st.session_state.emergency_requests:
+            rid = str(r.get("id") or r.get("requestCode") or r.get("hospitalName"))
+            if rid in seen_req_ids:
+                continue
+            seen_req_ids.add(rid)
+            if r.get("status") == "Active" and bg in COMPATIBLE_DONORS.get(r["bloodGroup"], []) and avail and consent:
+                compat_reqs.append((rid, r))
+
+        st.markdown(f"#### Matching Emergency Requests ({len(compat_reqs)})")
         if not compat_reqs:
-            st.caption(f"No active requests matching {dp['bloodGroup']} right now.")
-        for req in compat_reqs:
-            st.warning(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req['contactPhone']}")
+            st.caption(f"No active requests matching {bg} right now.")
+        dnr_resps = st.session_state.setdefault("dnr_sent_responses", {})
+        for rid, req in compat_reqs:
+            with st.container(border=True):
+                st.markdown(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req.get('contactPhone','')}")
+                rc1, rc2, rc3 = st.columns(3)
+                for col, r_type, r_lbl in ((rc1, "coming", "I Am Coming"), (rc2, "contact_me", "Contact Me"), (rc3, "not_available", "Unavailable")):
+                    if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True):
+                        if dnr_resps.get(rid) != r_type:
+                            dnr_resps[rid] = r_type
+                            if API_BASE_URL and dp.get("donorId"):
+                                try:
+                                    requests.post(
+                                        f"{API_BASE_URL}/api/platform/requests/{rid}/donor-response",
+                                        json={"donorId": dp["donorId"], "responseType": r_type, "message": f"{full_name} ({bg}): {r_lbl}"},
+                                        timeout=6,
+                                    )
+                                except Exception:
+                                    pass
+                            st.success(f"Recorded: {r_lbl}")
 
     centers = [f for f in st.session_state.facilities if f["kind"] != "hospital"][:4]
     if centers:
