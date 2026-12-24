@@ -2207,7 +2207,7 @@ def render_blood_request_dashboard() -> None:
             unsafe_allow_html=True,
         )
 
-        c1, c2 = st.columns(2, gap="large")
+        c1, c2, c3 = st.columns(3, gap="large")
         with c1:
             st.markdown(
                 """
@@ -2253,6 +2253,28 @@ def render_blood_request_dashboard() -> None:
                 st.session_state.intake_workspace = "donor"
                 st.rerun()
 
+        with c3:
+            st.markdown(
+                """
+                <div class="bl-ws-card bl-ws-don">
+                    <div class="bl-ws-icon bl-ws-icon-req">
+                        <svg viewBox="0 0 64 64" width="42" height="42" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <ellipse cx="32" cy="17" rx="18" ry="7" fill="rgba(255,255,255,0.96)"/>
+                            <path d="M14 17V31C14 34.9 22.1 38 32 38C41.9 38 50 34.9 50 31V17" stroke="rgba(255,255,255,0.96)" stroke-width="4.2"/>
+                            <path d="M14 31V46C14 49.9 22.1 53 32 53C41.9 53 50 49.9 50 46V31" stroke="rgba(255,255,255,0.96)" stroke-width="4.2"/>
+                        </svg>
+                    </div>
+                    <div class="bl-ws-title">BLOODBEE DATABASE HISTORY</div>
+                    <p class="bl-ws-desc">Explore persistent Patient Database requests, Donor Database records, eligibility logs, and backups.</p>
+                    <div class="bl-ws-hint">PATIENT DATABASE · DONOR DATABASE</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if st.button("ENTER WORKSPACE →", key="enter_ws_db_history", type="primary", use_container_width=True):
+                st.session_state.intake_workspace = "database_history"
+                st.rerun()
+
         if saved.get("submitted"):
             st.caption(
                 f"Saved request: **{saved.get('bloodGroup')}** · **{saved.get('unitsNeeded')} unit(s)** · "
@@ -2269,7 +2291,11 @@ def render_blood_request_dashboard() -> None:
         ws_label = (
             "BLOOD BANK AVAILABILITY DASHBOARD"
             if ws == "availability_dashboard"
-            else ("BLOOD BANK FINDER & NAVIGATION" if ws == "request" else "QUICK DONOR WORKSPACE")
+            else (
+                "BLOODBEE DATABASE HISTORY"
+                if ws == "database_history"
+                else ("BLOOD BANK FINDER & NAVIGATION" if ws == "request" else "QUICK DONOR WORKSPACE")
+            )
         )
         st.markdown(
             f'<div style="text-align:right;"><span class="bl-badge blood" style="letter-spacing:0.08em;">{ws_label}</span></div>',
@@ -2278,10 +2304,159 @@ def render_blood_request_dashboard() -> None:
 
     if ws == "availability_dashboard":
         _render_availability_dashboard()
+    elif ws == "database_history":
+        _render_bloodbee_database_history()
     elif ws == "request":
         _render_blood_bank_finder()
     else:
         render_donor_page()
+
+
+def _render_bloodbee_database_history() -> None:
+    """Dedicated BloodBee Database History workspace containing Patient Database and Donor Database."""
+    db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bloodbee_donors.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS donors (
+                id TEXT PRIMARY KEY, donor_code TEXT UNIQUE NOT NULL, full_name TEXT NOT NULL,
+                phone TEXT UNIQUE NOT NULL, phone_verified INTEGER NOT NULL DEFAULT 0, email TEXT,
+                age INTEGER, gender TEXT, blood_group TEXT NOT NULL, city TEXT,
+                account_status TEXT NOT NULL DEFAULT 'Active', last_donation_date TEXT,
+                eligibility_status TEXT NOT NULL DEFAULT 'Medical Screening Required',
+                total_successful_donations INTEGER NOT NULL DEFAULT 0,
+                available_for_emergency INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS patient_blood_requests (
+                id TEXT PRIMARY KEY, patient_name TEXT NOT NULL, blood_group TEXT NOT NULL,
+                component_type TEXT, units_needed INTEGER NOT NULL DEFAULT 1,
+                urgency TEXT, hospital_name TEXT NOT NULL, contact_phone TEXT,
+                status TEXT NOT NULL DEFAULT 'Active', created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS donations (
+                id TEXT PRIMARY KEY, donor_id TEXT NOT NULL, blood_group TEXT NOT NULL,
+                facility_name TEXT NOT NULL, donation_date TEXT NOT NULL, donation_status TEXT NOT NULL,
+                next_eligible_date TEXT, screening_outcome TEXT, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS donor_request_responses (
+                id TEXT PRIMARY KEY, request_id TEXT NOT NULL, donor_id TEXT NOT NULL,
+                required_blood_group TEXT NOT NULL, request_location TEXT NOT NULL,
+                request_date TEXT NOT NULL, donor_response TEXT NOT NULL,
+                response_timestamp TEXT NOT NULL, fulfilment_status TEXT NOT NULL DEFAULT 'Pending'
+            );
+            """
+        )
+        patient_rows = [dict(r) for r in conn.execute("SELECT * FROM patient_blood_requests ORDER BY created_at DESC").fetchall()]
+        donor_rows = [dict(r) for r in conn.execute("SELECT * FROM donors ORDER BY created_at DESC").fetchall()]
+        donation_rows = [dict(r) for r in conn.execute("SELECT * FROM donations ORDER BY donation_date DESC LIMIT 50").fetchall()]
+        resp_rows = [dict(r) for r in conn.execute("SELECT * FROM donor_request_responses ORDER BY response_timestamp DESC LIMIT 50").fetchall()]
+
+    # Merge any session emergency requests not yet in SQLite view
+    seen_p = {str(p.get("id")) for p in patient_rows}
+    for sr in st.session_state.get("emergency_requests", []):
+        sid = str(sr.get("id") or sr.get("requestCode") or "")
+        if sid and sid not in seen_p:
+            patient_rows.insert(0, {
+                "id": sid,
+                "patient_name": sr.get("patientName", "Patient"),
+                "blood_group": sr.get("bloodGroup", "O+"),
+                "component_type": sr.get("componentType", "Whole Blood"),
+                "units_needed": sr.get("unitsNeeded", 1),
+                "urgency": sr.get("urgency", "Urgent"),
+                "hospital_name": sr.get("hospitalName", "Hospital"),
+                "contact_phone": sr.get("contactPhone", ""),
+                "status": sr.get("status", "Active"),
+                "created_at": sr.get("createdAt", ""),
+            })
+
+    st.markdown(
+        """
+        <style>
+        .st-key-db_hist_scope div[data-baseweb="tab-list"] {
+            justify-content: center !important;
+            gap: 16px !important;
+            border-bottom: 1.5px solid #f7d6db !important;
+            margin-bottom: 16px !important;
+        }
+        .st-key-db_hist_scope button[data-baseweb="tab"] {
+            font-weight: 700 !important; font-size: 0.94rem !important;
+            color: #64748b !important; padding: 10px 22px !important;
+        }
+        .st-key-db_hist_scope button[data-baseweb="tab"][aria-selected="true"] {
+            color: #C8102E !important;
+        }
+        .st-key-db_hist_scope div[data-baseweb="tab-highlight"] {
+            background-color: #C8102E !important; height: 3px !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    with st.container(key="db_hist_scope"):
+        tab_patient, tab_donor = st.tabs(["Patient Database", "Donor Database"])
+
+        with tab_patient:
+            pm1, pm2, pm3, pm4 = st.columns(4)
+            pm1.metric("Total Patient Requests", len(patient_rows))
+            pm2.metric("Active Requests", sum(1 for p in patient_rows if p.get("status") == "Active"))
+            pm3.metric("Critical Priority", sum(1 for p in patient_rows if p.get("urgency") == "Critical"))
+            pm4.metric("Hospitals", len({str(p.get("hospital_name", "")).strip() for p in patient_rows if p.get("hospital_name")}))
+
+            pf1, pf2, pf3 = st.columns([2.2, 1.0, 1.0])
+            pq = pf1.text_input("Search Patient Database", placeholder="Search Patient Name, ID, or Hospital...", key="dbh_pq").strip().lower()
+            pbg = pf2.selectbox("Blood Group", ["All"] + list(BLOOD_GROUPS), key="dbh_pbg")
+            pf3.download_button(
+                "Export Patients (JSON)",
+                data=json.dumps(patient_rows, indent=2),
+                file_name=f"bloodbee-patients-{dt.date.today().isoformat()}.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+
+            p_filtered = [
+                p for p in patient_rows
+                if (pbg == "All" or p.get("blood_group") == pbg)
+                and (not pq or pq in f"{p.get('id','')} {p.get('patient_name','')} {p.get('hospital_name','')} {p.get('blood_group','')}".lower())
+            ]
+            if not p_filtered:
+                st.info("No patient blood requests recorded yet.")
+            for p in p_filtered:
+                masked_c = f"••••••{str(p.get('contact_phone',''))[-4:]}" if len(str(p.get("contact_phone", ""))) >= 4 else "Protected"
+                with st.expander(f"{p.get('patient_name')} · {p.get('blood_group')} ({p.get('units_needed',1)}u) — {p.get('hospital_name')} [{p.get('status')}]", expanded=False):
+                    st.caption(f"Request ID: {p.get('id')} · Component: {p.get('component_type') or 'Whole Blood'} · Urgency: {p.get('urgency')} · Contact: {masked_c} · Created: {str(p.get('created_at',''))[:19]}")
+
+        with tab_donor:
+            dm1, dm2, dm3, dm4, dm5 = st.columns(5)
+            dm1.metric("Total Donors", len(donor_rows))
+            dm2.metric("Successful Donations", sum(int(d.get("total_successful_donations") or 0) for d in donor_rows))
+            dm3.metric("Eligible Donors", sum(1 for d in donor_rows if d.get("eligibility_status") == "Preliminary Eligible"))
+            dm4.metric("Ineligible Donors", sum(1 for d in donor_rows if d.get("eligibility_status") == "Not Eligible Yet"))
+            dm5.metric("Emergency Responses", len(resp_rows))
+
+            df1, df2, df3 = st.columns([2.2, 1.0, 1.0])
+            dq = df1.text_input("Search Donor Database", placeholder="Search Donor ID, Name, or Mobile Number...", key="dbh_dq").strip().lower()
+            dbg = df2.selectbox("Blood Group", ["All"] + list(BLOOD_GROUPS), key="dbh_dbg")
+            df3.download_button(
+                "Export Donors (JSON)",
+                data=json.dumps({"donors": donor_rows, "donations": donation_rows, "responses": resp_rows}, indent=2),
+                file_name=f"bloodbee-donors-{dt.date.today().isoformat()}.json",
+                mime="application/json",
+                use_container_width=True,
+            )
+
+            d_filtered = [
+                d for d in donor_rows
+                if (dbg == "All" or d.get("blood_group") == dbg)
+                and (not dq or dq in f"{d.get('donor_code','')} {d.get('id','')} {d.get('full_name','')} {d.get('phone','')} {d.get('city','')}".lower())
+            ]
+            if not d_filtered:
+                st.info("No donors recorded in the database yet.")
+            for d in d_filtered:
+                masked_d = f"••••••{str(d.get('phone',''))[-4:]}" if len(str(d.get("phone", ""))) >= 4 else "Protected"
+                with st.expander(f"{d.get('donor_code')} · {d.get('full_name')} ({d.get('blood_group')}) — {d.get('eligibility_status')}", expanded=False):
+                    st.caption(f"City: {d.get('city') or '–'} · Phone: {masked_d} · Last Donation: {d.get('last_donation_date') or 'Never'} · Successful Donations: {d.get('total_successful_donations', 0)}")
 
 
 INDIA_STATE_DISTRICTS: dict[str, list[str]] = {
@@ -4834,6 +5009,27 @@ def _render_blood_bank_finder() -> None:
                         except Exception:
                             pass
                     st.session_state.emergency_requests = [req_record] + list(st.session_state.get("emergency_requests", []))
+                    try:
+                        _p_db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bloodbee_donors.db")
+                        with sqlite3.connect(_p_db) as _pconn:
+                            _pconn.execute(
+                                """CREATE TABLE IF NOT EXISTS patient_blood_requests (
+                                    id TEXT PRIMARY KEY, patient_name TEXT NOT NULL, blood_group TEXT NOT NULL,
+                                    component_type TEXT, units_needed INTEGER NOT NULL DEFAULT 1,
+                                    urgency TEXT, hospital_name TEXT NOT NULL, contact_phone TEXT,
+                                    status TEXT NOT NULL DEFAULT 'Active', created_at TEXT NOT NULL
+                                )"""
+                            )
+                            _pconn.execute(
+                                "INSERT OR REPLACE INTO patient_blood_requests VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (
+                                    req_record["id"], req_record["patientName"], bg, comp, int(custom_u),
+                                    req_record["urgency"], hosp_entered, p_phone_full, "Active", req_record["createdAt"],
+                                ),
+                            )
+                            _pconn.commit()
+                    except Exception:
+                        pass
                     st.session_state.uba_saved_req_sig = req_sig
 
             if st.session_state.center:
