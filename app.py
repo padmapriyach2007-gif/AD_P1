@@ -5991,6 +5991,29 @@ def render_donor_page() -> None:
         .st-key-dnr_scope div.stButton > button[kind="primary"]:active {
             transform: scale(0.98) !important;
         }
+        .st-key-dnr_scope div.stButton > button[kind="secondary"] {
+            background: linear-gradient(180deg, #FFFFFF 0%, #FFF1F2 100%) !important;
+            color: #9F0E25 !important;
+            border: 1.5px solid #F3A6B2 !important;
+            border-radius: 11px !important;
+            min-height: 42px !important;
+            font-weight: 700 !important;
+            box-shadow: 0 3px 10px rgba(200, 16, 46, 0.08) !important;
+            transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease !important;
+        }
+        .st-key-dnr_scope div.stButton > button[kind="secondary"]:hover:not(:disabled) {
+            transform: translateY(-1px) !important;
+            border-color: #C8102E !important;
+            background: linear-gradient(180deg, #FFF5F6 0%, #FFE4E6 100%) !important;
+            box-shadow: 0 6px 16px rgba(200, 16, 46, 0.16) !important;
+        }
+        .st-key-dnr_scope div.stButton > button[kind="secondary"]:active:not(:disabled) {
+            transform: scale(0.98) !important;
+        }
+        .st-key-dnr_scope div.stButton > button:disabled {
+            opacity: 0.52 !important;
+            cursor: not-allowed !important;
+        }
         .st-key-dnr_scope div[data-testid="stCheckbox"] input:checked + div {
             background-color: #C8102E !important;
             border-color: #C8102E !important;
@@ -6194,12 +6217,12 @@ def render_donor_page() -> None:
                     "(or FAST2SMS_API_KEY / MSG91_AUTH_KEY) in Streamlit Secrets to send real SMS OTPs.",
                 )
 
-            p1, p2, p3, p4 = st.columns([1.45, 0.85, 0.95, 0.85])
+            p1, p2, p3, p4 = st.columns([1.45, 0.85, 0.95, 0.85], vertical_alignment="bottom")
             phone = p1.text_input("Mobile Number (OTP Verified) *", value=dp.get("phone", ""), placeholder="+91 98765 43210", key="dnr_phone")
             if st.session_state.get("dnr_phone_verified_num") != _normalize_e164(phone) and st.session_state.get("dnr_phone_verified"):
                 st.session_state.dnr_phone_verified = False
 
-            if p2.button("Send OTP", key="dnr_send_otp", use_container_width=True):
+            if p2.button("Send OTP", key="dnr_send_otp", type="primary", use_container_width=True):
                 if len("".join(ch for ch in phone if ch.isdigit())) < 6:
                     st.warning("Enter a valid mobile number first.")
                 elif API_BASE_URL:
@@ -6263,7 +6286,7 @@ def render_donor_page() -> None:
 
             city = st.text_input("City / Current Location *", value=dp.get("city") or (st.session_state.location_label or ""), placeholder="e.g., Guntur, Andhra Pradesh", key="dnr_city")
 
-            d1, d2 = st.columns([1.3, 1.0])
+            d1, d2 = st.columns([1.3, 1.0], vertical_alignment="bottom")
             never_donated = d2.checkbox("Never Donated", value=bool(dp.get("neverDonated", False)), key="dnr_never_donated")
             default_last_d = dt.date.today() - dt.timedelta(days=120)
             if dp.get("lastDonationDate"):
