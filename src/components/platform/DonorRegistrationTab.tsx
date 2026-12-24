@@ -13,6 +13,7 @@ import type { BloodGroup } from '../../types/bloodlink';
 import { ALL_BLOOD_GROUPS, getCompatibleDonorGroupsForComponent } from '../../services/compatibility';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { BloodBagSvg } from './BloodCompatibilityGuide';
+import { DonorHistoryPanel } from './DonorHistoryPanel';
 import '../../styles/donorTab.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -175,6 +176,7 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
   const [altPhone, setAltPhone] = useState(donorProfile?.altPhone || '');
   const [additionalNotes, setAdditionalNotes] = useState(donorProfile?.additionalNotes || '');
 
+  const [donorSection, setDonorSection] = useState<'profile' | 'history'>('profile');
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10));
   const [locating, setLocating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -493,6 +495,31 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
 
   return (
     <div className="dnr-tab-scope ll-stack-sm">
+      <div className="bam-mode-tabs" role="tablist" aria-label="Donor workspace section">
+        <button
+          type="button"
+          className={`bam-mode-tab ${donorSection === 'profile' ? 'active' : ''}`}
+          onClick={() => setDonorSection('profile')}
+        >
+          Donor Registration &amp; Matching
+        </button>
+        <button
+          type="button"
+          className={`bam-mode-tab ${donorSection === 'history' ? 'active' : ''}`}
+          onClick={() => setDonorSection('history')}
+        >
+          Donor History &amp; Dashboard
+        </button>
+      </div>
+
+      {donorSection === 'history' ? (
+        <DonorHistoryPanel
+          backendConnected={backendConnected}
+          donorId={donorProfile?.id}
+          donorPhone={donorProfile?.phone || phone}
+        />
+      ) : (
+        <>
       <form className="ll-card ll-stack-sm" onSubmit={handleSubmit}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
@@ -921,6 +948,8 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
           })
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

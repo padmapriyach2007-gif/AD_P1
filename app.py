@@ -3,8 +3,10 @@ from __future__ import annotations
 import datetime as dt
 import html
 import importlib
+import json
 import math
 import os
+import sqlite3
 import uuid
 from typing import Any
 
@@ -6065,13 +6067,230 @@ def render_donor_page() -> None:
         <div class="dnr-creative-hero">
             <span class="dnr-bg-pill">🩸 BLOODBEE • LIFE-SAVING DONOR NETWORK</span>
             <h2>{hero_heading}</h2>
-            <p>Quick, privacy-first donor registration. Fields marked <strong style="color:#fecaca;">*</strong> are mandatory.</p>
+            <p>Quick, privacy-first donor registration &amp; persistent historical records. Fields marked <strong style="color:#fecaca;">*</strong> are mandatory.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
+    # Persistent SQLite Donor Database (survives logout, page refresh, and app restarts)
+    _DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bloodbee_donors.db")
+
+    def _donor_db_conn() -> sqlite3.Connection:
+        conn = sqlite3.connect(_DB_PATH)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def _donor_db_init() -> None:
+        with _donor_db_conn() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS donors (
+                    id TEXT PRIMARY KEY,
+                    donor_code TEXT UNIQUE NOT NULL,
+                    full_name TEXT NOT NULL,
+                    phone TEXT UNIQUE NOT NULL,
+                    phone_verified INTEGER NOT NULL DEFAULT 0,
+                    email TEXT,
+                    age INTEGER,
+                    gender TEXT,
+                    blood_group TEXT NOT NULL,
+                    city TEXT,
+                    account_status TEXT NOT NULL DEFAULT 'Active',
+                    last_donation_date TEXT,
+                    eligibility_status TEXT NOT NULL DEFAULT 'Medical Screening Required',
+                    total_successful_donations INTEGER NOT NULL DEFAULT 0,
+                    available_for_emergency INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS donor_profile_history (
+                    id TEXT PRIMARY KEY,
+                    donor_id TEXT NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+                    event_type TEXT NOT NULL,
+                    previous_data TEXT,
+                    new_data TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS donations (
+                    id TEXT PRIMARY KEY,
+                    donor_id TEXT NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+                    blood_group TEXT NOT NULL,
+                    facility_name TEXT NOT NULL,
+                    donation_date TEXT NOT NULL,
+                    donation_status TEXT NOT NULL,
+                    next_eligible_date TEXT,
+                    screening_outcome TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS emergency_requests (
+                    id TEXT PRIMARY KEY,
+                    blood_group TEXT NOT NULL,
+                    hospital_name TEXT NOT NULL,
+                    location_text TEXT,
+                    urgency TEXT,
+                    status TEXT NOT NULL DEFAULT 'Active',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS donor_request_responses (
+                    id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL,
+                    donor_id TEXT NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+                    required_blood_group TEXT NOT NULL,
+                    request_location TEXT NOT NULL,
+                    request_date TEXT NOT NULL,
+                    donor_response TEXT NOT NULL,
+                    response_timestamp TEXT NOT NULL,
+                    fulfilment_status TEXT NOT NULL DEFAULT 'Pending',
+                    UNIQUE (request_id, donor_id)
+                );
+                CREATE TABLE IF NOT EXISTS donor_eligibility_history (
+                    id TEXT PRIMARY KEY,
+                    donor_id TEXT NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+                    previous_status TEXT,
+                    current_status TEXT NOT NULL,
+                    last_donation_date TEXT,
+                    days_since_last INTEGER,
+                    remaining_waiting_days INTEGER NOT NULL DEFAULT 0,
+                    recalculated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS donor_notifications (
+                    id TEXT PRIMARY KEY,
+                    donor_id TEXT NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+                    request_id TEXT,
+                    channel TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    delivery_status TEXT NOT NULL,
+                    sent_at TEXT NOT NULL
+                );
+                """
+            )
+
+    _donor_db_init()
+
+    def _donor_db_upsert(upd: dict[str, Any], elig_status: str, days_since_val: int | None, days_left_val: int) -> str:
+        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        digits = "".join(ch for ch in str(upd.get("phone", "")) if ch.isdigit())[-10:]
+        with _donor_db_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM donors WHERE phone = ? OR (length(?) >= 6 AND substr(replace(replace(phone,'+',''),' ',''), -10) = ?) LIMIT 1",
+                (upd["phone"], digits, digits),
+            ).fetchone()
+            if row:
+                d_id = str(row["id"])
+                d_code = str(row["donor_code"])
+                prev_elig = str(row["eligibility_status"])
+                conn.execute(
+                    """UPDATE donors SET full_name=?, blood_group=?, phone=?, phone_verified=?, age=?, city=?,
+                       last_donation_date=COALESCE(?, last_donation_date), eligibility_status=?, available_for_emergency=?, updated_at=?
+                       WHERE id=?""",
+                    (
+                        upd["fullName"], upd["bloodGroup"], upd["phone"],
+                        1 if st.session_state.get("dnr_phone_verified") else int(row["phone_verified"]),
+                        int(upd["age"]), upd["city"], upd.get("lastDonationDate") or None,
+                        elig_status, 1 if upd.get("availableForEmergency") else 0, now_iso, d_id,
+                    ),
+                )
+                evt = "blood_group_change" if row["blood_group"] != upd["bloodGroup"] else "profile_update"
+                conn.execute(
+                    "INSERT INTO donor_profile_history (id, donor_id, event_type, previous_data, new_data, created_at) VALUES (?,?,?,?,?,?)",
+                    (uuid.uuid4().hex, d_id, evt, json.dumps(dict(row)), json.dumps(upd), now_iso),
+                )
+                conn.execute(
+                    """INSERT INTO donor_eligibility_history (id, donor_id, previous_status, current_status, last_donation_date, days_since_last, remaining_waiting_days, recalculated_at)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (uuid.uuid4().hex, d_id, prev_elig, elig_status, upd.get("lastDonationDate") or None, days_since_val, days_left_val, now_iso),
+                )
+            else:
+                d_id = str(upd.get("donorId") or f"dnr-{uuid.uuid4().hex[:8]}")
+                d_code = f"BB-DNR-{dt.datetime.now().strftime('%y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
+                conn.execute(
+                    """INSERT INTO donors (id, donor_code, full_name, phone, phone_verified, age, blood_group, city,
+                       last_donation_date, eligibility_status, total_successful_donations, available_for_emergency, created_at, updated_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?)""",
+                    (
+                        d_id, d_code, upd["fullName"], upd["phone"],
+                        1 if st.session_state.get("dnr_phone_verified") else 0,
+                        int(upd["age"]), upd["bloodGroup"], upd["city"],
+                        upd.get("lastDonationDate") or None, elig_status,
+                        1 if upd.get("availableForEmergency") else 0, now_iso, now_iso,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO donor_profile_history (id, donor_id, event_type, previous_data, new_data, created_at) VALUES (?,?,?,?,?,?)",
+                    (uuid.uuid4().hex, d_id, "registration", None, json.dumps(upd), now_iso),
+                )
+                conn.execute(
+                    """INSERT INTO donor_eligibility_history (id, donor_id, previous_status, current_status, last_donation_date, days_since_last, remaining_waiting_days, recalculated_at)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (uuid.uuid4().hex, d_id, None, elig_status, upd.get("lastDonationDate") or None, days_since_val, days_left_val, now_iso),
+                )
+            conn.commit()
+        upd["donorId"] = d_id
+        upd["donorCode"] = d_code
+        return d_id
+
     with st.container(key="dnr_scope"):
+      dnr_tab_mode = st.radio(
+          "Donor Workspace",
+          ["Donor Registration & Matching", "Donor History & Admin Dashboard"],
+          horizontal=True,
+          label_visibility="collapsed",
+          key="dnr_sub_view_mode",
+      )
+      if dnr_tab_mode == "Donor History & Admin Dashboard":
+          with _donor_db_conn() as conn:
+              all_dnrs = [dict(r) for r in conn.execute("SELECT * FROM donors ORDER BY created_at DESC").fetchall()]
+              all_dons = [dict(r) for r in conn.execute("SELECT * FROM donations ORDER BY donation_date DESC LIMIT 25").fetchall()]
+              all_resps = [dict(r) for r in conn.execute("SELECT * FROM donor_request_responses ORDER BY response_timestamp DESC LIMIT 50").fetchall()]
+              all_prof_h = [dict(r) for r in conn.execute("SELECT * FROM donor_profile_history ORDER BY created_at DESC LIMIT 30").fetchall()]
+              all_elig_h = [dict(r) for r in conn.execute("SELECT * FROM donor_eligibility_history ORDER BY recalculated_at DESC LIMIT 30").fetchall()]
+
+          m1, m2, m3, m4, m5, m6 = st.columns(6)
+          m1.metric("Total Donors", len(all_dnrs))
+          m2.metric("Successful Donations", sum(int(x.get("total_successful_donations") or 0) for x in all_dnrs))
+          m3.metric("Eligible Donors", sum(1 for x in all_dnrs if x.get("eligibility_status") == "Preliminary Eligible"))
+          m4.metric("Ineligible Donors", sum(1 for x in all_dnrs if x.get("eligibility_status") == "Not Eligible Yet"))
+          m5.metric("Active Responses", sum(1 for x in all_resps if x.get("donor_response") == "Accepted" and x.get("fulfilment_status") == "Pending"))
+          m6.metric("Recent Donations", len(all_dons))
+
+          sf1, sf2, sf3 = st.columns([2.2, 1.0, 1.0])
+          hq = sf1.text_input("Search Donor History", placeholder="Search Donor ID, Name, or Mobile Number...", key="dnr_hist_q").strip().lower()
+          hbg = sf2.selectbox("Blood Group Filter", ["All"] + list(BLOOD_GROUPS), key="dnr_hist_bg")
+          backup_payload = json.dumps(
+              {
+                  "exportedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+                  "donors": all_dnrs,
+                  "donor_profile_history": all_prof_h,
+                  "donations": all_dons,
+                  "donor_request_responses": all_resps,
+                  "donor_eligibility_history": all_elig_h,
+              },
+              indent=2,
+          )
+          sf3.download_button("Backup DB (JSON)", data=backup_payload, file_name=f"bloodbee-donors-{dt.date.today().isoformat()}.json", mime="application/json", use_container_width=True)
+
+          filtered_dnrs = [
+              d for d in all_dnrs
+              if (hbg == "All" or d.get("blood_group") == hbg)
+              and (not hq or hq in f"{d.get('donor_code','')} {d.get('id','')} {d.get('full_name','')} {d.get('phone','')} {d.get('city','')}".lower())
+          ]
+          st.markdown(f"#### Registered Donors ({len(filtered_dnrs)})")
+          if not filtered_dnrs:
+              st.info("No matching donor records found in the persistent database yet.")
+          for d in filtered_dnrs:
+              masked_phone = f"••••••{str(d.get('phone',''))[-4:]}" if len(str(d.get("phone", ""))) >= 4 else "Protected"
+              with st.expander(f"{d.get('donor_code')} · {d.get('full_name')} ({d.get('blood_group')}) — {d.get('eligibility_status')}", expanded=False):
+                  st.caption(f"City: {d.get('city') or '–'} · Phone: {masked_phone} · Last Donation: {d.get('last_donation_date') or 'Never'} · Successful Donations: {d.get('total_successful_donations', 0)}")
+                  d_hist = [x for x in all_dons if x.get("donor_id") == d.get("id")]
+                  e_hist = [x for x in all_elig_h if x.get("donor_id") == d.get("id")]
+                  r_hist = [x for x in all_resps if x.get("donor_id") == d.get("id")]
+                  st.markdown(f"**Donations ({len(d_hist)})** · **Eligibility Recalculations ({len(e_hist)})** · **Emergency Responses ({len(r_hist)})**")
+                  for rh in r_hist[:5]:
+                      st.caption(f"• {rh.get('response_timestamp','')[:16]} — {rh.get('required_blood_group')} at {rh.get('request_location')}: **{rh.get('donor_response')}** ({rh.get('fulfilment_status')})")
+          return
+
       left, right = st.columns([1.25, 0.85])
       with left:
         with st.container(border=True):
@@ -6375,8 +6594,9 @@ def render_donor_page() -> None:
                                     updated["donorId"] = data["donor"].get("id")
                         except Exception:
                             pass
+                    _donor_db_upsert(updated, "Preliminary Eligible", days_since_pre, days_left_pre)
                     st.session_state.donor_profile = updated
-                    st.success(f"Donor profile saved ({bg}). Availability: {'Available' if avail else 'Unavailable'}.")
+                    st.success(f"Donor profile saved ({updated.get('donorCode', bg)}). Availability: {'Available' if avail else 'Unavailable'}.")
 
       with right:
         with st.container(border=True):
@@ -6444,6 +6664,25 @@ def render_donor_page() -> None:
                         if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True, disabled=btn_disabled):
                             if dnr_resps.get(rid) != r_type:
                                 dnr_resps[rid] = r_type
+                                if dp.get("donorId"):
+                                    try:
+                                        with _donor_db_conn() as conn:
+                                            conn.execute(
+                                                """INSERT OR REPLACE INTO donor_request_responses
+                                                   (id, request_id, donor_id, required_blood_group, request_location, request_date, donor_response, response_timestamp, fulfilment_status)
+                                                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                                                (
+                                                    uuid.uuid4().hex, rid, str(dp["donorId"]),
+                                                    str(req.get("bloodGroup", bg)), str(req.get("hospitalName", "Hospital")),
+                                                    str(req.get("createdAt") or dt.datetime.now(dt.timezone.utc).isoformat()),
+                                                    "Accepted" if r_type in ("coming", "contact_me") else "Declined",
+                                                    dt.datetime.now(dt.timezone.utc).isoformat(),
+                                                    "Pending",
+                                                ),
+                                            )
+                                            conn.commit()
+                                    except Exception:
+                                        pass
                                 if API_BASE_URL and dp.get("donorId"):
                                     try:
                                         requests.post(

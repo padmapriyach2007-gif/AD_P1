@@ -270,7 +270,9 @@ export function createPlatformRouter(io: SocketIOServer) {
           d.donorId,
         ]);
         const hist = await query<{ latest: string | null }>(
-          `SELECT MAX(donated_at)::date::text AS latest FROM donations WHERE donor_id = $1`,
+          `SELECT MAX(donation_date)::date::text AS latest
+           FROM donations
+           WHERE donor_id = $1 AND COALESCE(donation_status, 'Completed') = 'Completed'`,
           [d.donorId],
         );
         const dbLast = donorRow.rows[0]?.last_donation_date ?? null;
@@ -316,6 +318,24 @@ export function createPlatformRouter(io: SocketIOServer) {
           d.estimatedArrivalMinutes ?? null,
           d.responseType === 'coming' ? 'en_route' : 'pending',
           d.message,
+        ],
+      );
+
+      await query(
+        `INSERT INTO donor_request_responses
+          (request_id, donor_id, required_blood_group, request_location, request_date, donor_response, response_timestamp, fulfilment_status)
+         SELECT $1, $2, er.blood_group, er.hospital_name || ', ' || er.location_text, er.created_at, $3, NOW(),
+                CASE WHEN er.status = 'Fulfilled' THEN 'Fulfilled' WHEN er.status = 'Cancelled' THEN 'Cancelled' ELSE 'Pending' END
+         FROM emergency_requests er
+         WHERE er.id = $1
+         ON CONFLICT (request_id, donor_id)
+         DO UPDATE SET donor_response = EXCLUDED.donor_response,
+                       response_timestamp = NOW(),
+                       fulfilment_status = EXCLUDED.fulfilment_status`,
+        [
+          req.params.id,
+          d.donorId,
+          d.responseType === 'coming' || d.responseType === 'contact_me' ? 'Accepted' : 'Declined',
         ],
       );
 

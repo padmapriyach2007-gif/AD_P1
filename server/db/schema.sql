@@ -602,3 +602,65 @@ CREATE TABLE IF NOT EXISTS facility_verification_audit (
 );
 
 CREATE INDEX IF NOT EXISTS idx_fva_facility ON facility_verification_audit (facility_id, created_at DESC);
+
+-- Centralized Donor Database & Historical Records Management System
+ALTER TABLE donors ADD COLUMN IF NOT EXISTS donor_code TEXT UNIQUE;
+ALTER TABLE donors ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE donors ADD COLUMN IF NOT EXISTS gender TEXT;
+ALTER TABLE donors ADD COLUMN IF NOT EXISTS account_status TEXT NOT NULL DEFAULT 'Active' CHECK (account_status IN ('Active','Paused','Suspended'));
+ALTER TABLE donors ADD COLUMN IF NOT EXISTS eligibility_status TEXT NOT NULL DEFAULT 'Medical Screening Required';
+ALTER TABLE donors ADD COLUMN IF NOT EXISTS total_successful_donations INTEGER NOT NULL DEFAULT 0;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_donors_phone_unique ON donors (phone);
+
+ALTER TABLE donations ADD COLUMN IF NOT EXISTS blood_group TEXT;
+ALTER TABLE donations ADD COLUMN IF NOT EXISTS facility_name TEXT;
+ALTER TABLE donations ADD COLUMN IF NOT EXISTS donation_status TEXT NOT NULL DEFAULT 'Completed' CHECK (donation_status IN ('Scheduled','Completed','Cancelled','Rejected'));
+
+CREATE TABLE IF NOT EXISTS donor_profile_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  donor_id UUID NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('registration','profile_update','blood_group_change','contact_update','status_change')),
+  previous_data JSONB,
+  new_data JSONB NOT NULL,
+  changed_fields TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_dph_donor ON donor_profile_history (donor_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS donor_request_responses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  request_id UUID NOT NULL REFERENCES emergency_requests(id) ON DELETE CASCADE,
+  donor_id UUID NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+  required_blood_group TEXT NOT NULL,
+  request_location TEXT NOT NULL,
+  request_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  donor_response TEXT NOT NULL CHECK (donor_response IN ('Accepted','Declined','No Response')),
+  response_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  fulfilment_status TEXT NOT NULL DEFAULT 'Pending' CHECK (fulfilment_status IN ('Pending','Fulfilled','Cancelled')),
+  UNIQUE (request_id, donor_id)
+);
+CREATE INDEX IF NOT EXISTS idx_drr_donor ON donor_request_responses (donor_id, response_timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS donor_eligibility_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  donor_id UUID NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+  previous_status TEXT,
+  current_status TEXT NOT NULL,
+  last_donation_date DATE,
+  days_since_last_donation INTEGER,
+  remaining_waiting_days INTEGER NOT NULL DEFAULT 0,
+  recalculated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_deh_donor ON donor_eligibility_history (donor_id, recalculated_at DESC);
+
+CREATE TABLE IF NOT EXISTS donor_notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  donor_id UUID NOT NULL REFERENCES donors(id) ON DELETE CASCADE,
+  request_id UUID REFERENCES emergency_requests(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('sms','in_app','email','whatsapp')),
+  message TEXT NOT NULL,
+  delivery_status TEXT NOT NULL DEFAULT 'sent' CHECK (delivery_status IN ('queued','sent','delivered','failed')),
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_dn_donor ON donor_notifications (donor_id, sent_at DESC);

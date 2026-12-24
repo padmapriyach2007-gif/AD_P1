@@ -1,8 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { query } from '../db/pool.js';
+import { getPool, query } from '../db/pool.js';
+import { requireAuth, requireRole, type AuthenticatedRequest } from '../middleware/auth.js';
+import { verifyAuthToken } from '../services/auth.js';
 import { BLOOD_GROUPS, getCompatibleDonorGroups, haversineDistanceKm, isBloodGroup } from '../services/compatibility.js';
-import { assessDonorEligibility } from '../services/lifelink.js';
+import {
+  applyDonationOutcome,
+  computeAdminDashboardSummary,
+  detectProfileChangedFields,
+  generateUniqueDonorCode,
+  maskDonorPhoneForPublic,
+} from '../services/donorHistory.js';
+import { assessDonorEligibility, type DonorEligibilityStatus } from '../services/lifelink.js';
 import { coarsenDonorCoords } from '../services/privacy.js';
 import { generateSixDigitOtp, normalizeE164Phone, sendOtpSms } from '../services/smsOtp.js';
 
@@ -240,6 +249,332 @@ donorsRouter.patch('/:id/location-sharing', async (req, res, next) => {
   }
 });
 
+donorsRouter.get('/:id/history', async (req, res, next) => {
+  try {
+    const donorId = req.params.id;
+    let isAuthorizedAdmin = false;
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) {
+      try {
+        const claims = verifyAuthToken(authHeader.slice(7));
+        if (claims?.role === 'admin') isAuthorizedAdmin = true;
+      } catch {
+        // Non-admin token
+      }
+    }
+
+    const donorRes = await query<{
+      id: string;
+      donorCode: string | null;
+      fullName: string;
+      phone: string;
+      email: string | null;
+      age: number | null;
+      gender: string | null;
+      bloodGroup: string;
+      city: string | null;
+      accountStatus: string | null;
+      lastDonationDate: string | null;
+      eligibilityStatus: string | null;
+      totalSuccessfulDonations: number | null;
+      createdAt: string;
+    }>(
+      `SELECT id, donor_code AS "donorCode", full_name AS "fullName", phone, email, age, gender,
+              blood_group AS "bloodGroup", city, account_status AS "accountStatus",
+              last_donation_date::text AS "lastDonationDate", eligibility_status AS "eligibilityStatus",
+              total_successful_donations AS "totalSuccessfulDonations", created_at AS "createdAt"
+       FROM donors WHERE id = $1 LIMIT 1`,
+      [donorId],
+    );
+    if (donorRes.rows.length === 0) {
+      res.status(404).json({ error: 'Donor not found.' });
+      return;
+    }
+    const donor = donorRes.rows[0];
+    const viewerPhoneMatch =
+      typeof req.query.phone === 'string' &&
+      req.query.phone.replace(/\D/g, '').slice(-10) === donor.phone.replace(/\D/g, '').slice(-10);
+    const canSeePii = isAuthorizedAdmin || viewerPhoneMatch;
+
+    const [regHist, donHist, reqHist, eligHist, notifHist] = await Promise.all([
+      query(
+        `SELECT id, event_type AS "eventType", changed_fields AS "changedFields", created_at AS "createdAt"
+         FROM donor_profile_history WHERE donor_id = $1 ORDER BY created_at DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, blood_group AS "bloodGroup", facility_name AS "facilityName",
+                donation_date::text AS "donationDate", donation_status AS "donationStatus",
+                next_potential_eligibility_date::text AS "nextEligibleDate",
+                screening_status AS "screeningStatus", created_at AS "createdAt"
+         FROM donations WHERE donor_id = $1 ORDER BY donation_date DESC, created_at DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, request_id AS "requestId", required_blood_group AS "requiredBloodGroup",
+                request_location AS "requestLocation", request_date AS "requestDate",
+                donor_response AS "donorResponse", response_timestamp AS "responseTimestamp",
+                fulfilment_status AS "fulfilmentStatus"
+         FROM donor_request_responses WHERE donor_id = $1 ORDER BY response_timestamp DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, previous_status AS "previousStatus", current_status AS "currentStatus",
+                last_donation_date::text AS "lastDonationDate",
+                days_since_last_donation AS "daysSinceLastDonation",
+                remaining_waiting_days AS "remainingWaitingDays",
+                recalculated_at AS "recalculatedAt"
+         FROM donor_eligibility_history WHERE donor_id = $1 ORDER BY recalculated_at DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, request_id AS "requestId", channel, message, delivery_status AS "deliveryStatus", sent_at AS "sentAt"
+         FROM donor_notifications WHERE donor_id = $1 ORDER BY sent_at DESC LIMIT 50`,
+        [donorId],
+      ),
+    ]);
+
+    res.json({
+      donor: {
+        ...donor,
+        phone: canSeePii ? donor.phone : maskDonorPhoneForPublic(donor.phone),
+        email: canSeePii ? donor.email : null,
+      },
+      registrationHistory: regHist.rows,
+      donationHistory: donHist.rows,
+      emergencyRequestHistory: reqHist.rows,
+      eligibilityHistory: eligHist.rows,
+      notificationHistory: notifHist.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+donorsRouter.post('/:id/donations', async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        bloodGroup: z.enum(BLOOD_GROUPS),
+        facilityName: z.string().trim().min(2).max(160),
+        donationDate: z.string().trim().min(8).max(20),
+        status: z.enum(['Scheduled', 'Completed', 'Cancelled', 'Rejected']).default('Completed'),
+        screeningOutcome: z.enum(['pending', 'cleared', 'deferred']).default('cleared'),
+        notes: z.string().trim().max(300).default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid donation record.' });
+      return;
+    }
+
+    const pool = getPool();
+    if (!pool) {
+      res.status(503).json({ error: 'Database pool is not configured.' });
+      return;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const dRes = await client.query<{
+        id: string;
+        age: number | null;
+        weight_kg: number | null;
+        last_donation_date: string | null;
+        eligibility_status: string | null;
+        total_successful_donations: number | null;
+      }>(
+        `SELECT id, age, weight_kg, last_donation_date::text, eligibility_status, total_successful_donations
+         FROM donors WHERE id = $1 FOR UPDATE`,
+        [req.params.id],
+      );
+      if (dRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ error: 'Donor not found.' });
+        return;
+      }
+      const cur = dRes.rows[0];
+      const outcome = applyDonationOutcome({
+        currentLastDonationDate: cur.last_donation_date,
+        currentSuccessfulCount: cur.total_successful_donations ?? 0,
+        currentEligibilityStatus: (cur.eligibility_status as DonorEligibilityStatus) || 'Medical Screening Required',
+        age: cur.age,
+        weightKg: cur.weight_kg,
+        donation: {
+          donorId: req.params.id,
+          bloodGroup: parsed.data.bloodGroup,
+          facilityName: parsed.data.facilityName,
+          donationDate: parsed.data.donationDate,
+          status: parsed.data.status,
+          screeningOutcome: parsed.data.screeningOutcome,
+          notes: parsed.data.notes,
+        },
+      });
+
+      const ins = await client.query(
+        `INSERT INTO donations
+          (donor_id, blood_group, facility_name, donation_date, donation_status, screening_status, next_potential_eligibility_date, notes)
+         VALUES ($1, $2, $3, $4::date, $5, $6, $7::date, $8)
+         RETURNING id, donor_id AS "donorId", blood_group AS "bloodGroup", facility_name AS "facilityName",
+                   donation_date::text AS "donationDate", donation_status AS "donationStatus",
+                   next_potential_eligibility_date::text AS "nextEligibleDate", screening_status AS "screeningStatus"`,
+        [
+          req.params.id,
+          parsed.data.bloodGroup,
+          parsed.data.facilityName,
+          parsed.data.donationDate,
+          parsed.data.status,
+          parsed.data.screeningOutcome,
+          outcome.newEligibility.nextEligibleDate,
+          parsed.data.notes,
+        ],
+      );
+
+      if (outcome.shouldUpdateDonorStats) {
+        await client.query(
+          `UPDATE donors
+           SET last_donation_date = $2::date,
+               total_successful_donations = $3,
+               eligibility_status = $4,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            req.params.id,
+            outcome.nextLastDonationDate,
+            outcome.nextSuccessfulCount,
+            outcome.newEligibility.status,
+          ],
+        );
+        await client.query(
+          `INSERT INTO donor_eligibility_history
+            (donor_id, previous_status, current_status, last_donation_date, days_since_last_donation, remaining_waiting_days)
+           VALUES ($1, $2, $3, $4::date, $5, $6)`,
+          [
+            req.params.id,
+            outcome.previousEligibilityStatus,
+            outcome.newEligibility.status,
+            outcome.nextLastDonationDate,
+            outcome.newEligibility.daysSinceLastDonation,
+            outcome.newEligibility.daysRemaining,
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+      res.status(201).json({ donation: ins.rows[0], eligibility: outcome.newEligibility });
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+donorsRouter.get(
+  '/admin/dashboard',
+  requireAuth,
+  requireRole('admin'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+      const bg = typeof req.query.bloodGroup === 'string' ? req.query.bloodGroup.trim() : '';
+
+      const [donorsRes, respRes, recentDonRes] = await Promise.all([
+        query<{
+          id: string;
+          donorCode: string | null;
+          fullName: string;
+          phone: string;
+          email: string | null;
+          bloodGroup: string;
+          city: string | null;
+          accountStatus: string | null;
+          lastDonationDate: string | null;
+          eligibilityStatus: string | null;
+          totalSuccessfulDonations: number | null;
+          createdAt: string;
+        }>(
+          `SELECT id, donor_code AS "donorCode", full_name AS "fullName", phone, email,
+                  blood_group AS "bloodGroup", city, account_status AS "accountStatus",
+                  last_donation_date::text AS "lastDonationDate", eligibility_status AS "eligibilityStatus",
+                  total_successful_donations AS "totalSuccessfulDonations", created_at AS "createdAt"
+           FROM donors ORDER BY created_at DESC LIMIT 500`,
+        ),
+        query<{ donorResponse: string; fulfilmentStatus: string }>(
+          `SELECT donor_response AS "donorResponse", fulfilment_status AS "fulfilmentStatus" FROM donor_request_responses`,
+        ),
+        query(
+          `SELECT d.id, d.donor_id AS "donorId", dn.donor_code AS "donorCode", dn.full_name AS "donorName",
+                  COALESCE(d.blood_group, dn.blood_group) AS "bloodGroup", d.facility_name AS "facilityName",
+                  d.donation_date::text AS "donationDate", d.donation_status AS "donationStatus"
+           FROM donations d
+           JOIN donors dn ON dn.id = d.donor_id
+           ORDER BY d.donation_date DESC, d.created_at DESC
+           LIMIT 25`,
+        ),
+      ]);
+
+      const summary = computeAdminDashboardSummary(
+        donorsRes.rows.map((r) => ({
+          eligibilityStatus: r.eligibilityStatus || 'Medical Screening Required',
+          totalSuccessfulDonations: r.totalSuccessfulDonations ?? 0,
+        })),
+        respRes.rows,
+      );
+
+      const filteredDonors = donorsRes.rows.filter((d) => {
+        if (bg && bg !== 'All' && d.bloodGroup !== bg) return false;
+        if (!q) return true;
+        return `${d.donorCode || ''} ${d.id} ${d.fullName} ${d.phone} ${d.bloodGroup} ${d.city || ''}`
+          .toLowerCase()
+          .includes(q);
+      });
+
+      res.json({
+        summary,
+        donors: filteredDonors,
+        recentDonations: recentDonRes.rows,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+donorsRouter.get(
+  '/admin/backup',
+  requireAuth,
+  requireRole('admin'),
+  async (_req: AuthenticatedRequest, res, next) => {
+    try {
+      const [donors, profileHist, donations, responses, eligHist, notifs] = await Promise.all([
+        query('SELECT * FROM donors ORDER BY created_at DESC'),
+        query('SELECT * FROM donor_profile_history ORDER BY created_at DESC'),
+        query('SELECT * FROM donations ORDER BY created_at DESC'),
+        query('SELECT * FROM donor_request_responses ORDER BY response_timestamp DESC'),
+        query('SELECT * FROM donor_eligibility_history ORDER BY recalculated_at DESC'),
+        query('SELECT * FROM donor_notifications ORDER BY sent_at DESC'),
+      ]);
+      res.json({
+        exportedAt: new Date().toISOString(),
+        tables: {
+          donors: donors.rows,
+          donor_profile_history: profileHist.rows,
+          donations: donations.rows,
+          donor_request_responses: responses.rows,
+          donor_eligibility_history: eligHist.rows,
+          donor_notifications: notifs.rows,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 donorsRouter.get('/count', async (_req, res, next) => {
   try {
     const result = await query<{ count: string }>('SELECT COUNT(*)::text AS count FROM donors');
@@ -293,7 +628,9 @@ async function resolveAuthoritativeLastDonation(params: {
 
     if (resolvedDonorId) {
       const hist = await query<{ latest: string | null }>(
-        `SELECT MAX(donated_at)::date::text AS latest FROM donations WHERE donor_id = $1`,
+        `SELECT MAX(donation_date)::date::text AS latest
+         FROM donations
+         WHERE donor_id = $1 AND COALESCE(donation_status, 'Completed') = 'Completed'`,
         [resolvedDonorId],
       );
       const histDate = hist.rows[0]?.latest || null;
@@ -365,32 +702,183 @@ donorsRouter.post('/register', async (req, res, next) => {
       return;
     }
 
-    const result = await query(
-      `INSERT INTO donors
-        (full_name, blood_group, phone, email, city, country, lat, lng, age, weight_kg, last_donation_date, available_for_emergency, consent_notifications, location_sharing_enabled)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-       RETURNING id, full_name AS "fullName", blood_group AS "bloodGroup", city, country,
-                 age, weight_kg AS "weightKg", last_donation_date AS "lastDonationDate",
-                 available_for_emergency AS "availableForEmergency", consent_notifications AS "consentNotifications",
-                 location_sharing_enabled AS "locationSharingEnabled", created_at AS "createdAt"`,
-      [
-        d.fullName,
-        d.bloodGroup,
-        d.phone,
-        d.email || null,
-        d.city,
-        d.country ?? null,
-        d.lat ?? null,
-        d.lng ?? null,
-        d.age,
-        d.weightKg,
-        effectiveLastDonation,
-        d.availableForEmergency,
-        d.consentNotifications,
-        d.locationSharingEnabled,
-      ],
-    );
-    res.status(201).json({ donor: result.rows[0], eligibility, phoneOtpVerified });
+    const pool = getPool();
+    if (!pool) {
+      res.status(503).json({ error: 'Database pool is not configured.' });
+      return;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const digits = d.phone.replace(/\D/g, '').slice(-10);
+      const existingRes = await client.query<{
+        id: string;
+        donor_code: string | null;
+        full_name: string;
+        blood_group: string;
+        phone: string;
+        email: string | null;
+        city: string | null;
+        eligibility_status: string | null;
+        total_successful_donations: number | null;
+      }>(
+        `SELECT id, donor_code, full_name, blood_group, phone, email, city, eligibility_status, total_successful_donations
+         FROM donors
+         WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') LIKE '%' || $1
+         LIMIT 1`,
+        [digits],
+      );
+      const existing = existingRes.rows[0] ?? null;
+
+      let donorRow;
+      if (existing) {
+        const donorCode = existing.donor_code || generateUniqueDonorCode(existing.id);
+        const upd = await client.query(
+          `UPDATE donors SET
+            donor_code = $2,
+            full_name = $3,
+            blood_group = $4,
+            phone = $5,
+            phone_verified = phone_verified OR $6,
+            email = COALESCE($7, email),
+            city = $8,
+            country = COALESCE($9, country),
+            lat = COALESCE($10, lat),
+            lng = COALESCE($11, lng),
+            age = $12,
+            weight_kg = $13,
+            last_donation_date = COALESCE($14, last_donation_date),
+            available_for_emergency = $15,
+            consent_notifications = $16,
+            location_sharing_enabled = $17,
+            eligibility_status = $18,
+            updated_at = NOW()
+           WHERE id = $1
+           RETURNING id, donor_code AS "donorCode", full_name AS "fullName", blood_group AS "bloodGroup",
+                     city, country, age, weight_kg AS "weightKg", last_donation_date::text AS "lastDonationDate",
+                     available_for_emergency AS "availableForEmergency", consent_notifications AS "consentNotifications",
+                     location_sharing_enabled AS "locationSharingEnabled", account_status AS "accountStatus",
+                     eligibility_status AS "eligibilityStatus", total_successful_donations AS "totalSuccessfulDonations",
+                     phone_verified AS "phoneVerified", created_at AS "createdAt"`,
+          [
+            existing.id,
+            donorCode,
+            d.fullName,
+            d.bloodGroup,
+            d.phone,
+            phoneOtpVerified,
+            d.email || null,
+            d.city,
+            d.country ?? null,
+            d.lat ?? null,
+            d.lng ?? null,
+            d.age,
+            d.weightKg,
+            effectiveLastDonation,
+            d.availableForEmergency,
+            d.consentNotifications,
+            d.locationSharingEnabled,
+            eligibility.status,
+          ],
+        );
+        donorRow = upd.rows[0];
+
+        const diff = detectProfileChangedFields(
+          {
+            fullName: existing.full_name,
+            bloodGroup: existing.blood_group,
+            phone: existing.phone,
+            email: existing.email,
+            city: existing.city,
+          },
+          {
+            fullName: d.fullName,
+            bloodGroup: d.bloodGroup,
+            phone: d.phone,
+            email: d.email || null,
+            city: d.city,
+          },
+        );
+        await client.query(
+          `INSERT INTO donor_profile_history (donor_id, event_type, previous_data, new_data, changed_fields)
+           VALUES ($1, $2, $3::jsonb, $4::jsonb, $5)`,
+          [existing.id, diff.eventType, JSON.stringify(existing), JSON.stringify(donorRow), diff.changedFields],
+        );
+        await client.query(
+          `INSERT INTO donor_eligibility_history
+            (donor_id, previous_status, current_status, last_donation_date, days_since_last_donation, remaining_waiting_days)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            existing.id,
+            existing.eligibility_status,
+            eligibility.status,
+            effectiveLastDonation,
+            eligibility.daysSinceLastDonation,
+            eligibility.daysRemaining,
+          ],
+        );
+      } else {
+        const donorCode = generateUniqueDonorCode();
+        const ins = await client.query(
+          `INSERT INTO donors
+            (donor_code, full_name, blood_group, phone, phone_verified, email, city, country, lat, lng, age, weight_kg,
+             last_donation_date, available_for_emergency, consent_notifications, location_sharing_enabled, eligibility_status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+           RETURNING id, donor_code AS "donorCode", full_name AS "fullName", blood_group AS "bloodGroup",
+                     city, country, age, weight_kg AS "weightKg", last_donation_date::text AS "lastDonationDate",
+                     available_for_emergency AS "availableForEmergency", consent_notifications AS "consentNotifications",
+                     location_sharing_enabled AS "locationSharingEnabled", account_status AS "accountStatus",
+                     eligibility_status AS "eligibilityStatus", total_successful_donations AS "totalSuccessfulDonations",
+                     phone_verified AS "phoneVerified", created_at AS "createdAt"`,
+          [
+            donorCode,
+            d.fullName,
+            d.bloodGroup,
+            d.phone,
+            phoneOtpVerified,
+            d.email || null,
+            d.city,
+            d.country ?? null,
+            d.lat ?? null,
+            d.lng ?? null,
+            d.age,
+            d.weightKg,
+            effectiveLastDonation,
+            d.availableForEmergency,
+            d.consentNotifications,
+            d.locationSharingEnabled,
+            eligibility.status,
+          ],
+        );
+        donorRow = ins.rows[0];
+        await client.query(
+          `INSERT INTO donor_profile_history (donor_id, event_type, previous_data, new_data, changed_fields)
+           VALUES ($1, 'registration', NULL, $2::jsonb, $3)`,
+          [donorRow.id, JSON.stringify(donorRow), ['fullName', 'bloodGroup', 'phone', 'city']],
+        );
+        await client.query(
+          `INSERT INTO donor_eligibility_history
+            (donor_id, previous_status, current_status, last_donation_date, days_since_last_donation, remaining_waiting_days)
+           VALUES ($1, NULL, $2, $3, $4, $5)`,
+          [
+            donorRow.id,
+            eligibility.status,
+            effectiveLastDonation,
+            eligibility.daysSinceLastDonation,
+            eligibility.daysRemaining,
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+      res.status(existing ? 200 : 201).json({ donor: donorRow, eligibility, phoneOtpVerified });
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
   } catch (err) {
     next(err);
   }
@@ -448,3 +936,329 @@ donorsRouter.patch('/:id', async (req, res, next) => {
     next(err);
   }
 });
+
+donorsRouter.get('/:id/history', async (req, res, next) => {
+  try {
+    const donorId = req.params.id;
+    let isAuthorizedAdmin = false;
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) {
+      try {
+        const claims = verifyAuthToken(authHeader.slice(7));
+        if (claims?.role === 'admin') isAuthorizedAdmin = true;
+      } catch {
+        // Non-admin token
+      }
+    }
+
+    const donorRes = await query<{
+      id: string;
+      donorCode: string | null;
+      fullName: string;
+      phone: string;
+      email: string | null;
+      age: number | null;
+      gender: string | null;
+      bloodGroup: string;
+      city: string | null;
+      accountStatus: string | null;
+      lastDonationDate: string | null;
+      eligibilityStatus: string | null;
+      totalSuccessfulDonations: number | null;
+      createdAt: string;
+    }>(
+      `SELECT id, donor_code AS "donorCode", full_name AS "fullName", phone, email, age, gender,
+              blood_group AS "bloodGroup", city, account_status AS "accountStatus",
+              last_donation_date::text AS "lastDonationDate", eligibility_status AS "eligibilityStatus",
+              total_successful_donations AS "totalSuccessfulDonations", created_at AS "createdAt"
+       FROM donors WHERE id = $1 LIMIT 1`,
+      [donorId],
+    );
+    if (donorRes.rows.length === 0) {
+      res.status(404).json({ error: 'Donor not found.' });
+      return;
+    }
+    const donor = donorRes.rows[0];
+    const viewerPhoneMatch =
+      typeof req.query.phone === 'string' &&
+      req.query.phone.replace(/\D/g, '').slice(-10) === donor.phone.replace(/\D/g, '').slice(-10);
+    const canSeePii = isAuthorizedAdmin || viewerPhoneMatch;
+
+    const [regHist, donHist, reqHist, eligHist, notifHist] = await Promise.all([
+      query(
+        `SELECT id, event_type AS "eventType", changed_fields AS "changedFields", created_at AS "createdAt"
+         FROM donor_profile_history WHERE donor_id = $1 ORDER BY created_at DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, blood_group AS "bloodGroup", facility_name AS "facilityName",
+                donation_date::text AS "donationDate", donation_status AS "donationStatus",
+                next_potential_eligibility_date::text AS "nextEligibleDate",
+                screening_status AS "screeningStatus", created_at AS "createdAt"
+         FROM donations WHERE donor_id = $1 ORDER BY donation_date DESC, created_at DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, request_id AS "requestId", required_blood_group AS "requiredBloodGroup",
+                request_location AS "requestLocation", request_date AS "requestDate",
+                donor_response AS "donorResponse", response_timestamp AS "responseTimestamp",
+                fulfilment_status AS "fulfilmentStatus"
+         FROM donor_request_responses WHERE donor_id = $1 ORDER BY response_timestamp DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, previous_status AS "previousStatus", current_status AS "currentStatus",
+                last_donation_date::text AS "lastDonationDate",
+                days_since_last_donation AS "daysSinceLastDonation",
+                remaining_waiting_days AS "remainingWaitingDays",
+                recalculated_at AS "recalculatedAt"
+         FROM donor_eligibility_history WHERE donor_id = $1 ORDER BY recalculated_at DESC LIMIT 50`,
+        [donorId],
+      ),
+      query(
+        `SELECT id, request_id AS "requestId", channel, message, delivery_status AS "deliveryStatus", sent_at AS "sentAt"
+         FROM donor_notifications WHERE donor_id = $1 ORDER BY sent_at DESC LIMIT 50`,
+        [donorId],
+      ),
+    ]);
+
+    res.json({
+      donor: {
+        ...donor,
+        phone: canSeePii ? donor.phone : maskDonorPhoneForPublic(donor.phone),
+        email: canSeePii ? donor.email : null,
+      },
+      registrationHistory: regHist.rows,
+      donationHistory: donHist.rows,
+      emergencyRequestHistory: reqHist.rows,
+      eligibilityHistory: eligHist.rows,
+      notificationHistory: notifHist.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+donorsRouter.post('/:id/donations', async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        bloodGroup: z.enum(BLOOD_GROUPS),
+        facilityName: z.string().trim().min(2).max(160),
+        donationDate: z.string().trim().min(8).max(20),
+        status: z.enum(['Scheduled', 'Completed', 'Cancelled', 'Rejected']).default('Completed'),
+        screeningOutcome: z.enum(['pending', 'cleared', 'deferred']).default('cleared'),
+        notes: z.string().trim().max(300).default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid donation record.' });
+      return;
+    }
+
+    const pool = getPool();
+    if (!pool) {
+      res.status(503).json({ error: 'Database pool is not configured.' });
+      return;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const dRes = await client.query<{
+        id: string;
+        age: number | null;
+        weight_kg: number | null;
+        last_donation_date: string | null;
+        eligibility_status: string | null;
+        total_successful_donations: number | null;
+      }>(
+        `SELECT id, age, weight_kg, last_donation_date::text, eligibility_status, total_successful_donations
+         FROM donors WHERE id = $1 FOR UPDATE`,
+        [req.params.id],
+      );
+      if (dRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ error: 'Donor not found.' });
+        return;
+      }
+      const cur = dRes.rows[0];
+      const outcome = applyDonationOutcome({
+        currentLastDonationDate: cur.last_donation_date,
+        currentSuccessfulCount: cur.total_successful_donations ?? 0,
+        currentEligibilityStatus: (cur.eligibility_status as DonorEligibilityStatus) || 'Medical Screening Required',
+        age: cur.age,
+        weightKg: cur.weight_kg,
+        donation: {
+          donorId: req.params.id,
+          bloodGroup: parsed.data.bloodGroup,
+          facilityName: parsed.data.facilityName,
+          donationDate: parsed.data.donationDate,
+          status: parsed.data.status,
+          screeningOutcome: parsed.data.screeningOutcome,
+          notes: parsed.data.notes,
+        },
+      });
+
+      const ins = await client.query(
+        `INSERT INTO donations
+          (donor_id, blood_group, facility_name, donation_date, donation_status, screening_status, next_potential_eligibility_date, notes)
+         VALUES ($1, $2, $3, $4::date, $5, $6, $7::date, $8)
+         RETURNING id, donor_id AS "donorId", blood_group AS "bloodGroup", facility_name AS "facilityName",
+                   donation_date::text AS "donationDate", donation_status AS "donationStatus",
+                   next_potential_eligibility_date::text AS "nextEligibleDate", screening_status AS "screeningStatus"`,
+        [
+          req.params.id,
+          parsed.data.bloodGroup,
+          parsed.data.facilityName,
+          parsed.data.donationDate,
+          parsed.data.status,
+          parsed.data.screeningOutcome,
+          outcome.newEligibility.nextEligibleDate,
+          parsed.data.notes,
+        ],
+      );
+
+      if (outcome.shouldUpdateDonorStats) {
+        await client.query(
+          `UPDATE donors
+           SET last_donation_date = $2::date,
+               total_successful_donations = $3,
+               eligibility_status = $4,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [
+            req.params.id,
+            outcome.nextLastDonationDate,
+            outcome.nextSuccessfulCount,
+            outcome.newEligibility.status,
+          ],
+        );
+        await client.query(
+          `INSERT INTO donor_eligibility_history
+            (donor_id, previous_status, current_status, last_donation_date, days_since_last_donation, remaining_waiting_days)
+           VALUES ($1, $2, $3, $4::date, $5, $6)`,
+          [
+            req.params.id,
+            outcome.previousEligibilityStatus,
+            outcome.newEligibility.status,
+            outcome.nextLastDonationDate,
+            outcome.newEligibility.daysSinceLastDonation,
+            outcome.newEligibility.daysRemaining,
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+      res.status(201).json({ donation: ins.rows[0], eligibility: outcome.newEligibility });
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+donorsRouter.get(
+  '/admin/dashboard',
+  requireAuth,
+  requireRole('admin'),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+      const bg = typeof req.query.bloodGroup === 'string' ? req.query.bloodGroup.trim() : '';
+
+      const [donorsRes, respRes, recentDonRes] = await Promise.all([
+        query<{
+          id: string;
+          donorCode: string | null;
+          fullName: string;
+          phone: string;
+          email: string | null;
+          bloodGroup: string;
+          city: string | null;
+          accountStatus: string | null;
+          lastDonationDate: string | null;
+          eligibilityStatus: string | null;
+          totalSuccessfulDonations: number | null;
+          createdAt: string;
+        }>(
+          `SELECT id, donor_code AS "donorCode", full_name AS "fullName", phone, email,
+                  blood_group AS "bloodGroup", city, account_status AS "accountStatus",
+                  last_donation_date::text AS "lastDonationDate", eligibility_status AS "eligibilityStatus",
+                  total_successful_donations AS "totalSuccessfulDonations", created_at AS "createdAt"
+           FROM donors ORDER BY created_at DESC LIMIT 500`,
+        ),
+        query<{ donorResponse: string; fulfilmentStatus: string }>(
+          `SELECT donor_response AS "donorResponse", fulfilment_status AS "fulfilmentStatus" FROM donor_request_responses`,
+        ),
+        query(
+          `SELECT d.id, d.donor_id AS "donorId", dn.donor_code AS "donorCode", dn.full_name AS "donorName",
+                  COALESCE(d.blood_group, dn.blood_group) AS "bloodGroup", d.facility_name AS "facilityName",
+                  d.donation_date::text AS "donationDate", d.donation_status AS "donationStatus"
+           FROM donations d
+           JOIN donors dn ON dn.id = d.donor_id
+           ORDER BY d.donation_date DESC, d.created_at DESC
+           LIMIT 25`,
+        ),
+      ]);
+
+      const summary = computeAdminDashboardSummary(
+        donorsRes.rows.map((r) => ({
+          eligibilityStatus: r.eligibilityStatus || 'Medical Screening Required',
+          totalSuccessfulDonations: r.totalSuccessfulDonations ?? 0,
+        })),
+        respRes.rows,
+      );
+
+      const filteredDonors = donorsRes.rows.filter((d) => {
+        if (bg && bg !== 'All' && d.bloodGroup !== bg) return false;
+        if (!q) return true;
+        return `${d.donorCode || ''} ${d.id} ${d.fullName} ${d.phone} ${d.bloodGroup} ${d.city || ''}`
+          .toLowerCase()
+          .includes(q);
+      });
+
+      res.json({
+        summary,
+        donors: filteredDonors,
+        recentDonations: recentDonRes.rows,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+donorsRouter.get(
+  '/admin/backup',
+  requireAuth,
+  requireRole('admin'),
+  async (_req: AuthenticatedRequest, res, next) => {
+    try {
+      const [donors, profileHist, donations, responses, eligHist, notifs] = await Promise.all([
+        query('SELECT * FROM donors ORDER BY created_at DESC'),
+        query('SELECT * FROM donor_profile_history ORDER BY created_at DESC'),
+        query('SELECT * FROM donations ORDER BY created_at DESC'),
+        query('SELECT * FROM donor_request_responses ORDER BY response_timestamp DESC'),
+        query('SELECT * FROM donor_eligibility_history ORDER BY recalculated_at DESC'),
+        query('SELECT * FROM donor_notifications ORDER BY sent_at DESC'),
+      ]);
+      res.json({
+        exportedAt: new Date().toISOString(),
+        tables: {
+          donors: donors.rows,
+          donor_profile_history: profileHist.rows,
+          donations: donations.rows,
+          donor_request_responses: responses.rows,
+          donor_eligibility_history: eligHist.rows,
+          donor_notifications: notifs.rows,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);

@@ -30,6 +30,13 @@ import {
   partitionAndRankStockCentres,
 } from '../dist/services/bloodStockSearch.js';
 import {
+  applyDonationOutcome,
+  computeAdminDashboardSummary,
+  detectProfileChangedFields,
+  generateUniqueDonorCode,
+  maskDonorPhoneForPublic,
+} from '../dist/services/donorHistory.js';
+import {
   assessDonorEligibility,
   calculateEligibility,
   calculatePriorityScore,
@@ -626,4 +633,67 @@ test('90-day blood donation eligibility validation: 30-day O+ donor, 10/30/60/89
   // 4. Invalid donation date -> Medical Screening Required (never assumed eligible)
   const invalid = assessDonorEligibility({ age: 24, weightKg: 60, neverDonated: false, lastDonationDate: 'not-a-date', nowDate: now });
   assert.equal(invalid.status, 'Medical Screening Required');
+});
+
+test('Donor database & historical records: unique codes, profile diffs, Completed-only donation stats, privacy masking & admin KPIs', () => {
+  const code1 = generateUniqueDonorCode('abc123');
+  const code2 = generateUniqueDonorCode('xyz789');
+  assert.equal(code1.startsWith('BB-DNR-'), true);
+  assert.notEqual(code1, code2);
+
+  const regDiff = detectProfileChangedFields(null, { fullName: 'A', bloodGroup: 'O+' });
+  assert.equal(regDiff.eventType, 'registration');
+  const bgDiff = detectProfileChangedFields({ fullName: 'A', bloodGroup: 'O+' }, { fullName: 'A', bloodGroup: 'A+' });
+  assert.equal(bgDiff.eventType, 'blood_group_change');
+
+  const now = new Date('2026-12-24T12:00:00Z');
+  // Cancelled donation MUST NOT update lastDonationDate or totalSuccessfulDonations
+  const cancelled = applyDonationOutcome({
+    currentLastDonationDate: '2026-08-01',
+    currentSuccessfulCount: 2,
+    currentEligibilityStatus: 'Preliminary Eligible',
+    age: 26,
+    weightKg: 64,
+    donation: { donorId: 'd1', bloodGroup: 'O+', facilityName: 'GGH', donationDate: '2026-12-20', status: 'Cancelled' },
+    nowDate: now,
+  });
+  assert.equal(cancelled.shouldUpdateDonorStats, false);
+  assert.equal(cancelled.nextSuccessfulCount, 2);
+  assert.equal(cancelled.nextLastDonationDate, '2026-08-01');
+
+  // Completed donation 10 days ago MUST update stats and trigger 90-day lock (80 days remaining)
+  const completed = applyDonationOutcome({
+    currentLastDonationDate: '2026-08-01',
+    currentSuccessfulCount: 2,
+    currentEligibilityStatus: 'Preliminary Eligible',
+    age: 26,
+    weightKg: 64,
+    donation: { donorId: 'd1', bloodGroup: 'O+', facilityName: 'GGH', donationDate: '2026-12-14', status: 'Completed' },
+    nowDate: now,
+  });
+  assert.equal(completed.shouldUpdateDonorStats, true);
+  assert.equal(completed.nextSuccessfulCount, 3);
+  assert.equal(completed.nextLastDonationDate, '2026-12-14');
+  assert.equal(completed.newEligibility.status, 'Temporarily Not Eligible');
+  assert.equal(completed.newEligibility.daysRemaining, 80);
+
+  assert.equal(maskDonorPhoneForPublic('+91 98765 43210'), '••••••3210');
+
+  const kpis = computeAdminDashboardSummary(
+    [
+      { eligibilityStatus: 'Preliminary Eligible', totalSuccessfulDonations: 3 },
+      { eligibilityStatus: 'Temporarily Not Eligible', totalSuccessfulDonations: 1 },
+    ],
+    [
+      { donorResponse: 'Accepted', fulfilmentStatus: 'Pending' },
+      { donorResponse: 'Declined', fulfilmentStatus: 'Pending' },
+    ],
+  );
+  assert.deepEqual(kpis, {
+    totalRegisteredDonors: 2,
+    totalSuccessfulDonations: 4,
+    currentlyEligibleDonors: 1,
+    temporarilyIneligibleDonors: 1,
+    activeEmergencyResponses: 1,
+  });
 });
