@@ -4968,12 +4968,14 @@ def _render_blood_bank_finder() -> None:
                 ("donors", "Donor Availability"),
                 ("hospitals", "Nearby Hospitals"),
                 ("banks", "Nearby Blood Banks"),
-                ("requests", "My Blood Requests"),
                 ("map", "Internal Tracking Map"),
                 ("dashboard", "Dashboard"),
                 ("profile", "Profile"),
             ]
             cur_nav = st.session_state.get("bb_platform_nav", "find")
+            if cur_nav == "requests":
+                cur_nav = "find"
+                st.session_state.bb_platform_nav = "find"
             n_cols = st.columns(4)
             for n_idx, (n_key, n_lbl) in enumerate(nav_tabs):
                 if n_cols[n_idx % 4].button(
@@ -5063,35 +5065,6 @@ def _render_blood_bank_finder() -> None:
                                     },
                                 )
                                 st.success(f"Direct request **{req_code}** sent only to **{d_item['donorCode']}**.")
-            elif cur_nav == "requests":
-                st.markdown("### 📋 My Blood Requests")
-                reqs = st.session_state.get("bb_patient_requests", [])
-                enqs = st.session_state.get("uba_enquiries", [])
-                pbr_statuses = [
-                    "Request Submitted",
-                    "Awaiting Donor / Blood Bank Confirmation",
-                    "Accepted",
-                    "Blood Reserved",
-                    "Ready for Collection",
-                    "Completed",
-                    "Rejected",
-                    "Cancelled",
-                ]
-                if not reqs and not enqs:
-                    st.info("No blood requests submitted yet. Select a specific donor, blood bank, or hospital to submit a request.")
-                for r_idx, rq in enumerate(reqs):
-                    with st.container(border=True):
-                        rc1, rc2 = st.columns([2.4, 1.4], vertical_alignment="center")
-                        rc1.markdown(f"**{rq['requestCode']}** → **{rq['recipientName']}** (`{rq['recipientType']}`)")
-                        rc1.caption(f"🩸 {rq['bloodGroup']} · {rq['component']} ({rq['units']} u) · 🏥 {rq['hospitalWard']} · 🕒 {rq['createdAt']}")
-                        cur_st = rq.get("status", "Request Submitted")
-                        s_idx = pbr_statuses.index(cur_st) if cur_st in pbr_statuses else 0
-                        new_st = rc2.selectbox("Status", pbr_statuses, index=s_idx, key=f"bb_rq_st_{r_idx}", label_visibility="collapsed")
-                        if new_st != cur_st:
-                            rq["status"] = new_st
-                            st.rerun()
-                for enq in enqs:
-                    st.caption(f"Enquiry **{enq['enquiryCode']}** · {enq['facilityName']} · Status: `{enq['status']}`")
             elif cur_nav == "map":
                 st.markdown("### 🗺️ Internal BloodBee Tracking Map")
                 st.caption("Interactive OpenStreetMap + OSRM map rendered directly inside BloodBee (no external redirect).")
@@ -5116,11 +5089,10 @@ def _render_blood_bank_finder() -> None:
             elif cur_nav == "dashboard":
                 st.markdown("### 📊 Patient Emergency Overview")
                 bundle_items = (st.session_state.get("uba_results_bundle") or {}).get("facilities") or []
-                m1, m2, m3, m4 = st.columns(4)
+                m1, m2, m3 = st.columns(3)
                 m1.metric("Blood Requirement", f"{bg} · {units}u", comp)
                 m2.metric("Admitted Hospital", fc_hosp[:22] + ("…" if len(fc_hosp) > 22 else ""), fc_emerg)
                 m3.metric("Discovered Facilities", str(len(bundle_items)))
-                m4.metric("My Requests", str(len(st.session_state.get("bb_patient_requests", []))))
             else:
                 st.markdown("### 👤 Patient Request Profile")
                 st.write(f"**Patient Name:** {fc_name or 'Not set'}")
@@ -7044,59 +7016,6 @@ def render_donor_page() -> None:
         return d_id
 
     with st.container(key="dnr_scope"):
-     tab_reg, tab_hist = st.tabs(["Donor Registration & Matching", "Donor History & Admin Dashboard"])
-     with tab_hist:
-          with _donor_db_conn() as conn:
-              all_dnrs = [dict(r) for r in conn.execute("SELECT * FROM donors ORDER BY created_at DESC").fetchall()]
-              all_dons = [dict(r) for r in conn.execute("SELECT * FROM donations ORDER BY donation_date DESC LIMIT 25").fetchall()]
-              all_resps = [dict(r) for r in conn.execute("SELECT * FROM donor_request_responses ORDER BY response_timestamp DESC LIMIT 50").fetchall()]
-              all_prof_h = [dict(r) for r in conn.execute("SELECT * FROM donor_profile_history ORDER BY created_at DESC LIMIT 30").fetchall()]
-              all_elig_h = [dict(r) for r in conn.execute("SELECT * FROM donor_eligibility_history ORDER BY recalculated_at DESC LIMIT 30").fetchall()]
-
-          m1, m2, m3, m4, m5, m6 = st.columns(6)
-          m1.metric("Total Donors", len(all_dnrs))
-          m2.metric("Successful Donations", sum(int(x.get("total_successful_donations") or 0) for x in all_dnrs))
-          m3.metric("Eligible Donors", sum(1 for x in all_dnrs if x.get("eligibility_status") == "Preliminary Eligible"))
-          m4.metric("Ineligible Donors", sum(1 for x in all_dnrs if x.get("eligibility_status") == "Not Eligible Yet"))
-          m5.metric("Active Responses", sum(1 for x in all_resps if x.get("donor_response") == "Accepted" and x.get("fulfilment_status") == "Pending"))
-          m6.metric("Recent Donations", len(all_dons))
-
-          sf1, sf2, sf3 = st.columns([2.2, 1.0, 1.0])
-          hq = sf1.text_input("Search Donor History", placeholder="Search Donor ID, Name, or Mobile Number...", key="dnr_hist_q").strip().lower()
-          hbg = sf2.selectbox("Blood Group Filter", ["All"] + list(BLOOD_GROUPS), key="dnr_hist_bg")
-          backup_payload = json.dumps(
-              {
-                  "exportedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
-                  "donors": all_dnrs,
-                  "donor_profile_history": all_prof_h,
-                  "donations": all_dons,
-                  "donor_request_responses": all_resps,
-                  "donor_eligibility_history": all_elig_h,
-              },
-              indent=2,
-          )
-          sf3.download_button("Backup DB (JSON)", data=backup_payload, file_name=f"bloodbee-donors-{dt.date.today().isoformat()}.json", mime="application/json", use_container_width=True)
-
-          filtered_dnrs = [
-              d for d in all_dnrs
-              if (hbg == "All" or d.get("blood_group") == hbg)
-              and (not hq or hq in f"{d.get('donor_code','')} {d.get('id','')} {d.get('full_name','')} {d.get('phone','')} {d.get('city','')}".lower())
-          ]
-          st.markdown(f"#### Registered Donors ({len(filtered_dnrs)})")
-          if not filtered_dnrs:
-              st.info("No matching donor records found in the persistent database yet.")
-          for d in filtered_dnrs:
-              masked_phone = f"••••••{str(d.get('phone',''))[-4:]}" if len(str(d.get("phone", ""))) >= 4 else "Protected"
-              with st.expander(f"{d.get('donor_code')} · {d.get('full_name')} ({d.get('blood_group')}) — {d.get('eligibility_status')}", expanded=False):
-                  st.caption(f"City: {d.get('city') or '–'} · Phone: {masked_phone} · Last Donation: {d.get('last_donation_date') or 'Never'} · Successful Donations: {d.get('total_successful_donations', 0)}")
-                  d_hist = [x for x in all_dons if x.get("donor_id") == d.get("id")]
-                  e_hist = [x for x in all_elig_h if x.get("donor_id") == d.get("id")]
-                  r_hist = [x for x in all_resps if x.get("donor_id") == d.get("id")]
-                  st.markdown(f"**Donations ({len(d_hist)})** · **Eligibility Recalculations ({len(e_hist)})** · **Emergency Responses ({len(r_hist)})**")
-                  for rh in r_hist[:5]:
-                      st.caption(f"• {rh.get('response_timestamp','')[:16]} — {rh.get('required_blood_group')} at {rh.get('request_location')}: **{rh.get('donor_response')}** ({rh.get('fulfilment_status')})")
-
-     with tab_reg:
       left, right = st.columns([1.25, 0.85])
       with left:
         with st.container(border=True):
