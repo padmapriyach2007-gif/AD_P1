@@ -3913,7 +3913,7 @@ def _render_unified_availability_section(
                     f"{assoc.get('address') or ''} {('· ' + str(assoc.get('phone'))) if assoc.get('phone') else ''}"
                 )
 
-            mc1, mc2, mc3, mc4 = st.columns([1.4, 1.1, 1.1, 1.2])
+            mc1, mc2, mc3 = st.columns([1.6, 1.2, 1.2])
             travel_mode = mc1.radio(
                 "Travel Mode",
                 ["driving", "walking"],
@@ -3936,14 +3936,6 @@ def _render_unified_availability_section(
                 mc3.link_button("📞 Call Facility", f"tel:{selected_fac['phone']}", use_container_width=True)
             else:
                 mc3.button("No Phone", key="uba_no_phone", disabled=True, use_container_width=True)
-            ext_dir = directions_url(
-                float(selected_fac["lat"]),
-                float(selected_fac["lng"]),
-                st.session_state.center[0] if st.session_state.center else None,
-                st.session_state.center[1] if st.session_state.center else None,
-                selected_fac.get("placeId"),
-            )
-            mc4.link_button("Google Maps ↗", ext_dir, use_container_width=True)
 
             bundle = st.session_state.get("uba_route_bundle")
             map_fac = {
