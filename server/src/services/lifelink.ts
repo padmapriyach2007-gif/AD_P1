@@ -25,6 +25,10 @@ export interface EligibilityResult {
   disclaimer: string;
 }
 
+function toUtcMidnightMs(d: Date): number {
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
 export function calculateEligibility(
   lastDonationDate: string | null | undefined,
   intervalDays = 90,
@@ -53,12 +57,14 @@ export function calculateEligibility(
       disclaimer,
     };
   }
-  const next = new Date(last.getTime() + intervalDays * 86400000);
-  const diffMs = next.getTime() - nowDate.getTime();
-  const daysRemaining = Math.max(0, Math.ceil(diffMs / 86400000));
+  const lastMid = toUtcMidnightMs(last);
+  const nowMid = toUtcMidnightMs(nowDate);
+  const daysElapsed = Math.max(0, Math.floor((nowMid - lastMid) / 86400000));
+  const daysRemaining = Math.max(0, intervalDays - daysElapsed);
+  const next = new Date(lastMid + intervalDays * 86400000);
   return {
     eligible: daysRemaining === 0,
-    lastDonationDate: last.toISOString().slice(0, 10),
+    lastDonationDate: new Date(lastMid).toISOString().slice(0, 10),
     nextEligibleDate: next.toISOString().slice(0, 10),
     daysRemaining,
     intervalDays,
@@ -118,12 +124,14 @@ export function assessDonorEligibility(params: {
   if (!params.neverDonated && params.lastDonationDate) {
     const last = new Date(params.lastDonationDate);
     if (!Number.isNaN(last.getTime())) {
-      daysSinceLastDonation = Math.max(0, Math.floor((nowDate.getTime() - last.getTime()) / 86400000));
+      daysSinceLastDonation = Math.max(0, Math.floor((toUtcMidnightMs(nowDate) - toUtcMidnightMs(last)) / 86400000));
       const elig = calculateEligibility(params.lastDonationDate, intervalDays, nowDate);
       daysRemaining = elig.daysRemaining;
       nextEligibleDate = elig.nextEligibleDate;
       if (daysRemaining > 0) {
-        reasons.push(`90-day donation interval active (${daysRemaining} day(s) remaining until ${nextEligibleDate}).`);
+        reasons.push(
+          `You are currently not eligible to donate blood. You must complete the mandatory ${intervalDays}-day interval after your previous donation (${daysRemaining} day(s) remaining until ${nextEligibleDate}).`,
+        );
       }
     } else {
       reasons.push('Last donation date could not be verified.');

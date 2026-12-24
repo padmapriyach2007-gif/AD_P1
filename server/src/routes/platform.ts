@@ -6,6 +6,7 @@ import { env } from '../config/env.js';
 import { BLOOD_GROUPS } from '../services/compatibility.js';
 import { coarsenDonorCoords } from '../services/privacy.js';
 import {
+  assessDonorEligibility,
   calculateEligibility,
   classifyStockLevel,
   computeExpiryStatus,
@@ -260,6 +261,38 @@ export function createPlatformRouter(io: SocketIOServer) {
         return;
       }
       const d = parsed.data;
+      if (d.responseType === 'coming') {
+        const donorRow = await query<{
+          age: number | null;
+          weight_kg: number | null;
+          last_donation_date: string | null;
+        }>(`SELECT age, weight_kg, last_donation_date::text FROM donors WHERE id = $1 LIMIT 1`, [
+          d.donorId,
+        ]);
+        const hist = await query<{ latest: string | null }>(
+          `SELECT MAX(donated_at)::date::text AS latest FROM donations WHERE donor_id = $1`,
+          [d.donorId],
+        );
+        const dbLast = donorRow.rows[0]?.last_donation_date ?? null;
+        const histLast = hist.rows[0]?.latest ?? null;
+        const latestDonation = histLast && (!dbLast || histLast > dbLast) ? histLast : dbLast;
+        if (latestDonation || donorRow.rows[0]) {
+          const elig = assessDonorEligibility({
+            age: donorRow.rows[0]?.age ?? 25,
+            weightKg: donorRow.rows[0]?.weight_kg ?? 65,
+            neverDonated: !latestDonation,
+            lastDonationDate: latestDonation,
+          });
+          if (elig.daysRemaining > 0 || elig.status === 'Temporarily Not Eligible') {
+            res.status(403).json({
+              error:
+                'You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation.',
+              eligibility: elig,
+            });
+            return;
+          }
+        }
+      }
       const inserted = await query(
         `INSERT INTO donor_responses
           (request_id, donor_id, response_type, estimated_arrival_minutes, arrival_status, message)

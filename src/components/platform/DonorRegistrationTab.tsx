@@ -99,8 +99,8 @@ function evaluatePreliminaryEligibility(params: {
         reasons: ['Select your Last Donation Date or check "Never Donated".'],
       };
     }
-    const lastMs = new Date(params.lastDonationDate).getTime();
-    if (Number.isNaN(lastMs)) {
+    const lastDateObj = new Date(params.lastDonationDate);
+    if (Number.isNaN(lastDateObj.getTime())) {
       return {
         status: 'Medical Screening Required',
         daysSinceLast: null,
@@ -108,11 +108,15 @@ function evaluatePreliminaryEligibility(params: {
         reasons: ['Last donation date is invalid.'],
       };
     }
-    const nowMs = Date.now();
-    daysSinceLast = Math.max(0, Math.floor((nowMs - lastMs) / 86400000));
+    const now = new Date();
+    const lastMid = Date.UTC(lastDateObj.getUTCFullYear(), lastDateObj.getUTCMonth(), lastDateObj.getUTCDate());
+    const nowMid = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    daysSinceLast = Math.max(0, Math.floor((nowMid - lastMid) / 86400000));
     daysRemaining = Math.max(0, 90 - daysSinceLast);
     if (daysRemaining > 0) {
-      reasons.push(`90-day donation interval active (${daysRemaining} day(s) remaining).`);
+      reasons.push(
+        `You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation.`,
+      );
     }
   }
 
@@ -181,6 +185,28 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
     () => evaluatePreliminaryEligibility({ ageStr: age, weightStr: weightKg, neverDonated, lastDonationDate }),
     [age, weightKg, neverDonated, lastDonationDate],
   );
+
+  // Load authoritative DB eligibility on mount/refresh so 90-day lock cannot be bypassed by refreshing
+  useEffect(() => {
+    if (!backendConnected) return;
+    const idParam = donorProfile?.id ? `donorId=${encodeURIComponent(donorProfile.id)}` : '';
+    const phoneParam = phone.replace(/\D/g, '').length >= 6 ? `phone=${encodeURIComponent(phone.trim())}` : '';
+    const qs = [idParam, phoneParam].filter(Boolean).join('&');
+    if (!qs) return;
+    let cancelled = false;
+    void fetch(`${API_BASE}/api/donors/eligibility?${qs}`, { signal: AbortSignal.timeout(5000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { lastDonationDate?: string | null } | null) => {
+        if (!cancelled && data?.lastDonationDate) {
+          setNeverDonated(false);
+          setLastDonationDate((prev) => (!prev || data.lastDonationDate! > prev ? data.lastDonationDate! : prev));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [backendConnected, donorProfile?.id, phone]);
 
   // Load matching active emergency requests & subscribe via Socket.IO for live updates
   useEffect(() => {
@@ -714,31 +740,61 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
         <div
           style={{
             borderRadius: 14,
-            padding: '12px 14px',
-            background: '#fff8f8',
-            border: '1px solid #fecaca',
+            padding: '14px 16px',
+            background: eligibility.daysRemaining > 0 ? '#fef2f2' : '#fff8f8',
+            border: eligibility.daysRemaining > 0 ? '1.5px solid #ef4444' : '1px solid #fecaca',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <strong style={{ fontSize: '0.84rem', color: '#520812', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <ShieldCheck size={15} color="#dc2626" /> Automatic Eligibility Check
+            <strong style={{ fontSize: '0.86rem', color: '#520812', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <ShieldCheck size={15} color="#dc2626" /> 90-Day Donation Eligibility Validation
             </strong>
-            <span className="bam-status-pill" style={eligBadgeStyle}>{eligibility.status}</span>
+            <span
+              className="bam-status-pill"
+              style={
+                eligibility.daysRemaining > 0
+                  ? { background: '#fee2e2', color: '#991b1b', border: '1px solid #ef4444' }
+                  : eligBadgeStyle
+              }
+            >
+              {eligibility.daysRemaining > 0
+                ? '❌ NOT ELIGIBLE YET'
+                : eligibility.status === 'Preliminary Eligible'
+                  ? '✓ PRELIMINARY ELIGIBLE'
+                  : eligibility.status}
+            </span>
           </div>
-          <div className="ll-muted" style={{ fontSize: '0.76rem', marginTop: 6 }}>
-            {neverDonated
-              ? 'Donation History: Never Donated (no 90-day recovery cooldown).'
-              : eligibility.daysSinceLast !== null
-                ? `Days since last donation: ${eligibility.daysSinceLast} day(s) · 90-day interval remaining: ${eligibility.daysRemaining} day(s).`
-                : 'Select your Last Donation Date or check "Never Donated".'}
-          </div>
-          {eligibility.reasons.length > 0 && (
+          {eligibility.daysRemaining > 0 && eligibility.daysSinceLast !== null ? (
+            <div style={{ marginTop: 8, fontSize: '0.8rem', color: '#7f1d1d' }}>
+              <div style={{ fontWeight: 700 }}>
+                You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation.
+              </div>
+              <div style={{ marginTop: 4 }}>
+                Your previous donation was <strong>{eligibility.daysSinceLast} days</strong> ago. Please wait another{' '}
+                <strong>{eligibility.daysRemaining} days</strong> before your next donation.
+              </div>
+              <div style={{ marginTop: 6, display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: '0.75rem' }}>
+                <span>Days since last donation: <strong>{eligibility.daysSinceLast} days</strong></span>
+                <span>Required interval: <strong>90 days</strong></span>
+                <span>Remaining waiting period: <strong>{eligibility.daysRemaining} days</strong></span>
+              </div>
+            </div>
+          ) : (
+            <div className="ll-muted" style={{ fontSize: '0.78rem', marginTop: 6 }}>
+              {neverDonated
+                ? 'No previous donation record — Preliminary Eligible.'
+                : eligibility.daysSinceLast !== null
+                  ? `Your 90-day donation interval has been completed (${eligibility.daysSinceLast} days since last donation).`
+                  : 'Select your Last Donation Date or check "Never Donated".'}
+            </div>
+          )}
+          {eligibility.reasons.length > 0 && eligibility.daysRemaining === 0 && (
             <ul style={{ margin: '6px 0 0 18px', fontSize: '0.75rem', color: '#9a3412' }}>
               {eligibility.reasons.map((r) => <li key={r}>{r}</li>)}
             </ul>
           )}
           <div className="ll-muted" style={{ fontSize: '0.72rem', marginTop: 6 }}>
-            Note: Final eligibility is determined by medical screening at the blood bank.
+            Final eligibility must be determined through medical screening at the blood bank.
           </div>
         </div>
 
@@ -785,8 +841,19 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
 
         {formError && <div className="ll-validation-box">{formError}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="submit" className="mp-glossy-btn" style={{ padding: '10px 22px' }} disabled={saving}>
-            {saving ? 'Saving...' : donorProfile ? 'Update Donor Profile' : 'Save Donor Profile'}
+          <button
+            type="submit"
+            className="mp-glossy-btn"
+            style={{ padding: '10px 22px' }}
+            disabled={saving || eligibility.daysRemaining > 0}
+          >
+            {saving
+              ? 'Saving...'
+              : eligibility.daysRemaining > 0
+                ? `Locked (${eligibility.daysRemaining} days left)`
+                : donorProfile
+                  ? 'Update Donor Profile'
+                  : 'Save Donor Profile'}
           </button>
         </div>
       </form>
@@ -826,6 +893,7 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
                       type="button"
                       className={myResp === 'coming' ? 'mp-glossy-btn' : 'll-btn ll-btn-outline'}
                       style={{ fontSize: '0.74rem', padding: '6px 10px' }}
+                      disabled={eligibility.daysRemaining > 0 || eligibility.status !== 'Preliminary Eligible'}
                       onClick={() => void handleEmergencyResponse(req.id, 'coming', 'I Am Coming')}
                     >
                       I Am Coming

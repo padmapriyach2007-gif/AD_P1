@@ -249,6 +249,89 @@ donorsRouter.get('/count', async (_req, res, next) => {
   }
 });
 
+async function resolveAuthoritativeLastDonation(params: {
+  donorId?: string | null;
+  phone?: string | null;
+  submittedDate?: string | null;
+  neverDonated?: boolean;
+}): Promise<{ lastDonationDate: string | null; age: number | null; weightKg: number | null }> {
+  let dbDate: string | null = null;
+  let dbAge: number | null = null;
+  let dbWeight: number | null = null;
+  let resolvedDonorId = params.donorId || null;
+
+  try {
+    if (resolvedDonorId) {
+      const dr = await query<{ id: string; last_donation_date: string | null; age: number | null; weight_kg: number | null }>(
+        `SELECT id, last_donation_date::text, age, weight_kg FROM donors WHERE id = $1 LIMIT 1`,
+        [resolvedDonorId],
+      );
+      if (dr.rows[0]) {
+        dbDate = dr.rows[0].last_donation_date;
+        dbAge = dr.rows[0].age;
+        dbWeight = dr.rows[0].weight_kg;
+      }
+    } else if (params.phone) {
+      const digits = params.phone.replace(/\D/g, '').slice(-10);
+      if (digits.length >= 6) {
+        const dr = await query<{ id: string; last_donation_date: string | null; age: number | null; weight_kg: number | null }>(
+          `SELECT id, last_donation_date::text, age, weight_kg
+           FROM donors
+           WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') LIKE '%' || $1
+           ORDER BY updated_at DESC
+           LIMIT 1`,
+          [digits],
+        );
+        if (dr.rows[0]) {
+          resolvedDonorId = dr.rows[0].id;
+          dbDate = dr.rows[0].last_donation_date;
+          dbAge = dr.rows[0].age;
+          dbWeight = dr.rows[0].weight_kg;
+        }
+      }
+    }
+
+    if (resolvedDonorId) {
+      const hist = await query<{ latest: string | null }>(
+        `SELECT MAX(donated_at)::date::text AS latest FROM donations WHERE donor_id = $1`,
+        [resolvedDonorId],
+      );
+      const histDate = hist.rows[0]?.latest || null;
+      if (histDate && (!dbDate || histDate > dbDate)) dbDate = histDate;
+    }
+  } catch {
+    // DB offline — fall back safely to submittedDate
+  }
+
+  const submitted = params.neverDonated ? null : params.submittedDate || null;
+  let authoritative = dbDate;
+  if (submitted && (!authoritative || submitted > authoritative)) {
+    authoritative = submitted;
+  }
+  return { lastDonationDate: authoritative, age: dbAge, weightKg: dbWeight };
+}
+
+donorsRouter.get('/eligibility', async (req, res, next) => {
+  try {
+    const donorId = typeof req.query.donorId === 'string' ? req.query.donorId.trim() : null;
+    const phone = typeof req.query.phone === 'string' ? req.query.phone.trim() : null;
+    if (!donorId && !phone) {
+      res.status(400).json({ error: 'donorId or phone is required.' });
+      return;
+    }
+    const resolved = await resolveAuthoritativeLastDonation({ donorId, phone });
+    const eligibility = assessDonorEligibility({
+      age: resolved.age ?? 25,
+      weightKg: resolved.weightKg ?? 65,
+      neverDonated: !resolved.lastDonationDate,
+      lastDonationDate: resolved.lastDonationDate,
+    });
+    res.json({ lastDonationDate: resolved.lastDonationDate, eligibility });
+  } catch (err) {
+    next(err);
+  }
+});
+
 donorsRouter.post('/register', async (req, res, next) => {
   try {
     const parsed = donorSchema.safeParse(req.body);
@@ -260,13 +343,27 @@ donorsRouter.post('/register', async (req, res, next) => {
     const phoneKey = normalizePhoneKey(d.phone);
     const verifiedUntil = verifiedPhones.get(phoneKey) ?? 0;
     const phoneOtpVerified = verifiedUntil > Date.now();
-    const effectiveLastDonation = d.neverDonated ? null : d.lastDonationDate || null;
+    const resolved = await resolveAuthoritativeLastDonation({
+      phone: d.phone,
+      submittedDate: d.lastDonationDate,
+      neverDonated: d.neverDonated,
+    });
+    const effectiveLastDonation = resolved.lastDonationDate;
     const eligibility = assessDonorEligibility({
       age: d.age,
       weightKg: d.weightKg,
-      neverDonated: d.neverDonated,
+      neverDonated: !effectiveLastDonation && d.neverDonated,
       lastDonationDate: effectiveLastDonation,
     });
+
+    if (eligibility.daysRemaining > 0) {
+      res.status(403).json({
+        error:
+          'You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation.',
+        eligibility,
+      });
+      return;
+    }
 
     const result = await query(
       `INSERT INTO donors

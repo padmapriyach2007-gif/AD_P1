@@ -6304,11 +6304,25 @@ def render_donor_page() -> None:
             add_notes = dp.get("additionalNotes", "")
             loc_share = bool(dp.get("locationSharingEnabled", False))
 
-            if st.button("Save Donor Profile", type="primary", key="dnr_save_btn", use_container_width=True):
+            days_since_pre = None
+            days_left_pre = 0
+            if not never_donated and last_str:
+                try:
+                    last_d_pre = dt.date.fromisoformat(last_str)
+                    days_since_pre = max(0, (dt.date.today() - last_d_pre).days)
+                    days_left_pre = max(0, WHOLE_BLOOD_INTERVAL_DAYS - days_since_pre)
+                except ValueError:
+                    days_since_pre = None
+
+            save_disabled = days_left_pre > 0
+            save_label = f"Donation Locked ({days_left_pre} days remaining)" if save_disabled else "Save Donor Profile"
+            if st.button(save_label, type="primary", key="dnr_save_btn", use_container_width=True, disabled=save_disabled):
                 if not full_name.strip() or len("".join(ch for ch in phone if ch.isdigit())) < 6 or not city.strip():
                     st.error("Full Name, valid Mobile Number, and City / Current Location are required.")
                 elif not consent:
                     st.error("Please consent to receive emergency donor notifications to register.")
+                elif days_left_pre > 0:
+                    st.error("You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation.")
                 else:
                     updated = {
                         "isRegistered": True,
@@ -6366,16 +6380,9 @@ def render_donor_page() -> None:
 
       with right:
         with st.container(border=True):
-            st.markdown("#### Automatic Eligibility Check")
-            days_since = None
-            days_left = 0
-            if not never_donated and last_str:
-                try:
-                    last_d = dt.date.fromisoformat(last_str)
-                    days_since = max(0, (dt.date.today() - last_d).days)
-                    days_left = max(0, WHOLE_BLOOD_INTERVAL_DAYS - days_since)
-                except ValueError:
-                    days_since = None
+            st.markdown("#### 90-Day Donation Eligibility Check")
+            days_since = days_since_pre
+            days_left = days_left_pre
 
             reasons: list[str] = []
             if not (18 <= int(age) <= 65):
@@ -6383,25 +6390,35 @@ def render_donor_page() -> None:
             if int(weight) < 50:
                 reasons.append("Weight must be at least 50 kg.")
             if days_left > 0:
-                reasons.append(f"90-day donation interval active ({days_left} day(s) remaining).")
+                reasons.append("You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation.")
 
             if not never_donated and days_since is None:
                 elig_status = "Medical Screening Required"
                 st.markdown(f'<span class="dnr-elig-chip dnr-elig-med">{elig_status}</span>', unsafe_allow_html=True)
                 st.warning("Select Last Donation Date or check 'Never Donated'.")
+            elif days_left > 0 and days_since is not None:
+                elig_status = "Not Eligible Yet"
+                st.markdown('<span class="dnr-elig-chip dnr-elig-warn">❌ NOT ELIGIBLE YET</span>', unsafe_allow_html=True)
+                st.error(
+                    "You are currently not eligible to donate blood. You must complete the mandatory 90-day interval after your previous donation."
+                )
+                st.markdown(f"**Your previous donation was {days_since} days ago.**")
+                st.markdown(f"**Please wait another {days_left} days before your next donation.**")
+                st.caption(
+                    f"Days since last donation: **{days_since} days** · Required interval: **90 days** · Remaining waiting period: **{days_left} days**"
+                )
             elif reasons:
-                elig_status = "Temporarily Not Eligible"
-                st.markdown(f'<span class="dnr-elig-chip dnr-elig-warn">{elig_status}</span>', unsafe_allow_html=True)
+                elig_status = "Not Eligible Yet"
+                st.markdown('<span class="dnr-elig-chip dnr-elig-warn">❌ NOT ELIGIBLE YET</span>', unsafe_allow_html=True)
                 st.warning(" ".join(reasons))
             else:
                 elig_status = "Preliminary Eligible"
-                st.markdown(f'<span class="dnr-elig-chip dnr-elig-ok">✓ {elig_status}</span>', unsafe_allow_html=True)
-                st.success(f"Blood Group **{bg}** — Preliminary criteria met.")
-            if never_donated:
-                st.caption("Donation History: Never Donated (no 90-day recovery cooldown).")
-            elif days_since is not None:
-                st.caption(f"Days since last donation: **{days_since}** day(s) · 90-day interval remaining: **{days_left}** day(s).")
-            st.caption("Final eligibility is determined by medical screening at the blood bank.")
+                st.markdown('<span class="dnr-elig-chip dnr-elig-ok">✓ PRELIMINARY ELIGIBLE</span>', unsafe_allow_html=True)
+                if never_donated:
+                    st.success(f"Blood Group **{bg}** — No previous donation record (Preliminary Eligible).")
+                else:
+                    st.success(f"Blood Group **{bg}** — Your 90-day donation interval has been completed ({days_since} days elapsed).")
+            st.caption("Final eligibility must be determined through medical screening at the blood bank.")
 
         with st.container(border=True):
             compat_reqs = []
@@ -6423,7 +6440,8 @@ def render_donor_page() -> None:
                     st.markdown(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req.get('contactPhone','')}")
                     rc1, rc2, rc3 = st.columns(3)
                     for col, r_type, r_lbl in ((rc1, "coming", "I Am Coming"), (rc2, "contact_me", "Contact Me"), (rc3, "not_available", "Unavailable")):
-                        if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True):
+                        btn_disabled = r_type == "coming" and (days_left > 0 or elig_status != "Preliminary Eligible")
+                        if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True, disabled=btn_disabled):
                             if dnr_resps.get(rid) != r_type:
                                 dnr_resps[rid] = r_type
                                 if API_BASE_URL and dp.get("donorId"):

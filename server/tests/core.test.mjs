@@ -30,6 +30,7 @@ import {
   partitionAndRankStockCentres,
 } from '../dist/services/bloodStockSearch.js';
 import {
+  assessDonorEligibility,
   calculateEligibility,
   calculatePriorityScore,
   classifyStockLevel,
@@ -566,4 +567,63 @@ test('Government-style blood stock availability search: states/districts, 6 stat
   const partBb = partitionAndRankStockCentres(rankedInput, { state: 'Andhra Pradesh', district: 'Guntur', facilityTab: 'blood_bank' });
   assert.deepEqual(partBb.rankedVerifiedCentres.map((x) => x.id), ['r-20']);
   assert.deepEqual(partBb.unverifiedStockCentres.map((x) => x.id), ['r-unv']);
+});
+
+test('90-day blood donation eligibility validation: 30-day O+ donor, 10/30/60/89 blocked vs 90/100/120 allowed, never donated & invalid date', () => {
+  const now = new Date('2026-12-24T18:30:00Z');
+  const daysAgoIso = (days) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - days * 86400000);
+    return d.toISOString().slice(0, 10);
+  };
+
+  // 1. Exact 30-day O+ donor scenario
+  const thirty = assessDonorEligibility({
+    age: 25,
+    weightKg: 65,
+    neverDonated: false,
+    lastDonationDate: daysAgoIso(30),
+    intervalDays: 90,
+    nowDate: now,
+  });
+  assert.equal(thirty.status, 'Temporarily Not Eligible');
+  assert.equal(thirty.daysSinceLastDonation, 30);
+  assert.equal(thirty.intervalDays, 90);
+  assert.equal(thirty.daysRemaining, 60);
+
+  // 2. Multiple intervals: 10, 30, 60, 89 -> Not Eligible; 90, 100, 120 -> Preliminary Eligible
+  for (const d of [10, 30, 60, 89]) {
+    const res = assessDonorEligibility({
+      age: 28,
+      weightKg: 68,
+      neverDonated: false,
+      lastDonationDate: daysAgoIso(d),
+      intervalDays: 90,
+      nowDate: now,
+    });
+    assert.equal(res.status, 'Temporarily Not Eligible', `Expected ${d} days to be blocked`);
+    assert.equal(res.daysSinceLastDonation, d);
+    assert.equal(res.daysRemaining, 90 - d);
+  }
+  for (const d of [90, 100, 120]) {
+    const res = assessDonorEligibility({
+      age: 28,
+      weightKg: 68,
+      neverDonated: false,
+      lastDonationDate: daysAgoIso(d),
+      intervalDays: 90,
+      nowDate: now,
+    });
+    assert.equal(res.status, 'Preliminary Eligible', `Expected ${d} days to be Preliminary Eligible`);
+    assert.equal(res.daysSinceLastDonation, d);
+    assert.equal(res.daysRemaining, 0);
+  }
+
+  // 3. Never Donated -> Preliminary Eligible
+  const never = assessDonorEligibility({ age: 24, weightKg: 60, neverDonated: true, lastDonationDate: null, nowDate: now });
+  assert.equal(never.status, 'Preliminary Eligible');
+  assert.equal(never.daysRemaining, 0);
+
+  // 4. Invalid donation date -> Medical Screening Required (never assumed eligible)
+  const invalid = assessDonorEligibility({ age: 24, weightKg: 60, neverDonated: false, lastDonationDate: 'not-a-date', nowDate: now });
+  assert.equal(invalid.status, 'Medical Screening Required');
 });
