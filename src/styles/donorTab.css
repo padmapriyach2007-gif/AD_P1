@@ -1,0 +1,106 @@
+/* BloodBee — Scoped Donor Tab SaaS Medical Dashboard Theme (.dnr-tab-scope) */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+.dnr-tab-scope {
+  --dnr-primary: #C8102E;
+  --dnr-secondary: #E63950;
+  --dnr-accent: #FF6B78;
+  --dnr-bg: #FFF7F7;
+  --dnr-card: #FFFFFF;
+  --dnr-text: #252B36;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--dnr-text);
+  background:
+    radial-gradient(circle at 12% 8%, rgba(230, 57, 80, 0.08), transparent 42%),
+    radial-gradient(circle at 88% 14%, rgba(255, 107, 120, 0.10), transparent 40%),
+    var(--dnr-bg);
+  border-radius: 22px;
+  padding: 16px;
+  overflow-x: hidden;
+  animation: dnr-fade-in 260ms ease-out;
+}
+
+@keyframes dnr-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.dnr-tab-scope .ll-card {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid #f7d6db;
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(200, 16, 46, 0.07);
+  transition: box-shadow 200ms ease, border-color 200ms ease;
+}
+
+.dnr-tab-scope .ll-field > span {
+  font-weight: 500;
+  color: #252B36;
+  font-size: 0.84rem;
+}
+
+.dnr-tab-scope .ll-input {
+  border-radius: 11px;
+  background: #fafafa;
+  border: 1px solid #e2e8f0;
+  min-height: 42px;
+  color: #252B36;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.dnr-tab-scope .ll-input:hover:not(:disabled) {
+  border-color: #f3a6b2;
+  background: #ffffff;
+}
+
+.dnr-tab-scope .ll-input:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: #C8102E;
+  box-shadow: 0 0 0 3px rgba(200, 16, 46, 0.14);
+}
+
+.dnr-tab-scope .ll-input:disabled {
+  background: #f1f5f9;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.dnr-tab-scope input[type="checkbox"] {
+  accent-color: #C8102E;
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+}
+
+.dnr-tab-scope .mp-glossy-btn {
+  background: linear-gradient(135deg, #E63950, #B5122A);
+  color: #ffffff;
+  border: none;
+  border-radius: 11px;
+  box-shadow: 0 6px 18px rgba(181, 18, 42, 0.25);
+  transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease;
+}
+
+.dnr-tab-scope .mp-glossy-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+  box-shadow: 0 10px 22px rgba(181, 18, 42, 0.32);
+}
+
+.dnr-tab-scope .mp-glossy-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (max-width: 720px) {
+  .dnr-tab-scope {
+    padding: 10px;
+  }
+  .dnr-tab-scope .ll-form-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .dnr-tab-scope .ll-field[style*="span 2"] {
+    grid-column: span 1 !important;
+  }
+}

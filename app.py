@@ -5922,62 +5922,111 @@ def render_donor_page() -> None:
     st.markdown(
         """
         <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        .st-key-dnr_scope {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+            background:
+                radial-gradient(circle at 10% 6%, rgba(230, 57, 80, 0.08), transparent 40%),
+                radial-gradient(circle at 90% 12%, rgba(255, 107, 120, 0.10), transparent 38%),
+                #FFF7F7 !important;
+            border-radius: 22px !important;
+            padding: 16px !important;
+            overflow-x: hidden !important;
+            animation: dnrFadeIn 260ms ease-out;
+        }
+        @keyframes dnrFadeIn {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
         .st-key-dnr_scope div[data-testid="stVerticalBlockBorderWrapper"] {
-            background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(255, 244, 246, 0.90) 100%) !important;
-            border: 1.5px solid rgba(220, 38, 38, 0.22) !important;
-            border-left: 4px solid #dc2626 !important;
-            border-radius: 20px !important;
-            box-shadow: 0 14px 36px rgba(139, 16, 28, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+            background: rgba(255, 255, 255, 0.96) !important;
+            border: 1px solid #f7d6db !important;
+            border-radius: 18px !important;
+            box-shadow: 0 10px 28px rgba(200, 16, 46, 0.07) !important;
             backdrop-filter: blur(12px) !important;
             padding: 18px 20px !important;
+            transition: box-shadow 200ms ease, border-color 200ms ease !important;
+        }
+        .st-key-dnr_scope label, .st-key-dnr_scope label p {
+            color: #252B36 !important;
+            font-weight: 500 !important;
+            font-size: 0.86rem !important;
+        }
+        .st-key-dnr_scope input[type="text"],
+        .st-key-dnr_scope input[type="number"],
+        .st-key-dnr_scope input[type="date"],
+        .st-key-dnr_scope div[data-baseweb="select"] > div {
+            border-radius: 11px !important;
+            background-color: #fafafa !important;
+            border: 1px solid #e2e8f0 !important;
+            min-height: 42px !important;
+            color: #252B36 !important;
+            transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease !important;
+        }
+        .st-key-dnr_scope input:focus,
+        .st-key-dnr_scope div[data-baseweb="select"] > div:focus-within {
+            background-color: #ffffff !important;
+            border-color: #C8102E !important;
+            box-shadow: 0 0 0 3px rgba(200, 16, 46, 0.14) !important;
+        }
+        .st-key-dnr_scope input:disabled {
+            background-color: #f1f5f9 !important;
+            color: #94a3b8 !important;
+        }
+        .st-key-dnr_scope div.stButton > button[kind="primary"] {
+            background: linear-gradient(135deg, #E63950, #B5122A) !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 11px !important;
+            min-height: 42px !important;
+            font-weight: 700 !important;
+            box-shadow: 0 6px 18px rgba(181, 18, 42, 0.25) !important;
+            transition: transform 180ms ease, box-shadow 180ms ease, filter 180ms ease !important;
+        }
+        .st-key-dnr_scope div.stButton > button[kind="primary"]:hover {
+            transform: translateY(-1px) !important;
+            filter: brightness(1.05) !important;
+            box-shadow: 0 10px 22px rgba(181, 18, 42, 0.32) !important;
+        }
+        .st-key-dnr_scope div.stButton > button[kind="primary"]:active {
+            transform: scale(0.98) !important;
+        }
+        .st-key-dnr_scope div[data-testid="stCheckbox"] input:checked + div {
+            background-color: #C8102E !important;
+            border-color: #C8102E !important;
         }
         .dnr-creative-hero {
-            position: relative;
-            overflow: hidden;
-            border-radius: 22px;
-            padding: 22px 26px;
-            margin-bottom: 16px;
+            border-radius: 20px;
+            padding: 20px 24px;
+            margin-bottom: 14px;
             color: #ffffff;
-            background: radial-gradient(circle at 88% 20%, rgba(255, 77, 109, 0.35), transparent 46%),
-                        linear-gradient(135deg, #3b040c 0%, #7f101d 52%, #b91c1c 100%);
-            border: 1px solid rgba(254, 202, 202, 0.35);
-            box-shadow: 0 16px 40px rgba(82, 8, 18, 0.32);
+            background: radial-gradient(circle at 88% 20%, rgba(255, 107, 120, 0.30), transparent 45%),
+                        linear-gradient(135deg, #9f0e25 0%, #C8102E 55%, #E63950 100%);
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            box-shadow: 0 12px 30px rgba(181, 18, 42, 0.22);
         }
-        .dnr-creative-hero h2 {
-            margin: 8px 0 4px;
-            color: #ffffff !important;
-            font-weight: 800;
-            letter-spacing: -0.02em;
-        }
-        .dnr-creative-hero p {
-            margin: 0;
-            color: #ffe4e6 !important;
-            font-size: 0.9rem;
-        }
+        .dnr-creative-hero h2 { margin: 8px 0 4px; color: #ffffff !important; font-weight: 800; }
+        .dnr-creative-hero p { margin: 0; color: #ffe4e6 !important; font-size: 0.9rem; }
         .dnr-bg-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 4px 12px;
-            border-radius: 999px;
-            background: rgba(255, 255, 255, 0.16);
-            border: 1px solid rgba(255, 255, 255, 0.32);
-            font-size: 0.72rem;
-            font-weight: 800;
-            letter-spacing: 0.08em;
-            color: #ffffff;
+            display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px;
+            border-radius: 999px; background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.32); font-size: 0.72rem;
+            font-weight: 700; letter-spacing: 0.06em; color: #ffffff;
         }
         .dnr-elig-chip {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 999px;
-            font-size: 0.76rem;
-            font-weight: 800;
-            margin-bottom: 6px;
+            display: inline-block; padding: 4px 12px; border-radius: 999px;
+            font-size: 0.76rem; font-weight: 700; margin-bottom: 6px;
+            transition: background-color 200ms ease, color 200ms ease;
         }
         .dnr-elig-ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
-        .dnr-elig-warn { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
+        .dnr-elig-warn { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
         .dnr-elig-med { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        @media (max-width: 820px) {
+            .st-key-dnr_scope { padding: 10px !important; }
+            .st-key-dnr_scope div[data-testid="stHorizontalBlock"] {
+                flex-direction: column !important;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True,

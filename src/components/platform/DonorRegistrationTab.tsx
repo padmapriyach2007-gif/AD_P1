@@ -12,6 +12,7 @@ import {
 import type { BloodGroup } from '../../types/bloodlink';
 import { ALL_BLOOD_GROUPS, getCompatibleDonorGroupsForComponent } from '../../services/compatibility';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import '../../styles/donorTab.css';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000').replace(/\/$/, '');
 
@@ -463,7 +464,7 @@ export function DonorRegistrationTab({ backendConnected, onNotify }: DonorRegist
         : { background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' };
 
   return (
-    <div className="ll-stack-sm">
+    <div className="dnr-tab-scope ll-stack-sm">
       <form className="ll-card ll-stack-sm" onSubmit={handleSubmit}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
