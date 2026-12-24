@@ -4246,6 +4246,8 @@ def _render_blood_bank_finder() -> None:
             )
 
             # 8-Tab BloodBee Main Navigation Structure
+            if st.session_state.get("uba_refresh_notice"):
+                st.success(st.session_state.pop("uba_refresh_notice"))
             nav_tabs = [
                 ("find", "Find Blood Near You"),
                 ("donors", "Donor Availability"),
@@ -4787,19 +4789,60 @@ def _render_blood_bank_finder() -> None:
             st.session_state.uba_selected_facility = None
             st.session_state.uba_open_flashcard = True
             st.session_state.bb_platform_nav = "find"
-            # Transfer exact entered location to Second Screen without requiring re-entry
             st.session_state.uba_transferred_location = hosp_entered
             st.session_state.uba_loc_query = hosp_entered
-            # Geocode entered hospital/location (unless GPS already matches this exact entry)
-            if hosp_entered and st.session_state.get("uba_last_geocoded_input") != hosp_entered:
-                geo_h = geocode_query(hosp_entered)
-                if geo_h:
-                    st.session_state.center = (geo_h["lat"], geo_h["lng"])
-                    st.session_state.location_label = geo_h["label"]
-                    st.session_state.uba_location_source = "manual"
-                    st.session_state.uba_last_geocoded_input = hosp_entered
+            # Clear stale facility/route caches before refreshing
+            st.session_state.pop("uba_results_bundle", None)
+
+            with st.spinner("Finding nearby blood facilities..."):
+                if hosp_entered and st.session_state.get("uba_last_geocoded_input") != hosp_entered:
+                    geo_h = geocode_query(hosp_entered)
+                    if geo_h:
+                        st.session_state.center = (geo_h["lat"], geo_h["lng"])
+                        st.session_state.location_label = geo_h["label"]
+                        st.session_state.uba_location_source = "manual"
+                        st.session_state.uba_last_geocoded_input = hosp_entered
+
+                # Save blood request once per unique patient+blood+hospital signature (prevent duplicates on repeat clicks)
+                req_sig = f"{p_name.strip().lower()}|{p_phone_full}|{bg}|{comp}|{int(custom_u)}|{hosp_entered.lower()}"
+                if st.session_state.get("uba_saved_req_sig") != req_sig:
+                    req_record = {
+                        "id": f"req-{uuid.uuid4().hex[:8]}",
+                        "patientName": p_name.strip(),
+                        "bloodGroup": bg,
+                        "componentType": comp,
+                        "unitsNeeded": int(custom_u),
+                        "urgency": "Critical" if "Critical" in str(st.session_state.get("uba_emergency_level", "")) else "Urgent",
+                        "hospitalName": hosp_entered,
+                        "locationText": hosp_entered,
+                        "contactPhone": p_phone_full,
+                        "status": "Active",
+                        "createdAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    }
+                    if API_BASE_URL and st.session_state.center:
+                        try:
+                            requests.post(
+                                f"{API_BASE_URL}/api/emergency-requests",
+                                json={
+                                    "patientName": req_record["patientName"],
+                                    "bloodGroup": bg,
+                                    "unitsNeeded": int(custom_u),
+                                    "urgency": req_record["urgency"],
+                                    "hospitalName": hosp_entered,
+                                    "locationText": hosp_entered,
+                                    "lat": st.session_state.center[0],
+                                    "lng": st.session_state.center[1],
+                                    "contactPhone": p_phone_full,
+                                },
+                                timeout=8,
+                            )
+                        except Exception:
+                            pass
+                    st.session_state.emergency_requests = [req_record] + list(st.session_state.get("emergency_requests", []))
+                    st.session_state.uba_saved_req_sig = req_sig
+
             if st.session_state.center:
-                with st.spinner("Discovering real nearby hospitals, blood banks, and verified stock..."):
+                with st.spinner("Refreshing nearby donors and blood banks..."):
                     st.session_state.uba_results_bundle = _fetch_unified_availability(
                         st.session_state.center[0],
                         st.session_state.center[1],
@@ -4810,6 +4853,16 @@ def _render_blood_bank_finder() -> None:
                         facility_filter="all",
                         verified_only=False,
                     )
+                    try:
+                        st.session_state.donors_public = fetch_nearby_donors_public(
+                            st.session_state.center[0],
+                            st.session_state.center[1],
+                            25,
+                            bg,
+                        )
+                    except Exception:
+                        pass
+            st.session_state.uba_refresh_notice = "Latest results updated successfully."
             st.rerun()
 
 
@@ -6533,8 +6586,11 @@ def render_donor_page() -> None:
                 except ValueError:
                     days_since_pre = None
 
+            if st.session_state.get("dnr_save_notice"):
+                st.success(st.session_state.pop("dnr_save_notice"))
+
             save_disabled = days_left_pre > 0
-            save_label = f"Donation Locked ({days_left_pre} days remaining)" if save_disabled else "Save Donor Profile"
+            save_label = f"Donation Locked ({days_left_pre} days remaining)" if save_disabled else "Save Details"
             if st.button(save_label, type="primary", key="dnr_save_btn", use_container_width=True, disabled=save_disabled):
                 if not full_name.strip() or len("".join(ch for ch in phone if ch.isdigit())) < 6 or not city.strip():
                     st.error("Full Name, valid Mobile Number, and City / Current Location are required.")
@@ -6562,41 +6618,60 @@ def render_donor_page() -> None:
                         "altPhone": alt_phone.strip(),
                         "additionalNotes": add_notes.strip(),
                     }
-                    if API_BASE_URL:
-                        try:
-                            center = st.session_state.center
-                            r = requests.post(
-                                f"{API_BASE_URL}/api/donors/register",
-                                json={
-                                    "fullName": updated["fullName"],
-                                    "bloodGroup": bg,
-                                    "phone": updated["phone"],
-                                    "city": updated["city"],
-                                    "country": updated["country"] or None,
-                                    "lat": center[0] if center else None,
-                                    "lng": center[1] if center else None,
-                                    "age": updated["age"],
-                                    "weightKg": updated["weightKg"],
-                                    "neverDonated": never_donated,
-                                    "lastDonationDate": last_str or None,
-                                    "availableForEmergency": avail,
-                                    "consentNotifications": consent,
-                                    "locationSharingEnabled": loc_share,
-                                    "preferredContactMethod": pref_method,
-                                    "altPhone": alt_phone.strip() or None,
-                                    "additionalNotes": add_notes.strip() or None,
-                                },
-                                timeout=8,
-                            )
-                            if r.ok:
-                                data = _safe_json(r)
-                                if isinstance(data, dict) and isinstance(data.get("donor"), dict):
-                                    updated["donorId"] = data["donor"].get("id")
-                        except Exception:
-                            pass
-                    _donor_db_upsert(updated, "Preliminary Eligible", days_since_pre, days_left_pre)
-                    st.session_state.donor_profile = updated
-                    st.success(f"Donor profile saved ({updated.get('donorCode', bg)}). Availability: {'Available' if avail else 'Unavailable'}.")
+                    with st.spinner("Saving donor details..."):
+                        db_ok = True
+                        if API_BASE_URL:
+                            try:
+                                center = st.session_state.center
+                                r = requests.post(
+                                    f"{API_BASE_URL}/api/donors/register",
+                                    json={
+                                        "fullName": updated["fullName"],
+                                        "bloodGroup": bg,
+                                        "phone": updated["phone"],
+                                        "city": updated["city"],
+                                        "country": updated["country"] or None,
+                                        "lat": center[0] if center else None,
+                                        "lng": center[1] if center else None,
+                                        "age": updated["age"],
+                                        "weightKg": updated["weightKg"],
+                                        "neverDonated": never_donated,
+                                        "lastDonationDate": last_str or None,
+                                        "availableForEmergency": avail,
+                                        "consentNotifications": consent,
+                                        "locationSharingEnabled": loc_share,
+                                        "preferredContactMethod": pref_method,
+                                        "altPhone": alt_phone.strip() or None,
+                                        "additionalNotes": add_notes.strip() or None,
+                                    },
+                                    timeout=8,
+                                )
+                                if r.ok:
+                                    data = _safe_json(r)
+                                    if isinstance(data, dict) and isinstance(data.get("donor"), dict):
+                                        updated["donorId"] = data["donor"].get("id")
+                                        updated["donorCode"] = data["donor"].get("donorCode") or updated.get("donorCode")
+                                elif r.status_code == 403:
+                                    db_ok = False
+                                    err_d = _safe_json(r) or {}
+                                    st.error(str(err_d.get("error") or "90-day donation interval not yet completed."))
+                            except Exception:
+                                pass
+                        if db_ok:
+                            try:
+                                _donor_db_upsert(updated, "Preliminary Eligible", days_since_pre, days_left_pre)
+                                if API_BASE_URL:
+                                    try:
+                                        rr = requests.get(f"{API_BASE_URL}/api/bloodbee/requests", timeout=6)
+                                        if rr.ok and isinstance((_safe_json(rr) or {}).get("requests"), list):
+                                            st.session_state.emergency_requests = (_safe_json(rr) or {})["requests"]
+                                    except Exception:
+                                        pass
+                                st.session_state.donor_profile = updated
+                                st.session_state.dnr_save_notice = "Donor details saved successfully."
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(f"Database save failed: {exc}")
 
       with right:
         with st.container(border=True):
