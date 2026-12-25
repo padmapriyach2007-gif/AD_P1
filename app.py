@@ -3359,6 +3359,35 @@ def _run_blood_request_match(
     return True, [], f"{initial_status}: {msg}"
 
 
+def _reset_request_blood_workspace() -> None:
+    """Reset all Request Blood form, compatibility guide, and flashcard state to fresh defaults."""
+    for _k in (
+        "uba_open_flashcard",
+        "uba_selected_facility",
+        "uba_patient_name",
+        "uba_phone_local",
+        "uba_hospital_hint",
+        "uba_saved_req_sig",
+        "uba_results_bundle",
+        "uba_patient_name_in",
+        "uba_contact_phone_in",
+        "uba_hospital_hint_in",
+        "bf_custom_units",
+        "uba_phone_cc_in",
+        "uba_refresh_notice",
+        "cg_active_tab",
+        "erk_bg",
+    ):
+        st.session_state.pop(_k, None)
+    st.session_state.finder_blood_group = "O+"
+    st.session_state.cg_selected_group = "O+"
+    st.session_state.finder_component = "Whole Blood"
+    st.session_state.finder_units = 1
+    st.session_state.bf_custom_units = 1
+    st.session_state.uba_emergency_level = "Critical Emergency"
+    st.session_state.bb_platform_nav = "find"
+
+
 def render_blood_request_dashboard() -> None:
     """Dedicated initial screen with Quantum-Realm-style REQUEST BLOOD / QUICK DONOR cards."""
     _process_url_coordinates()
@@ -3642,28 +3671,7 @@ def render_blood_request_dashboard() -> None:
                 unsafe_allow_html=True,
             )
             if st.button("ENTER WORKSPACE →", key="enter_ws_request", type="primary", use_container_width=True):
-                for _k in (
-                    "uba_open_flashcard",
-                    "uba_selected_facility",
-                    "uba_patient_name",
-                    "uba_phone_local",
-                    "uba_hospital_hint",
-                    "uba_saved_req_sig",
-                    "uba_results_bundle",
-                    "uba_patient_name_in",
-                    "uba_contact_phone_in",
-                    "uba_hospital_hint_in",
-                    "bf_custom_units",
-                    "uba_phone_cc_in",
-                    "uba_refresh_notice",
-                ):
-                    st.session_state.pop(_k, None)
-                st.session_state.finder_blood_group = "O+"
-                st.session_state.cg_selected_group = "O+"
-                st.session_state.finder_component = "Whole Blood"
-                st.session_state.finder_units = 1
-                st.session_state.uba_emergency_level = "Critical Emergency"
-                st.session_state.bb_platform_nav = "find"
+                _reset_request_blood_workspace()
                 st.session_state.intake_workspace = "request"
                 st.rerun()
 
@@ -3723,6 +3731,8 @@ def render_blood_request_dashboard() -> None:
     top_b1, top_b2 = st.columns([1.2, 3], vertical_alignment="center")
     with top_b1:
         if st.button("← Back to Workspaces", key="back_to_ws_cards", use_container_width=True, type="secondary"):
+            if ws == "request":
+                _reset_request_blood_workspace()
             st.session_state.intake_workspace = "none"
             st.rerun()
     with top_b2:
