@@ -7623,7 +7623,7 @@ def _render_quick_request_form(
                     )
 
     if tab_donor is not None:
-        else:
+        with tab_donor:
             st.caption("Only essential donor information is collected — no full address, DOB, or government ID.")
             st.markdown("**Blood Group**")
             qd_bg = _render_blood_group_cards("quick_donor_bg")
