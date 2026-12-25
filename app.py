@@ -5455,8 +5455,54 @@ def _fetch_unified_availability(
         seen_norm.add(norm_key)
         f_type = "hospital" if f.get("kind") == "hospital" else "blood_bank"
         has_verified = bool(f.get("inventoryState") == "verified")
-        avail_u: int | None = int(f.get("compatibleUnitsAvailable") or 0) if has_verified else None
-        if not has_verified or avail_u is None:
+        use_demo_stock = (not has_verified) and (not API_BASE_URL) and (not verified_only)
+
+        comp_norm_map = {
+            "prbc": "Packed Red Blood Cells",
+            "packed red blood cells": "Packed Red Blood Cells",
+            "packed red blood cells (prbc)": "Packed Red Blood Cells",
+            "ffp": "Fresh Frozen Plasma",
+            "plasma": "Fresh Frozen Plasma",
+            "fresh frozen plasma": "Fresh Frozen Plasma",
+            "fresh frozen plasma (ffp)": "Fresh Frozen Plasma",
+            "whole blood": "Whole Blood",
+            "platelets": "Platelets",
+            "cryoprecipitate": "Cryoprecipitate",
+        }
+        target_comp_name = comp_norm_map.get(component.strip().lower(), "Whole Blood")
+
+        if has_verified:
+            avail_u: int | None = int(f.get("compatibleUnitsAvailable") or 0)
+            stock_matrix = [
+                {"component": cn, "units": {mg: None for mg in matrix_groups}}
+                for cn in matrix_comps
+            ]
+        elif use_demo_stock:
+            import zlib as _zlib
+
+            seed_val = _zlib.crc32(norm_key.encode("utf-8"))
+            stock_matrix = []
+            demo_target_units = 0
+            for c_idx, cn in enumerate(matrix_comps):
+                row_units: dict[str, int | None] = {}
+                for g_idx, mg in enumerate(matrix_groups):
+                    if mg in ("Oh+", "Oh-"):
+                        row_units[mg] = None
+                    else:
+                        val = int(((seed_val >> ((c_idx + g_idx) % 16)) + c_idx * 3 + g_idx * 5) % 14) + 1
+                        row_units[mg] = val
+                if cn == target_comp_name:
+                    demo_target_units = int(row_units.get(blood_group) or 0)
+                stock_matrix.append({"component": cn, "units": row_units})
+            avail_u = demo_target_units
+        else:
+            avail_u = None
+            stock_matrix = [
+                {"component": cn, "units": {mg: None for mg in matrix_groups}}
+                for cn in matrix_comps
+            ]
+
+        if avail_u is None:
             q_match, avail_status, s_color = "Unverified", "Unverified", "grey"
         elif avail_u <= 0:
             q_match, avail_status, s_color = "No Stock", "Unavailable", "red"
@@ -5491,21 +5537,22 @@ def _fetch_unified_availability(
                 "availabilitySummary": (
                     f"{blood_group} : {avail_u}"
                     if (has_verified and avail_u is not None)
-                    else ("Confirmed unavailable (0)" if q_match == "No Stock" else "Inventory not verified")
+                    else (
+                        f"{blood_group} : {avail_u} (DEMO)"
+                        if (use_demo_stock and avail_u is not None)
+                        else ("Confirmed unavailable (0)" if q_match == "No Stock" else "Inventory not verified")
+                    )
                 ),
-                "lastStockUpdatedAt": f.get("lastInventoryUpdatedAt"),
+                "lastStockUpdatedAt": f.get("lastInventoryUpdatedAt") or (dt.datetime.now(dt.timezone.utc).isoformat() if use_demo_stock else None),
                 "isFresh": has_verified,
                 "verified": has_verified,
                 "verificationLabel": (
                     "Verified Source"
                     if has_verified
-                    else ("Hospital (No Verified Inventory Feed)" if f_type == "hospital" else "Blood Bank (No Verified Inventory Feed)")
+                    else ("DEMO DATA (Not Live Verified)" if use_demo_stock else ("Hospital (No Verified Inventory Feed)" if f_type == "hospital" else "Blood Bank (No Verified Inventory Feed)"))
                 ),
-                "dataSource": str(disc.get("source") or "Live Map"),
-                "stockMatrix": [
-                    {"component": cn, "units": {mg: None for mg in matrix_groups}}
-                    for cn in matrix_comps
-                ],
+                "dataSource": str(disc.get("source") or "Live Map") if has_verified else ("Sample Demo Stock" if use_demo_stock else str(disc.get("source") or "Live Map")),
+                "stockMatrix": stock_matrix,
                 "associatedBloodBank": None,
                 "straightLineKm": round(haversine_km(lat, lng, f_lat, f_lng), 2),
                 "roadDistanceKm": round(dist_val, 2) if is_routed else None,
