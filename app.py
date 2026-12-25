@@ -6124,24 +6124,10 @@ def _render_unified_availability_section(
 
         # 3 Centered Bloodbee Filter Tabs
         with st.container(key="uba_filter_bar"):
-            fc1, fc3 = st.columns(2)
-            active_f = st.session_state.uba_filter
-            if fc1.button(
-                f"All Facilities ({counts['all']})",
-                key="uba_f_all",
-                type="primary" if active_f == "all" else "secondary",
-                use_container_width=True,
-            ):
-                st.session_state.uba_filter = "all"
-                if st.session_state.center:
-                    st.session_state.uba_results_bundle = _fetch_unified_availability(
-                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), sel_bg_f, sel_comp_f, units, "all", ver_only, int(sel_min_u), sel_sort
-                    )
-                st.rerun()
-            if fc3.button(
+            if st.button(
                 f"Blood Banks ({counts['bloodBanks']})",
                 key="uba_f_bank",
-                type="primary" if active_f == "blood_bank" else "secondary",
+                type="primary",
                 use_container_width=True,
             ):
                 st.session_state.uba_filter = "blood_bank"
