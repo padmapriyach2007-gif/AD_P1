@@ -5611,6 +5611,183 @@ def _fetch_unified_availability(
     }
 
 
+def _render_route_storybook(
+    steps: list[str],
+    destination_name: str,
+    distance_km: float | None = None,
+    duration_text: str | None = None,
+    key_prefix: str = "uba_sb",
+) -> None:
+    """Render turn-by-turn directions as an interactive illustrated Storybook."""
+    if not steps:
+        return
+
+    import re as _re
+
+    st.markdown(
+        """
+        <style>
+        .bb-sb-book {
+            background: linear-gradient(135deg, #fffdf9 0%, #fff6f7 100%);
+            border: 1.5px solid #fecdd3;
+            border-left: 6px solid #9f1239;
+            border-radius: 18px;
+            padding: 18px 20px;
+            margin: 10px 0 12px 0;
+            box-shadow: 0 14px 34px rgba(136, 19, 55, 0.12), inset 0 1px 0 #ffffff;
+        }
+        .bb-sb-hdr {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            border-bottom: 1.5px dashed #fda4af;
+            padding-bottom: 10px;
+            margin-bottom: 12px;
+        }
+        .bb-sb-title {
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: 1.08rem;
+            font-weight: 800;
+            color: #7f1d1d;
+        }
+        .bb-sb-meta {
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: #9f1239;
+            background: #fff1f2;
+            border: 1px solid #fecdd3;
+            border-radius: 999px;
+            padding: 3px 10px;
+        }
+        .bb-sb-chap {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            background: #ffffff;
+            border: 1px solid #ffe4e6;
+            border-radius: 14px;
+            padding: 11px 14px;
+            margin-bottom: 9px;
+            box-shadow: 0 4px 12px rgba(136, 19, 55, 0.05);
+        }
+        .bb-sb-ic {
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
+            background: linear-gradient(145deg, #be123c 0%, #881337 100%);
+            color: #ffffff;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.05rem;
+            flex-shrink: 0;
+        }
+        .bb-sb-chap-lbl {
+            font-size: 0.68rem;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #be123c;
+            margin-bottom: 2px;
+        }
+        .bb-sb-chap-txt {
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: 0.92rem;
+            color: #1f2937;
+            line-height: 1.45;
+        }
+        .bb-sb-dist {
+            margin-left: auto;
+            font-size: 0.74rem;
+            font-weight: 800;
+            color: #881337;
+            background: #fff1f2;
+            border: 1px solid #fecdd3;
+            border-radius: 999px;
+            padding: 3px 9px;
+            white-space: nowrap;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    per_page = 4
+    total_pages = max(1, (len(steps) + per_page - 1) // per_page)
+    page_key = f"{key_prefix}_page"
+    cur_page = int(st.session_state.get(page_key, 1))
+    cur_page = max(1, min(total_pages, cur_page))
+    st.session_state[page_key] = cur_page
+
+    start_i = (cur_page - 1) * per_page
+    end_i = min(len(steps), start_i + per_page)
+
+    chapters_html: list[str] = []
+    for idx in range(start_i, end_i):
+        raw_step = str(steps[idx])
+        m_dist = _re.search(r"\(([^)]+)\)\s*$", raw_step)
+        dist_badge = m_dist.group(1) if m_dist else ""
+        clean_txt = raw_step[: m_dist.start()].strip() if m_dist else raw_step
+        low = clean_txt.lower()
+        if "arrive" in low or idx == len(steps) - 1:
+            ic = "🏁"
+        elif "roundabout" in low:
+            ic = "🔄"
+        elif "left" in low:
+            ic = "↰"
+        elif "right" in low:
+            ic = "↱"
+        elif "merge" in low or "ramp" in low or "uturn" in low:
+            ic = "↗️"
+        else:
+            ic = "⬆️"
+
+        dist_html = f'<span class="bb-sb-dist">{html.escape(dist_badge)}</span>' if dist_badge else ""
+        chapters_html.append(
+            f'<div class="bb-sb-chap">'
+            f'<div class="bb-sb-ic">{ic}</div>'
+            f'<div style="flex:1;min-width:0;">'
+            f'<div class="bb-sb-chap-lbl">Chapter {idx + 1} of {len(steps)}</div>'
+            f'<div class="bb-sb-chap-txt">{html.escape(clean_txt)}</div>'
+            f'</div>'
+            f'{dist_html}'
+            f'</div>'
+        )
+
+    meta_parts = [f"{len(steps)} Chapters"]
+    if distance_km is not None:
+        meta_parts.append(format_distance(distance_km))
+    if duration_text:
+        meta_parts.append(duration_text)
+    meta_str = " · ".join(meta_parts)
+
+    st.markdown(
+        f'<div class="bb-sb-book">'
+        f'<div class="bb-sb-hdr">'
+        f'<div class="bb-sb-title">📖 Route Storybook — Journey to {html.escape(destination_name)}</div>'
+        f'<div class="bb-sb-meta">{html.escape(meta_str)}</div>'
+        f'</div>'
+        f'{"".join(chapters_html)}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    if total_pages > 1:
+        p1, p2, p3 = st.columns([1.1, 1.4, 1.1], vertical_alignment="center")
+        if p1.button("◀ Previous Page", key=f"{key_prefix}_prev", disabled=cur_page <= 1, use_container_width=True):
+            st.session_state[page_key] = cur_page - 1
+            st.rerun()
+        p2.markdown(
+            f'<div style="text-align:center;font-weight:800;font-size:0.84rem;color:#881337;">📖 Page {cur_page} of {total_pages}</div>',
+            unsafe_allow_html=True,
+        )
+        if p3.button("Next Page ▶", key=f"{key_prefix}_next", disabled=cur_page >= total_pages, use_container_width=True):
+            st.session_state[page_key] = cur_page + 1
+            st.rerun()
+
+
 def _render_unified_availability_section(
     bg: str,
     comp: str,
@@ -5786,9 +5963,13 @@ def _render_unified_availability_section(
                 rm1.metric(dist_lbl, format_distance(rt["distanceKm"]))
                 rm2.metric(time_lbl, rt["durationText"], str(bundle.get("source") or "Live route"))
                 if rt.get("steps"):
-                    with st.expander("Turn-by-Turn Directions", expanded=False):
-                        for s_i, s_txt in enumerate(rt["steps"], start=1):
-                            st.write(f"{s_i}. {s_txt}")
+                    _render_route_storybook(
+                        rt["steps"],
+                        selected_fac["name"],
+                        rt.get("distanceKm"),
+                        rt.get("durationText"),
+                        key_prefix=f"uba_sb_{selected_fac['id']}",
+                    )
 
             st.markdown("#### Submit Availability Enquiry")
             with st.form(key=f"uba_enq_form_{selected_fac['id']}"):
@@ -7457,9 +7638,13 @@ def render_dashboard_page() -> None:
                     m3.metric("Alternatives Found", str(len(bundle["routes"])), "Red = active, Blue = alt")
                     st.caption(f"From **{st.session_state.route_origin_label}** → **{st.session_state.route_dest_label}**")
                     if chosen_rt.get("steps"):
-                        with st.expander("Turn-by-turn navigation instructions", expanded=False):
-                            for step_idx, step_txt in enumerate(chosen_rt["steps"], start=1):
-                                st.write(f"{step_idx}. {step_txt}")
+                        _render_route_storybook(
+                            chosen_rt["steps"],
+                            str(st.session_state.route_dest_label or "Destination"),
+                            chosen_rt.get("distanceKm"),
+                            chosen_rt.get("durationText"),
+                            key_prefix="dash_sb",
+                        )
 
     with panel_col:
         st.markdown("#### Nearby Facilities")
