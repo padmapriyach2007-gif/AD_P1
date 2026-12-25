@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { generateBloodBeeReply } from '../services/bloodbeeAssistant.js';
+import { runNaturalLanguageBloodSearch } from '../services/nlBloodSearch.js';
 
 export const assistantRouter = Router();
 
@@ -48,6 +49,26 @@ assistantRouter.post('/chat', async (req, res, next) => {
     }
 
     const result = await generateBloodBeeReply(parsed.data);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const nlSearchSchema = z.object({
+  query: z.string().trim().min(2, 'Please enter a search query').max(300),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+});
+
+assistantRouter.post('/nl-search', async (req, res, next) => {
+  try {
+    const parsed = nlSearchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid search query' });
+      return;
+    }
+    const result = await runNaturalLanguageBloodSearch(parsed.data);
     res.json(result);
   } catch (err) {
     next(err);

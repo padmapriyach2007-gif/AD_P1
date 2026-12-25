@@ -56,6 +56,7 @@ import { EmergencyRequestsView } from './components/views/EmergencyRequestsView'
 import { ProfileView } from './components/views/ProfileView';
 import { ToastStack } from './components/ui/Toast';
 import { BloodBeeChatbot } from './components/chatbot/BloodBeeChatbot';
+import { AiBloodSearchBar } from './components/search/AiBloodSearchBar';
 import type {
   AuditLogEntry,
   AuthUser,
@@ -1245,6 +1246,17 @@ export default function App() {
                   filtersOpen={filtersOpen}
                   onToggleFilters={() => setFiltersOpen((prev) => !prev)}
                   onRequestBlood={() => handleOpenRequestModal(selectedFacility)}
+                />
+
+                <AiBloodSearchBar
+                  currentCoords={geo.coords ?? mapCenter}
+                  onApplySearchLocation={(coords, label, bg, radKm) => {
+                    setMapCenter(coords);
+                    setMapZoom(13);
+                    setLocationLabel(label);
+                    if (bg) setSelectedBloodGroup(bg);
+                    setRequestedRadiusKm(radKm);
+                  }}
                 />
 
                 <FilterBar

@@ -5734,6 +5734,114 @@ def _render_unified_availability_section(
             + (f" · **Last synchronized:** `{sync_ts}`" if sync_ts else " · **Last synchronized:** Awaiting authorized source sync")
         )
 
+        # AI-Powered Natural Language Blood & Plasma Search
+        with st.form("uba_ai_nl_search_form", clear_on_submit=False, border=False):
+            nl_c1, nl_c2 = st.columns([4.1, 1.1], vertical_alignment="bottom")
+            nl_q = nl_c1.text_input(
+                "AI Natural Language Search",
+                placeholder="✨ Try AI Search: 'Find O negative blood near Apollo Hospital Hyderabad' or 'AB+ plasma within 10 km'",
+                key="uba_nl_query_in",
+                label_visibility="collapsed",
+            )
+            nl_go = nl_c2.form_submit_button("✨ AI Search", type="secondary", use_container_width=True)
+        if nl_go and nl_q.strip():
+            import re as _re
+
+            raw_nl = nl_q.strip()
+            nl_l = raw_nl.lower()
+            ext_bg = None
+            m_word = _re.search(r"\b(ab|a|b|o)\s*(positive|pos|\+ve|\+|negative|neg|-ve|-)\b", nl_l, _re.I)
+            if m_word:
+                abo = m_word.group(1).upper()
+                rh = "+" if m_word.group(2).lower().startswith(("p", "+")) else "-"
+                ext_bg = f"{abo}{rh}"
+            else:
+                m_sym = _re.search(r"\b(AB|A|B|O)\s*([+-])(?=\s|$|[.,;?!])", raw_nl, _re.I)
+                if m_sym:
+                    ext_bg = f"{m_sym.group(1).upper()}{m_sym.group(2)}"
+
+            ext_comp = None
+            if _re.search(r"\b(ffp|fresh\s+frozen\s+plasma|plasma)\b", nl_l):
+                ext_comp = "Plasma"
+            elif _re.search(r"\b(platelets?|rdp|sdp)\b", nl_l):
+                ext_comp = "Platelets"
+            elif _re.search(r"\b(prbc|packed\s+red|rbc)\b", nl_l):
+                ext_comp = "PRBC"
+            elif _re.search(r"\b(cryo|cryoprecipitate)\b", nl_l):
+                ext_comp = "Cryoprecipitate"
+            elif _re.search(r"\b(whole\s+blood)\b", nl_l):
+                ext_comp = "Whole Blood"
+
+            ext_units = None
+            m_u = _re.search(r"\b(\d{1,2})\s*(?:units?|bags?|pints?)\b", nl_l)
+            if m_u:
+                ext_units = max(1, min(50, int(m_u.group(1))))
+
+            ext_rad = None
+            m_r = _re.search(r"\b(?:within|under|radius\s+of)\s+(\d{1,3})\s*km\b", nl_l)
+            if m_r:
+                r_val = int(m_r.group(1))
+                ext_rad = min([5, 10, 25, 50, 100, 200], key=lambda x: abs(x - r_val))
+
+            use_gps = bool(_re.search(r"\b(near\s+me|around\s+me|my\s+location|nearby)\b", nl_l))
+            ext_loc = None
+            if not use_gps:
+                m_loc = _re.search(r"\b(?:near|at|around|in)\s+([a-zA-Z0-9][a-zA-Z0-9\s,.'-]{2,80})", raw_nl, _re.I)
+                if m_loc:
+                    cand = _re.sub(r"\bwithin\s+\d+\s*km\b.*$", "", m_loc.group(1), flags=_re.I).strip(" ?.!").strip()
+                    if cand and not _re.match(r"^(me|my\s+location|here|now)$", cand, _re.I):
+                        ext_loc = cand
+
+            if ext_bg in BLOOD_GROUPS:
+                st.session_state.finder_blood_group = ext_bg
+                st.session_state.cg_selected_group = ext_bg
+            if ext_comp:
+                st.session_state.finder_component = ext_comp
+            if ext_units:
+                st.session_state.finder_units = ext_units
+                st.session_state.bf_custom_units = ext_units
+            if ext_rad:
+                st.session_state.uba_radius_sel = ext_rad
+
+            if ext_loc:
+                geo_nl = geocode_query(ext_loc)
+                if geo_nl:
+                    st.session_state.center = (geo_nl["lat"], geo_nl["lng"])
+                    st.session_state.location_label = geo_nl["label"]
+                    st.session_state.uba_loc_query = ext_loc
+                    st.session_state.uba_transferred_location = ext_loc
+                    st.session_state.uba_results_bundle = _fetch_unified_availability(
+                        geo_nl["lat"],
+                        geo_nl["lng"],
+                        int(ext_rad or st.session_state.get("uba_radius_sel", 25)),
+                        str(st.session_state.get("finder_blood_group", bg)),
+                        str(st.session_state.get("finder_component", comp)),
+                        int(st.session_state.get("finder_units", units)),
+                        facility_filter=st.session_state.get("uba_filter", "all"),
+                        verified_only=bool(st.session_state.get("uba_verified_only", False)),
+                    )
+                    st.success(
+                        f"AI extracted: **{ext_bg or bg}** · **{ext_comp or comp}** · "
+                        f"**{ext_units or units} unit(s)** · **{geo_nl['label']}**"
+                    )
+                    st.rerun()
+                else:
+                    st.warning(f"Could not locate '{ext_loc}'. Please enter a clearer hospital or city name.")
+            elif use_gps and st.session_state.center:
+                st.session_state.uba_results_bundle = _fetch_unified_availability(
+                    st.session_state.center[0],
+                    st.session_state.center[1],
+                    int(ext_rad or st.session_state.get("uba_radius_sel", 25)),
+                    str(st.session_state.get("finder_blood_group", bg)),
+                    str(st.session_state.get("finder_component", comp)),
+                    int(st.session_state.get("finder_units", units)),
+                    facility_filter=st.session_state.get("uba_filter", "all"),
+                    verified_only=bool(st.session_state.get("uba_verified_only", False)),
+                )
+                st.rerun()
+            else:
+                st.info("Please mention a hospital/city (e.g., 'near Apollo Hospital Hyderabad') or enable GPS first.")
+
         loc_c1, loc_c2, loc_c3, loc_c4 = st.columns([2.4, 1.1, 0.9, 1.1])
         # Automatically populate from First Screen's Admitted Hospital / Ward without requiring duplicate entry
         transferred_loc = str(st.session_state.get("uba_transferred_location") or hospital_hint or st.session_state.location_label or "").strip()

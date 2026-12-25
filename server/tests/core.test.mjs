@@ -15,6 +15,7 @@ import { generateApiKey, hashApiKey, verifyApiKey } from '../dist/middleware/sec
 import { coarsenDonorCoords, isValidDeliveryTransition } from '../dist/services/privacy.js';
 import { classifyTrafficLevel, decodePolyline } from '../dist/services/googleRoutes.js';
 import { signAuthToken, verifyAuthToken } from '../dist/services/auth.js';
+import { extractBloodQueryEntities } from '../dist/services/nlBloodSearch.js';
 import {
   ALL_INDIA_STATES_UTS,
   INDIA_STATE_DISTRICTS,
@@ -696,4 +697,28 @@ test('Donor database & historical records: unique codes, profile diffs, Complete
     temporarilyIneligibleDonors: 1,
     activeEmergencyResponses: 1,
   });
+});
+
+test('Natural language blood & plasma search extracts blood group, component, units, radius, and hospital/location', () => {
+  const q1 = extractBloodQueryEntities('Find O negative blood near Apollo Hospital Hyderabad.');
+  assert.equal(q1.bloodGroup, 'O-');
+  assert.equal(q1.hospitalOrLocation, 'Apollo Hospital Hyderabad');
+  assert.equal(q1.useCurrentLocation, false);
+
+  const q2 = extractBloodQueryEntities('Where can I get AB positive plasma near me?');
+  assert.equal(q2.bloodGroup, 'AB+');
+  assert.equal(q2.component, 'FFP');
+  assert.equal(q2.useCurrentLocation, true);
+
+  const q3 = extractBloodQueryEntities('Show hospitals with available platelets within 10 km.');
+  assert.equal(q3.component, 'Platelets');
+  assert.equal(q3.radiusKm, 10);
+
+  const q4 = extractBloodQueryEntities('Find blood banks near Gandhi Hospital.');
+  assert.equal(q4.hospitalOrLocation, 'Gandhi Hospital');
+
+  const q5 = extractBloodQueryEntities('Which nearby facility has 5 units of B positive blood?');
+  assert.equal(q5.bloodGroup, 'B+');
+  assert.equal(q5.unitsNeeded, 5);
+  assert.equal(q5.useCurrentLocation, true);
 });

@@ -370,3 +370,59 @@ export async function sendAssistantChatApi(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface NlSearchFacilityMatch {
+  id: string;
+  name: string;
+  kind: 'blood_bank' | 'hospital';
+  address: string;
+  phone: string | null;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+  verificationStatus:
+    | 'live_verified'
+    | 'recently_synchronized'
+    | 'manually_reported'
+    | 'unverified_or_unavailable';
+  verificationLabel: string;
+  matchedBloodGroup: BloodGroup | null;
+  matchedComponent: string | null;
+  availableUnits: number | null;
+  meetsRequiredUnits: boolean | null;
+  lastUpdated: string | null;
+  sourceAttribution: string;
+}
+
+export interface NlBloodSearchResponse {
+  extracted: {
+    rawQuery: string;
+    bloodGroup: BloodGroup | null;
+    component: string | null;
+    unitsNeeded: number | null;
+    radiusKm: number;
+    useCurrentLocation: boolean;
+    hospitalOrLocation: string | null;
+  };
+  needsClarification: boolean;
+  clarificationMessage: string | null;
+  resolvedLocation: {
+    label: string;
+    lat: number;
+    lng: number;
+    source: 'geocoded' | 'device_gps';
+  } | null;
+  facilities: NlSearchFacilityMatch[];
+  timestamp: string;
+}
+
+export async function nlBloodSearchApi(payload: {
+  query: string;
+  lat?: number;
+  lng?: number;
+}): Promise<NlBloodSearchResponse> {
+  return requestJson<NlBloodSearchResponse>('/api/assistant/nl-search', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
