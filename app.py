@@ -3789,21 +3789,37 @@ def _render_bloodbee_database_history() -> None:
     st.markdown(
         """
         <style>
-        .st-key-db_hist_scope div[data-baseweb="tab-list"] {
-            justify-content: center !important;
-            gap: 16px !important;
+        .st-key-dbh_tabbar_wrap {
             border-bottom: 1.5px solid #f7d6db !important;
+            padding-bottom: 10px !important;
             margin-bottom: 16px !important;
         }
-        .st-key-db_hist_scope button[data-baseweb="tab"] {
-            font-weight: 700 !important; font-size: 0.94rem !important;
-            color: #64748b !important; padding: 10px 22px !important;
+        .st-key-dbh_tab_patient button,
+        .st-key-dbh_tab_donor button {
+            border-radius: 999px !important;
+            font-weight: 800 !important;
+            font-size: 0.9rem !important;
+            min-height: 42px !important;
+            transition: all 0.2s ease !important;
         }
-        .st-key-db_hist_scope button[data-baseweb="tab"][aria-selected="true"] {
-            color: #C8102E !important;
+        .st-key-dbh_clear_wrap button,
+        .st-key-dbh_clear_wrap button[data-testid^="stBaseButton"] {
+            width: 42px !important;
+            height: 42px !important;
+            min-width: 42px !important;
+            min-height: 42px !important;
+            border-radius: 50% !important;
+            padding: 0 !important;
+            border: 1.5px solid #fecdd3 !important;
+            background: #fff1f2 !important;
+            color: #be123c !important;
+            font-size: 1.05rem !important;
+            box-shadow: 0 4px 12px rgba(190, 18, 60, 0.12) !important;
         }
-        .st-key-db_hist_scope div[data-baseweb="tab-highlight"] {
-            background-color: #C8102E !important; height: 3px !important;
+        .st-key-dbh_clear_wrap button:hover {
+            background: #ffe4e6 !important;
+            border-color: #fb7185 !important;
+            transform: translateY(-1px) !important;
         }
         </style>
         """,
@@ -3890,9 +3906,60 @@ def _render_bloodbee_database_history() -> None:
     )
 
     with st.container(key="db_hist_scope"):
-        tab_patient, tab_donor = st.tabs(["Patient Database", "Donor Database"])
+        active_dbh_tab = st.session_state.get("dbh_active_tab", "patient")
+        with st.container(key="dbh_tabbar_wrap"):
+            t_sp_l, t_p_col, t_d_col, t_sp_r, t_trash = st.columns(
+                [1.1, 1.35, 1.35, 0.75, 0.45], vertical_alignment="center"
+            )
+            with t_p_col:
+                with st.container(key="dbh_tab_patient"):
+                    if st.button(
+                        "🏥 Patient Database",
+                        key="dbh_btn_patient",
+                        type="primary" if active_dbh_tab == "patient" else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state.dbh_active_tab = "patient"
+                        st.rerun()
+            with t_d_col:
+                with st.container(key="dbh_tab_donor"):
+                    if st.button(
+                        "🩸 Donor Database",
+                        key="dbh_btn_donor",
+                        type="primary" if active_dbh_tab == "donor" else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state.dbh_active_tab = "donor"
+                        st.rerun()
+            with t_trash:
+                with st.container(key="dbh_clear_wrap"):
+                    clear_tip = (
+                        "Clear Patient Database List"
+                        if active_dbh_tab == "patient"
+                        else "Clear Donor Database List"
+                    )
+                    if st.button("🗑️", key="dbh_clear_list_btn", help=clear_tip):
+                        with sqlite3.connect(db_path) as conn:
+                            if active_dbh_tab == "patient":
+                                conn.execute("DELETE FROM patient_blood_requests")
+                                st.session_state.emergency_requests = []
+                                st.session_state.bb_patient_requests = []
+                            else:
+                                for tbl in (
+                                    "donors",
+                                    "donations",
+                                    "donor_profile_history",
+                                    "donor_request_responses",
+                                    "donor_eligibility_history",
+                                ):
+                                    try:
+                                        conn.execute(f"DELETE FROM {tbl}")
+                                    except sqlite3.OperationalError:
+                                        pass
+                            conn.commit()
+                        st.rerun()
 
-        with tab_patient:
+        if active_dbh_tab == "patient":
             pm1, pm2, pm3, pm4 = st.columns(4)
             pm1.metric("Total Patient Requests", len(patient_rows))
             pm2.metric("Active Requests", sum(1 for p in patient_rows if p.get("status") == "Active"))
@@ -3940,7 +4007,7 @@ def _render_bloodbee_database_history() -> None:
                     )
                 st.markdown(f'<div class="dbh-grid">{"".join(p_cards)}</div>', unsafe_allow_html=True)
 
-        with tab_donor:
+        else:
             dm1, dm2, dm3, dm4, dm5 = st.columns(5)
             dm1.metric("Total Donors", len(donor_rows))
             dm2.metric("Successful Donations", sum(int(d.get("total_successful_donations") or 0) for d in donor_rows))
@@ -7556,7 +7623,7 @@ def _render_quick_request_form(
                     )
 
     if tab_donor is not None:
-        with tab_donor:
+        else:
             st.caption("Only essential donor information is collected — no full address, DOB, or government ID.")
             st.markdown("**Blood Group**")
             qd_bg = _render_blood_group_cards("quick_donor_bg")
