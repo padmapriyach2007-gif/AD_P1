@@ -3827,31 +3827,79 @@ def _render_bloodbee_database_history() -> None:
             margin-bottom: 16px !important;
         }
         .st-key-dbh_tab_patient button,
-        .st-key-dbh_tab_donor button {
+        .st-key-dbh_tab_donor button,
+        .st-key-dbh_tab_patient button[data-testid^="stBaseButton"],
+        .st-key-dbh_tab_donor button[data-testid^="stBaseButton"] {
+            position: relative !important;
+            overflow: hidden !important;
             border-radius: 999px !important;
             font-weight: 800 !important;
             font-size: 0.9rem !important;
-            min-height: 42px !important;
-            transition: all 0.2s ease !important;
+            min-height: 44px !important;
+            letter-spacing: 0.02em !important;
+            transition: transform 0.22s ease, box-shadow 0.22s ease, filter 0.22s ease !important;
+        }
+        .st-key-dbh_tab_patient button::before,
+        .st-key-dbh_tab_donor button::before {
+            content: "";
+            position: absolute;
+            left: 8px;
+            right: 8px;
+            top: 2px;
+            height: 46%;
+            border-radius: 999px 999px 14px 14px;
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.05) 100%);
+            pointer-events: none;
+        }
+        .st-key-dbh_tab_patient button[kind="primary"],
+        .st-key-dbh_tab_donor button[kind="primary"] {
+            color: #ffffff !important;
+            border: 1px solid rgba(255, 205, 210, 0.55) !important;
+            background: linear-gradient(180deg, #ff3b4d 0%, #c8102e 54%, #7f1d1d 100%) !important;
+            box-shadow:
+                inset 0 1px 1px rgba(255, 255, 255, 0.48),
+                inset 0 -3px 6px rgba(0, 0, 0, 0.28),
+                0 10px 26px rgba(200, 16, 46, 0.4) !important;
+        }
+        .st-key-dbh_tab_patient button[kind="secondary"],
+        .st-key-dbh_tab_donor button[kind="secondary"] {
+            color: #881337 !important;
+            border: 1.5px solid #fecdd3 !important;
+            background: linear-gradient(180deg, #ffffff 0%, #fff1f2 100%) !important;
+            box-shadow:
+                inset 0 1px 1px rgba(255, 255, 255, 0.92),
+                inset 0 -2px 5px rgba(190, 18, 60, 0.08),
+                0 6px 16px rgba(136, 19, 55, 0.1) !important;
+        }
+        .st-key-dbh_tab_patient button:hover,
+        .st-key-dbh_tab_donor button:hover {
+            transform: translateY(-2px) !important;
+            filter: brightness(1.05) !important;
         }
         .st-key-dbh_clear_wrap button,
         .st-key-dbh_clear_wrap button[data-testid^="stBaseButton"] {
-            width: 42px !important;
-            height: 42px !important;
-            min-width: 42px !important;
-            min-height: 42px !important;
+            position: relative !important;
+            overflow: hidden !important;
+            width: 44px !important;
+            height: 44px !important;
+            min-width: 44px !important;
+            min-height: 44px !important;
             border-radius: 50% !important;
             padding: 0 !important;
             border: 1.5px solid #fecdd3 !important;
-            background: #fff1f2 !important;
+            background: linear-gradient(180deg, #ffffff 0%, #ffe4e6 100%) !important;
             color: #be123c !important;
             font-size: 1.05rem !important;
-            box-shadow: 0 4px 12px rgba(190, 18, 60, 0.12) !important;
+            box-shadow:
+                inset 0 1px 1px rgba(255, 255, 255, 0.95),
+                inset 0 -2px 5px rgba(190, 18, 60, 0.12),
+                0 6px 16px rgba(190, 18, 60, 0.16) !important;
+            transition: transform 0.2s ease, box-shadow 0.2s ease !important;
         }
         .st-key-dbh_clear_wrap button:hover {
-            background: #ffe4e6 !important;
+            background: linear-gradient(180deg, #fff5f6 0%, #fecdd3 100%) !important;
             border-color: #fb7185 !important;
-            transform: translateY(-1px) !important;
+            transform: translateY(-2px) !important;
         }
         </style>
         """,
