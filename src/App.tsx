@@ -55,6 +55,7 @@ import { DonorDashboardView } from './components/views/DonorDashboardView';
 import { EmergencyRequestsView } from './components/views/EmergencyRequestsView';
 import { ProfileView } from './components/views/ProfileView';
 import { ToastStack } from './components/ui/Toast';
+import { BloodBeeChatbot } from './components/chatbot/BloodBeeChatbot';
 import type {
   AuditLogEntry,
   AuthUser,
@@ -95,7 +96,6 @@ import { BloodRequestDashboard } from './components/platform/BloodRequestDashboa
 import { BloodbeeHub } from './components/platform/BloodbeeHub';
 import { BloodCompatibilityGuide } from './components/platform/BloodCompatibilityGuide';
 import { ERaktKoshDashboard } from './components/platform/ERaktKoshDashboard';
-import { ERaktKoshPortalEmbed } from './components/platform/ERaktKoshPortalEmbed';
 import { DonorAvailabilityTab } from './components/platform/DonorAvailabilityTab';
 import { createPatientRecord, type PatientRequestRecord } from './types/multiPatient';
 
@@ -978,10 +978,6 @@ export default function App() {
           />
         )}
 
-        {platformView === 'eraktkosh_portal' && (
-          <ERaktKoshPortalEmbed selectedBloodGroup={selectedBloodGroup ?? undefined} />
-        )}
-
         {platformView === 'availability_dashboard' && (
           <ERaktKoshDashboard
             backendConnected={Boolean(backendHealth?.database.connected)}
@@ -1461,6 +1457,14 @@ export default function App() {
           pushToast('Verified portal updated', msg, 'success');
           if (mapCenter) void loadNearby(mapCenter, requestedRadiusKm, selectedBloodGroup);
         }}
+      />
+
+      <BloodBeeChatbot
+        activeTab={activeTab}
+        locationLabel={locationLabel ?? ''}
+        selectedBloodGroup={selectedBloodGroup}
+        facilities={facilities}
+        activeRequestsCount={activeRequestsCount}
       />
 
       <ToastStack

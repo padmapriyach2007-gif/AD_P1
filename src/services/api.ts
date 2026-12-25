@@ -331,3 +331,42 @@ export async function fetchLiveDeliveriesApi() {
   );
   return res.deliveries ?? [];
 }
+
+export interface AssistantChatMessageInput {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AssistantClientContextPayload {
+  activeTab?: string;
+  locationLabel?: string;
+  selectedBloodGroup?: string;
+  activeRequestsCount?: number;
+  nearbyFacilities?: Array<{
+    name: string;
+    kind?: string;
+    address?: string;
+    inventoryState?: string;
+    compatibleUnitsAvailable?: number;
+    distanceKm?: number;
+    isDemo?: boolean;
+  }>;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  provider: 'gemini' | 'openai' | 'bloodbee-grounded';
+  liveDatabaseConnected: boolean;
+  timestamp: string;
+}
+
+export async function sendAssistantChatApi(payload: {
+  message: string;
+  history?: AssistantChatMessageInput[];
+  clientContext?: AssistantClientContextPayload;
+}): Promise<AssistantChatResponse> {
+  return requestJson<AssistantChatResponse>('/api/assistant/chat', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

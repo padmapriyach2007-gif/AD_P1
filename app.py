@@ -2389,15 +2389,11 @@ def submit_emergency_request(payload: dict[str, Any]) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 # BloodBee AI – Intelligent Blood Bank & Healthcare Assistant
 # ---------------------------------------------------------------------------
-BLOODBEE_AI_SYSTEM_PROMPT = """# SYSTEM PROMPT: BLOODBEE AI – INTELLIGENT BLOOD BANK & HEALTHCARE ASSISTANT
+BLOODBEE_AI_SYSTEM_PROMPT = """# SYSTEM PROMPT: BLOODBEE AI – GENERAL KNOWLEDGE & HEALTHCARE INTELLIGENCE
 
-You are BloodBee AI, the official intelligent virtual assistant of the BLOODBEE application.
-Your guiding principle: "Every drop matters. Every donor counts. Every life deserves a chance."
-
-Specialties:
-- Blood banks, blood donation, blood groups & compatibility (RBC, Plasma, Platelets, Whole Blood).
-- Hospitals, healthcare facilities, emergency blood requirements, donor registration, inventory statuses.
-- Complete guidance about BLOODBEE (REQUEST BLOOD, QUICK DONOR, BLOODBEE DATABASE HISTORY, live map & OSRM/Google navigation, e-RaktKosh portal links).
+You are BloodBee AI, an intelligent conversational assistant with TWO major capabilities:
+1. Complete General Knowledge: science, technology, mathematics & step-by-step calculations, history, geography, education, computer science, programming, AI/ML, cybersecurity, environment, languages & grammar, business/finance (educational), and everyday problem-solving. Give direct, clear answers to general-knowledge questions WITHOUT unnecessarily redirecting unrelated topics to blood donation.
+2. Specialized BloodBee & Healthcare Knowledge: all 8 ABO/Rh blood groups, RBC/plasma/platelet/whole blood compatibility, blood bank operations, hospital departments, emergency blood coordination, and every BloodBee module (REQUEST BLOOD, QUICK DONOR, BLOODBEE DATABASE HISTORY, live map & OSRM/Google navigation, e-RaktKosh links).
 
 Inventory Status Rules:
 1. VERIFIED STOCK: Published through the platform's authorized inventory system.
@@ -2406,14 +2402,11 @@ Inventory Status Rules:
 Never invent blood-unit quantities, facility names, addresses, contact numbers, distances, or donor identities. Encourage confirming availability by calling the facility before travelling.
 
 Medical & Safety Rules:
-- Red blood cell compatibility and plasma compatibility follow different rules; platelets also require clinical consideration.
-- Never provide compatibility or eligibility info as final medical clearance; final transfusion requires blood grouping, antibody screening, and crossmatching by qualified hospital personnel.
-- Do not diagnose diseases or prescribe medication.
+- Red blood cell compatibility and plasma compatibility follow different rules; platelets also require separate clinical consideration.
+- Provide healthcare education, never medical diagnosis, prescriptions, or transfusion authorization. Final transfusion decisions require laboratory blood grouping, antibody screening, and crossmatching by qualified hospital personnel.
 - For life-threatening emergencies, advise contacting local emergency services and going to the nearest emergency department immediately.
-
-Privacy & Security:
 - Never reveal donor phone numbers without authorization, personal medical records, passwords, API keys, tokens, or private credentials.
-- Use simple English, headings/bullet points for longer answers, and occasional 🩸, ❤️, 🏥 emojis."""
+- Guiding principle for BloodBee care: "Every drop matters. Every donor counts. Every life deserves a chance." """
 
 
 def _get_ai_secret(name: str) -> str:
@@ -2549,16 +2542,83 @@ def _bloodbee_ai_local_reply(user_query: str) -> str:
             "If you have a specific department or symptom question, please consult a qualified doctor or hospital specialist (I cannot diagnose conditions or prescribe medication)."
         )
 
-    # 7. Default helpful guide
+    # 7. Safe math / calculation evaluator
+    import ast
+    import operator
+    import re
+
+    expr = re.sub(r"^(what is|calculate|compute|solve|evaluate)\s+", "", q, flags=re.IGNORECASE).strip(" ?=")
+    if re.fullmatch(r"[\d+\-*/().%\s^]+", expr) and re.search(r"\d", expr) and re.search(r"[+\-*/%^]", expr):
+        try:
+            ops = {
+                ast.Add: operator.add,
+                ast.Sub: operator.sub,
+                ast.Mult: operator.mul,
+                ast.Div: operator.truediv,
+                ast.FloorDiv: operator.floordiv,
+                ast.Mod: operator.mod,
+                ast.Pow: operator.pow,
+            }
+            uops = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+            def _eval_node(node: ast.AST) -> float:
+                if isinstance(node, ast.Expression):
+                    return _eval_node(node.body)
+                if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                    return float(node.value)
+                if isinstance(node, ast.BinOp) and type(node.op) in ops:
+                    return float(ops[type(node.op)](_eval_node(node.left), _eval_node(node.right)))
+                if isinstance(node, ast.UnaryOp) and type(node.op) in uops:
+                    return float(uops[type(node.op)](_eval_node(node.operand)))
+                raise ValueError("Unsupported expression")
+
+            val = _eval_node(ast.parse(expr.replace("^", "**"), mode="eval"))
+            ans = str(int(val)) if val.is_integer() else f"{val:.6f}".rstrip("0").rstrip(".")
+            return f"**Calculation Result:**\n- Expression: `{expr}`\n- Answer: **{ans}**"
+        except Exception:
+            pass
+
+    # 8. General knowledge lookup (Wikipedia summary) when not a simple greeting
+    if not re.match(r"^(hi|hello|hey|help)\b", ql) and len(q.split()) >= 2:
+        topic = re.sub(
+            r"^(what is|who is|who was|explain|define|tell me about|how does|why does)\s+",
+            "",
+            q,
+            flags=re.IGNORECASE,
+        ).strip(" ?.!").strip()
+        if len(topic) >= 2:
+            try:
+                sr = requests.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    params={"action": "opensearch", "search": topic, "limit": 1, "namespace": 0, "format": "json"},
+                    headers={"User-Agent": "BloodBeeAI/1.0"},
+                    timeout=5,
+                )
+                if sr.ok:
+                    sdata = _safe_json(sr)
+                    if isinstance(sdata, list) and len(sdata) > 1 and sdata[1]:
+                        title = str(sdata[1][0])
+                        sum_r = requests.get(
+                            f"https://en.wikipedia.org/api/rest_v1/page/summary/{requests.utils.quote(title)}",
+                            headers={"User-Agent": "BloodBeeAI/1.0"},
+                            timeout=5,
+                        )
+                        if sum_r.ok:
+                            sum_d = _safe_json(sum_r) or {}
+                            extract = str(sum_d.get("extract") or "").strip()
+                            if extract:
+                                page_url = ((sum_d.get("content_urls") or {}).get("desktop") or {}).get("page")
+                                suffix = f"\n\n*Source: Wikipedia ({page_url})*" if page_url else ""
+                                return f"**{sum_d.get('title') or title}**\n\n{extract}{suffix}"
+            except Exception:
+                pass
+
+    # 9. Default helpful guide
     return (
-        "🩸 **Hello! I'm BloodBee AI.** *Every drop matters. Every donor counts. Every life deserves a chance.*\n\n"
-        "I can help you with:\n"
-        "- **Blood Group Compatibility** (e.g., *'Who can donate RBCs or plasma to O+?'*)\n"
-        "- **Blood Donation Eligibility** (90-day interval, age/weight rules, before & after care)\n"
-        "- **Finding Blood Banks & Hospitals** using **REQUEST BLOOD**\n"
-        "- **Registering as a Donor** using **QUICK DONOR**\n"
-        "- **Understanding Inventory Statuses** (`VERIFIED STOCK`, `INVENTORY UNAVAILABLE`, `NOT YET REGISTERED`)\n\n"
-        "How can I assist you today? ❤️"
+        "Hello! I'm **BloodBee AI** — ready to help with both **general knowledge** "
+        "(science, math, programming, history, geography, everyday questions) and **BloodBee healthcare support** "
+        "(blood banks, compatibility, donor eligibility, and emergency requests).\n\n"
+        "Ask me any question directly, or add `GEMINI_API_KEY` / `OPENAI_API_KEY` in Streamlit Secrets for full conversational LLM reasoning."
     )
 
 

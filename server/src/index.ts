@@ -24,6 +24,7 @@ import { createBloodbeePlatformRouter } from './routes/bloodbeePlatform.js';
 import { InventorySyncEngine } from './services/inventorySyncEngine.js';
 import { createInventorySyncRouter } from './routes/inventorySync.js';
 import { globalFacilitiesRouter } from './routes/globalFacilities.js';
+import { assistantRouter } from './routes/assistant.js';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -97,6 +98,7 @@ app.use('/api/blood-availability', googleProxyLimiter, bloodAvailabilityModuleRo
 app.use('/api/v2', googleProxyLimiter, createBloodbeePlatformRouter(io));
 app.use('/api/sync', createInventorySyncRouter(inventorySyncEngine));
 app.use('/api/global', googleProxyLimiter, globalFacilitiesRouter);
+app.use('/api/assistant', assistantRouter);
 
 app.use(errorHandler);
 
