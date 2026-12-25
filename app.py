@@ -2621,28 +2621,162 @@ def _ask_bloodbee_ai(user_query: str, history: list[dict[str, str]]) -> str:
 
 
 def render_bloodbee_ai_assistant() -> None:
-    """Render the collapsible BloodBee AI healthcare & navigation assistant."""
-    st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
-    with st.expander("🩸 BloodBee AI Assistant — Ask about blood compatibility, donation, emergencies & navigation", expanded=False):
-        st.caption("Every drop matters. Every donor counts. Every life deserves a chance.")
-        chat_hist: list[dict[str, str]] = st.session_state.setdefault("bloodbee_ai_chat", [])
-        for msg in chat_hist[-8:]:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
+    """Render a floating circular BloodBee AI logo launcher and popup chat window (no dropdown)."""
+    st.markdown(
+        """
+        <style>
+        .st-key-bb_ai_fab_wrap {
+            position: fixed !important;
+            right: 24px !important;
+            bottom: 24px !important;
+            width: 64px !important;
+            height: 64px !important;
+            z-index: 9999 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+        }
+        .st-key-bb_ai_fab_wrap div.stButton > button {
+            width: 64px !important;
+            height: 64px !important;
+            min-height: 64px !important;
+            border-radius: 9999px !important;
+            padding: 0 !important;
+            font-size: 1.55rem !important;
+            line-height: 1 !important;
+            color: #ffffff !important;
+            border: 2px solid rgba(255, 228, 230, 0.72) !important;
+            background: radial-gradient(circle at 30% 25%, #f43f5e 0%, #c8102e 52%, #6d0b17 100%) !important;
+            box-shadow:
+                0 12px 28px rgba(139, 16, 28, 0.48),
+                0 0 22px rgba(244, 63, 94, 0.44),
+                inset 0 2px 5px rgba(255, 255, 255, 0.38) !important;
+            transition: transform 0.22s ease, box-shadow 0.22s ease, filter 0.22s ease !important;
+        }
+        .st-key-bb_ai_fab_wrap div.stButton > button:hover {
+            transform: translateY(-3px) scale(1.06) !important;
+            filter: brightness(1.08) !important;
+            box-shadow:
+                0 16px 34px rgba(139, 16, 28, 0.58),
+                0 0 30px rgba(251, 113, 133, 0.62),
+                inset 0 2px 6px rgba(255, 255, 255, 0.45) !important;
+        }
+        .st-key-bb_ai_chat_panel {
+            position: fixed !important;
+            right: 24px !important;
+            bottom: 98px !important;
+            width: 390px !important;
+            max-width: calc(100vw - 24px) !important;
+            max-height: 72vh !important;
+            overflow-y: auto !important;
+            z-index: 9998 !important;
+            background: linear-gradient(180deg, #ffffff 0%, #fff7f8 100%) !important;
+            border: 1.5px solid #fecaca !important;
+            border-radius: 22px !important;
+            padding: 14px 16px 16px 16px !important;
+            box-shadow: 0 24px 58px rgba(82, 8, 18, 0.32), 0 0 24px rgba(220, 38, 38, 0.14) !important;
+        }
+        .bb-ai-pop-hdr {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, #6d0b17 0%, #b91c1c 58%, #e11d48 100%);
+            color: #ffffff;
+            margin-bottom: 10px;
+        }
+        .bb-ai-pop-badge {
+            width: 36px;
+            height: 36px;
+            border-radius: 9999px;
+            background: rgba(255, 255, 255, 0.18);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.1rem;
+            flex-shrink: 0;
+        }
+        @media (max-width: 640px) {
+            .st-key-bb_ai_fab_wrap { right: 14px !important; bottom: 14px !important; }
+            .st-key-bb_ai_chat_panel { right: 12px !important; bottom: 86px !important; width: calc(100vw - 24px) !important; }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
-        q_col1, q_col2 = st.columns([4.2, 1.0], vertical_alignment="bottom")
-        user_q = q_col1.text_input(
-            "Ask BloodBee AI",
-            placeholder="e.g., Who can donate to O+? / How do I request blood? / 90-day eligibility?",
-            key="bloodbee_ai_input",
-            label_visibility="collapsed",
-        )
-        ask_clicked = q_col2.button("Ask AI", key="bloodbee_ai_send", type="primary", use_container_width=True)
-        if ask_clicked and user_q.strip():
-            clean_q = user_q.strip()
-            reply = _ask_bloodbee_ai(clean_q, chat_hist)
-            chat_hist.append({"role": "user", "content": clean_q})
-            chat_hist.append({"role": "assistant", "content": reply})
+    is_open = bool(st.session_state.get("bb_ai_open", False))
+
+    if is_open:
+        with st.container(key="bb_ai_chat_panel"):
+            h_l, h_r = st.columns([4.2, 0.9], vertical_alignment="center")
+            h_l.markdown(
+                """
+                <div class="bb-ai-pop-hdr">
+                    <div class="bb-ai-pop-badge">🩸</div>
+                    <div style="min-width:0;">
+                        <div style="font-weight:800;font-size:0.94rem;line-height:1.2;">BloodBee AI Assistant <span style="color:#4ade80;font-size:0.75rem;">● Online</span></div>
+                        <div style="font-size:0.72rem;color:#ffe4e6;">Your Smart Blood Bank &amp; Healthcare Assistant</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if h_r.button("✕", key="bb_ai_close_btn", help="Close BloodBee AI", use_container_width=True):
+                st.session_state.bb_ai_open = False
+                st.rerun()
+
+            chat_hist: list[dict[str, str]] = st.session_state.setdefault(
+                "bloodbee_ai_chat",
+                [
+                    {
+                        "role": "assistant",
+                        "content": (
+                            "Hello! Welcome to **BloodBee AI**. I'm here to help you with blood banks, "
+                            "blood availability, donors, hospitals, emergency blood requests, and healthcare information. "
+                            "How can I help you today? 🩸"
+                        ),
+                    }
+                ],
+            )
+            for msg in chat_hist[-8:]:
+                with st.chat_message(msg["role"]):
+                    st.markdown(msg["content"])
+
+            s1, s2 = st.columns(2)
+            for col, chip in ((s1, "Find Nearby Blood Banks"), (s2, "Blood Group Compatibility")):
+                if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
+                    reply = _ask_bloodbee_ai(chip, chat_hist)
+                    chat_hist.append({"role": "user", "content": chip})
+                    chat_hist.append({"role": "assistant", "content": reply})
+                    st.rerun()
+
+            s3, s4 = st.columns(2)
+            for col, chip in ((s3, "Register as a Donor"), (s4, "Emergency Blood Request")):
+                if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
+                    reply = _ask_bloodbee_ai(chip, chat_hist)
+                    chat_hist.append({"role": "user", "content": chip})
+                    chat_hist.append({"role": "assistant", "content": reply})
+                    st.rerun()
+
+            q_col1, q_col2 = st.columns([3.4, 1.1], vertical_alignment="bottom")
+            user_q = q_col1.text_input(
+                "Ask BloodBee AI",
+                placeholder="Ask BloodBee anything...",
+                key="bloodbee_ai_input",
+                label_visibility="collapsed",
+            )
+            if q_col2.button("Send", key="bloodbee_ai_send", type="primary", use_container_width=True) and user_q.strip():
+                clean_q = user_q.strip()
+                reply = _ask_bloodbee_ai(clean_q, chat_hist)
+                chat_hist.append({"role": "user", "content": clean_q})
+                chat_hist.append({"role": "assistant", "content": reply})
+                st.rerun()
+
+    with st.container(key="bb_ai_fab_wrap"):
+        if st.button("🩸", key="bb_ai_fab_btn", help="BloodBee AI Assistant"):
+            st.session_state.bb_ai_open = not is_open
             st.rerun()
 
 
