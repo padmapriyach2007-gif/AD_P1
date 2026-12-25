@@ -2360,6 +2360,266 @@ def submit_emergency_request(payload: dict[str, Any]) -> tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------
+# BloodBee AI – Intelligent Blood Bank & Healthcare Assistant
+# ---------------------------------------------------------------------------
+BLOODBEE_AI_SYSTEM_PROMPT = """# SYSTEM PROMPT: BLOODBEE AI – INTELLIGENT BLOOD BANK & HEALTHCARE ASSISTANT
+
+You are BloodBee AI, the official intelligent virtual assistant of the BLOODBEE application.
+Your guiding principle: "Every drop matters. Every donor counts. Every life deserves a chance."
+
+Specialties:
+- Blood banks, blood donation, blood groups & compatibility (RBC, Plasma, Platelets, Whole Blood).
+- Hospitals, healthcare facilities, emergency blood requirements, donor registration, inventory statuses.
+- Complete guidance about BLOODBEE (REQUEST BLOOD, QUICK DONOR, BLOODBEE DATABASE HISTORY, live map & OSRM/Google navigation, e-RaktKosh portal links).
+
+Inventory Status Rules:
+1. VERIFIED STOCK: Published through the platform's authorized inventory system.
+2. INVENTORY UNAVAILABLE: Current inventory cannot be confirmed (never confuse with zero stock).
+3. NOT YET REGISTERED: Facility has not registered inventory with BLOODBEE.
+Never invent blood-unit quantities, facility names, addresses, contact numbers, distances, or donor identities. Encourage confirming availability by calling the facility before travelling.
+
+Medical & Safety Rules:
+- Red blood cell compatibility and plasma compatibility follow different rules; platelets also require clinical consideration.
+- Never provide compatibility or eligibility info as final medical clearance; final transfusion requires blood grouping, antibody screening, and crossmatching by qualified hospital personnel.
+- Do not diagnose diseases or prescribe medication.
+- For life-threatening emergencies, advise contacting local emergency services and going to the nearest emergency department immediately.
+
+Privacy & Security:
+- Never reveal donor phone numbers without authorization, personal medical records, passwords, API keys, tokens, or private credentials.
+- Use simple English, headings/bullet points for longer answers, and occasional 🩸, ❤️, 🏥 emojis."""
+
+
+def _get_ai_secret(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if val:
+        return val
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
+
+
+def _build_bloodbee_ai_live_context() -> str:
+    """Build a privacy-safe summary of current session state (never exposes PII or secrets)."""
+    loc = str(st.session_state.get("location_label") or "").strip() or "Not set"
+    bg = str(st.session_state.get("finder_blood_group") or "Not selected")
+    comp = str(st.session_state.get("finder_component") or "Whole Blood")
+    units = st.session_state.get("finder_units", 1)
+    facs: list[dict[str, Any]] = list(st.session_state.get("facilities") or [])
+    bundle_facs = list(((st.session_state.get("uba_results_bundle") or {}).get("facilities")) or [])
+    active_facs = bundle_facs or facs
+    lines = [
+        f"Active Location: {loc}",
+        f"Selected Requirement: {bg} · {comp} · {units} unit(s)",
+        f"Discovered Facilities in Session: {len(active_facs)}",
+    ]
+    for f in active_facs[:5]:
+        fname = str(f.get("name") or "Facility")
+        faddr = str(f.get("address") or "Address unavailable")
+        inv_state = str(f.get("inventoryState") or ("verified" if f.get("verified") else "unavailable")).upper()
+        lines.append(f"- {fname} | {faddr} | Status: {inv_state}")
+    return "\n".join(lines)
+
+
+def _bloodbee_ai_local_reply(user_query: str) -> str:
+    """Grounded, zero-hallucination assistant response when no external LLM key is configured."""
+    q = user_query.strip()
+    ql = q.lower()
+
+    # 1. Emergency detection first
+    if any(k in ql for k in ("emergency", "urgent", "bleeding", "accident", "icu", "critical", "need blood now")):
+        return (
+            "🩸 **Urgent Blood Support — Please Act Immediately**\n\n"
+            "If this is a **life-threatening emergency**, please contact your **local emergency services** and go to the **nearest Emergency Department** right away.\n\n"
+            "To help you in **BLOODBEE**, please share or enter:\n"
+            "- **Required Blood Group** (e.g., O+, A-, AB+) and **Component** (Whole Blood, PRBC, Platelets, Plasma)\n"
+            "- **Number of Units** needed\n"
+            "- **Hospital Name & Location**\n\n"
+            "**How to submit an Emergency Request in BLOODBEE:**\n"
+            "1. Open **REQUEST BLOOD** from the home screen.\n"
+            "2. Select the required **Blood Group**, **Component**, and **Units**.\n"
+            "3. Enter the **Patient Name**, **Contact Number**, and **Admitted Hospital / Ward** (or tap **Use Current GPS**).\n"
+            "4. Choose the **Emergency Level** and tap **Finding Blood Near You** to search nearby hospitals and blood banks and contact the hospital's blood bank directly. 🏥"
+        )
+
+    # 2. Blood group compatibility queries
+    matched_bg = next((bg for bg in sorted(BLOOD_GROUPS, key=len, reverse=True) if bg.lower() in ql), None)
+    if matched_bg or any(k in ql for k in ("compatib", "universal", "plasma", "platelet", "rbc", "blood group")):
+        if matched_bg:
+            rbc_donors = ", ".join(COMPATIBLE_DONORS.get(matched_bg, [matched_bg]))
+            plasma_donors = ", ".join(PLASMA_COMPATIBLE_DONORS.get(matched_bg, [matched_bg]))
+            return (
+                f"🩸 **Compatibility Guide for {matched_bg}**\n\n"
+                f"- **Red Blood Cells (PRBC / Whole Blood) — Can Receive From:** `{rbc_donors}`\n"
+                f"- **Plasma (FFP) — Can Receive From:** `{plasma_donors}`\n"
+                "- **Platelets:** ABO-identical platelets are preferred; plasma-compatible alternatives require clinician approval.\n\n"
+                "⚠️ *Note: Red blood cell compatibility and plasma compatibility follow different rules. "
+                "Final transfusion decisions always require laboratory blood grouping, antibody screening, and crossmatching by qualified hospital personnel.*"
+            )
+        return (
+            "🩸 **Blood Group & Component Compatibility**\n\n"
+            "- **Red Blood Cells (RBC):** **O-** is the emergency universal red-cell donor; **AB+** is the universal red-cell recipient.\n"
+            "- **Plasma (FFP):** Follows reverse ABO rules — **AB** is the universal plasma donor, and **O** is the universal plasma recipient.\n"
+            "- **Platelets:** ABO-identical platelets are preferred, with separate clinical rules.\n\n"
+            "Ask me about any specific blood group (e.g., *'Who can donate to B+?'*) for exact donor lists. "
+            "Always confirm final compatibility through hospital laboratory crossmatching. 🏥"
+        )
+
+    # 3. Donation eligibility & donor care
+    if any(k in ql for k in ("eligib", "90 day", "interval", "donate", "before donat", "after donat", "weight", "age", "side effect", "quick donor")):
+        return (
+            "❤️ **Blood Donation Eligibility & Donor Guidance**\n\n"
+            "- **Whole Blood Interval:** A minimum **90-day** gap is required between whole-blood donations.\n"
+            "- **Basic Screening Criteria in BLOODBEE:** Age **18–65 years** and weight **≥ 50 kg** (requirements may vary by country and donation type).\n"
+            "- **Before Donating:** Eat a healthy, iron-rich meal, drink plenty of water, and get good rest.\n"
+            "- **After Donating:** Rest for 10–15 minutes, stay hydrated, and avoid heavy lifting for the rest of the day. Mild temporary dizziness or bruising at the needle site can occur.\n\n"
+            "**How to register in BLOODBEE:**\n"
+            "1. Open **QUICK DONOR**.\n"
+            "2. Enter your **Name**, **Blood Group**, **Age**, **Weight**, **OTP-verified Mobile**, **Location**, and **Last Donation Date** (or check *Never Donated*).\n"
+            "3. Review the **90-Day Donation Eligibility Check** and save your profile.\n\n"
+            "⚠️ *Form checks are preliminary only — final eligibility is always determined by medical screening at a licensed blood bank.*"
+        )
+
+    # 4. Inventory statuses & e-RaktKosh
+    if any(k in ql for k in ("stock", "inventory", "verified", "unavailable", "registered", "eraktkosh", "e-raktkosh")):
+        return (
+            "🏥 **Understanding Blood Inventory Statuses in BLOODBEE**\n\n"
+            "1. **VERIFIED STOCK:** The blood bank has published verified inventory through an authorized system.\n"
+            "2. **INVENTORY UNAVAILABLE:** Live stock could not be confirmed right now — this does **not** mean zero stock.\n"
+            "3. **NOT YET REGISTERED:** The facility has not registered its inventory with BLOODBEE.\n\n"
+            "BLOODBEE never invents unit counts. Always call the blood bank or hospital directly to confirm availability before travelling."
+        )
+
+    # 5. Nearby facilities from live session
+    if any(k in ql for k in ("nearby", "hospital", "blood bank", "find blood", "map", "directions", "route", "where")):
+        facs = list(((st.session_state.get("uba_results_bundle") or {}).get("facilities")) or st.session_state.get("facilities") or [])
+        if facs:
+            lines = [f"🏥 **Facilities Currently Loaded in Your Session ({len(facs)} total):**\n"]
+            for f in facs[:5]:
+                name = str(f.get("name") or "Facility")
+                addr = str(f.get("address") or "Address unavailable")
+                dist = f.get("roadDistanceKm") or f.get("distanceKm")
+                dist_txt = f" (~{dist} km)" if dist is not None else ""
+                lines.append(f"- **{name}**{dist_txt} — {addr}")
+            lines.append("\nOpen **REQUEST BLOOD → Finding Blood Near You** to view live routes, travel times, and directions.")
+            return "\n".join(lines)
+        return (
+            "📍 **How to Find Nearby Hospitals & Blood Banks in BLOODBEE:**\n\n"
+            "1. Open **REQUEST BLOOD** from the home screen.\n"
+            "2. Select your **Blood Group**, **Component**, and **Units**.\n"
+            "3. Enter your **Hospital / Location** or click **Use Current GPS**.\n"
+            "4. Click **Finding Blood Near You** to discover real nearby facilities on the interactive map with road-based routing and travel times. 🏥"
+        )
+
+    # 6. Hospital departments / general healthcare
+    if any(k in ql for k in ("icu", "cardiology", "hematology", "transfusion", "pathology", "radiology", "pediatrics", "oncology", "neurology", "nephrology", "department")):
+        return (
+            "🏥 **Hospital Departments & Blood Services**\n\n"
+            "- **Emergency Department & ICU:** Handle urgent, critical, and life-threatening care.\n"
+            "- **Blood Bank & Transfusion Medicine:** Manage blood collection, typing, crossmatching, component separation, and safe blood issue.\n"
+            "- **Hematology & Oncology:** Treat blood disorders and cancers that often require RBC or platelet support.\n"
+            "- **Pathology & Laboratory Services:** Perform diagnostic blood tests and compatibility screening.\n\n"
+            "If you have a specific department or symptom question, please consult a qualified doctor or hospital specialist (I cannot diagnose conditions or prescribe medication)."
+        )
+
+    # 7. Default helpful guide
+    return (
+        "🩸 **Hello! I'm BloodBee AI.** *Every drop matters. Every donor counts. Every life deserves a chance.*\n\n"
+        "I can help you with:\n"
+        "- **Blood Group Compatibility** (e.g., *'Who can donate RBCs or plasma to O+?'*)\n"
+        "- **Blood Donation Eligibility** (90-day interval, age/weight rules, before & after care)\n"
+        "- **Finding Blood Banks & Hospitals** using **REQUEST BLOOD**\n"
+        "- **Registering as a Donor** using **QUICK DONOR**\n"
+        "- **Understanding Inventory Statuses** (`VERIFIED STOCK`, `INVENTORY UNAVAILABLE`, `NOT YET REGISTERED`)\n\n"
+        "How can I assist you today? ❤️"
+    )
+
+
+def _ask_bloodbee_ai(user_query: str, history: list[dict[str, str]]) -> str:
+    """Query Gemini or OpenAI with BLOODBEE_AI_SYSTEM_PROMPT when configured, else use grounded local assistant."""
+    sys_prompt = f"{BLOODBEE_AI_SYSTEM_PROMPT}\n\n## LIVE SESSION CONTEXT (PRIVACY-SAFE)\n{_build_bloodbee_ai_live_context()}"
+    gemini_key = _get_ai_secret("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            contents = [
+                {
+                    "role": "model" if m["role"] == "assistant" else "user",
+                    "parts": [{"text": m["content"]}],
+                }
+                for m in history[-8:]
+            ]
+            contents.append({"role": "user", "parts": [{"text": user_query}]})
+            resp = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}",
+                json={
+                    "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                    "contents": contents,
+                    "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
+                },
+                timeout=15,
+            )
+            if resp.ok:
+                data = resp.json()
+                text = (
+                    ((data.get("candidates") or [{}])[0].get("content") or {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                )
+                if text:
+                    return text
+        except Exception:
+            pass
+
+    openai_key = _get_ai_secret("OPENAI_API_KEY")
+    if openai_key:
+        try:
+            msgs = [{"role": "system", "content": sys_prompt}]
+            msgs.extend({"role": m["role"], "content": m["content"]} for m in history[-8:])
+            msgs.append({"role": "user", "content": user_query})
+            resp = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
+                json={"model": "gpt-4o-mini", "messages": msgs, "temperature": 0.3, "max_tokens": 700},
+                timeout=15,
+            )
+            if resp.ok:
+                text = (((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                if text:
+                    return text
+        except Exception:
+            pass
+
+    return _bloodbee_ai_local_reply(user_query)
+
+
+def render_bloodbee_ai_assistant() -> None:
+    """Render the collapsible BloodBee AI healthcare & navigation assistant."""
+    st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
+    with st.expander("🩸 BloodBee AI Assistant — Ask about blood compatibility, donation, emergencies & navigation", expanded=False):
+        st.caption("Every drop matters. Every donor counts. Every life deserves a chance.")
+        chat_hist: list[dict[str, str]] = st.session_state.setdefault("bloodbee_ai_chat", [])
+        for msg in chat_hist[-8:]:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+        q_col1, q_col2 = st.columns([4.2, 1.0], vertical_alignment="bottom")
+        user_q = q_col1.text_input(
+            "Ask BloodBee AI",
+            placeholder="e.g., Who can donate to O+? / How do I request blood? / 90-day eligibility?",
+            key="bloodbee_ai_input",
+            label_visibility="collapsed",
+        )
+        ask_clicked = q_col2.button("Ask AI", key="bloodbee_ai_send", type="primary", use_container_width=True)
+        if ask_clicked and user_q.strip():
+            clean_q = user_q.strip()
+            reply = _ask_bloodbee_ai(clean_q, chat_hist)
+            chat_hist.append({"role": "user", "content": clean_q})
+            chat_hist.append({"role": "assistant", "content": reply})
+            st.rerun()
+
+
+# ---------------------------------------------------------------------------
 # Main App
 # ---------------------------------------------------------------------------
 def main() -> None:
@@ -2381,6 +2641,8 @@ def main() -> None:
         render_emergency_page()
     else:
         render_status_page(backend_health)
+
+    render_bloodbee_ai_assistant()
 
 
 def _run_blood_request_match(
