@@ -984,6 +984,33 @@ def enrich_with_osrm_table(
         return False
 
 
+def decode_polyline(encoded: str) -> list[list[float]]:
+    """Decode a Google encoded polyline string into [[lat, lng], ...] pairs."""
+    coords: list[list[float]] = []
+    index = 0
+    lat = 0
+    lng = 0
+    length = len(encoded)
+    while index < length:
+        for is_lng in (False, True):
+            shift = 0
+            result = 0
+            while index < length:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            delta = ~(result >> 1) if (result & 1) else (result >> 1)
+            if is_lng:
+                lng += delta
+            else:
+                lat += delta
+        coords.append([lat / 1e5, lng / 1e5])
+    return coords
+
+
 @st.cache_data(ttl=180, show_spinner=False)
 def fetch_osrm_routes(
     start_lat: float,
