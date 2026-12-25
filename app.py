@@ -2741,7 +2741,7 @@ def render_bloodbee_ai_assistant() -> None:
         .st-key-bb_ai_fab_wrap {
             position: fixed !important;
             right: 24px !important;
-            bottom: 24px !important;
+            bottom: 54px !important;
             width: 64px !important;
             height: 64px !important;
             z-index: 9999 !important;
@@ -2751,36 +2751,46 @@ def render_bloodbee_ai_assistant() -> None:
         .st-key-bb_ai_fab_wrap button,
         .st-key-bb_ai_fab_wrap button[data-testid^="stBaseButton"],
         .st-key-bb_ai_fab_wrap div.stButton > button {
+            position: relative !important;
             width: 64px !important;
             height: 64px !important;
             min-width: 64px !important;
             min-height: 64px !important;
             border-radius: 50% !important;
             padding: 0 !important;
-            font-size: 1.55rem !important;
+            font-size: 0 !important;
             line-height: 1 !important;
-            color: #ffffff !important;
-            border: 2px solid rgba(255, 228, 230, 0.85) !important;
-            background: radial-gradient(circle at 30% 25%, #fb7185 0%, #e11d48 45%, #881337 100%) !important;
+            color: transparent !important;
+            border: 2px solid #fecdd3 !important;
+            background: #ffffff !important;
             box-shadow:
-                0 12px 28px rgba(136, 19, 55, 0.52),
-                0 0 24px rgba(244, 63, 94, 0.45),
-                inset 0 2px 6px rgba(255, 255, 255, 0.42) !important;
+                0 12px 28px rgba(0, 0, 0, 0.28),
+                0 0 22px rgba(220, 38, 38, 0.28) !important;
             transition: transform 0.22s ease, box-shadow 0.22s ease, filter 0.22s ease !important;
+        }
+        .st-key-bb_ai_fab_wrap button::after,
+        .st-key-bb_ai_fab_wrap button[data-testid^="stBaseButton"]::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            margin: auto;
+            width: 30px;
+            height: 30px;
+            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 6C32 6 13 27.5 13 41C13 51.5 21.5 59 32 59C42.5 59 51 51.5 51 41C51 27.5 32 6 32 6Z' fill='%23dc2626'/%3E%3Cpath d='M24 38C24 43 27 47 31 48' stroke='%23ffffff' stroke-opacity='0.45' stroke-width='3.2' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / contain no-repeat;
+            pointer-events: none;
         }
         .st-key-bb_ai_fab_wrap button:hover,
         .st-key-bb_ai_fab_wrap button[data-testid^="stBaseButton"]:hover {
             transform: translateY(-3px) scale(1.06) !important;
-            filter: brightness(1.08) !important;
+            background: #fff5f6 !important;
             box-shadow:
-                0 16px 34px rgba(136, 19, 55, 0.62),
-                0 0 32px rgba(251, 113, 133, 0.62),
-                inset 0 2px 7px rgba(255, 255, 255, 0.5) !important;
+                0 16px 34px rgba(0, 0, 0, 0.34),
+                0 0 28px rgba(220, 38, 38, 0.42) !important;
         }
         .st-key-bb_ai_chat_panel {
             position: fixed !important;
             right: 24px !important;
-            bottom: 98px !important;
+            bottom: 128px !important;
             width: 396px !important;
             max-width: calc(100vw - 24px) !important;
             z-index: 9998 !important;
@@ -2910,8 +2920,8 @@ def render_bloodbee_ai_assistant() -> None:
             border-color: #fda4af !important;
         }
         @media (max-width: 640px) {
-            .st-key-bb_ai_fab_wrap { right: 14px !important; bottom: 14px !important; }
-            .st-key-bb_ai_chat_panel { right: 12px !important; bottom: 86px !important; width: calc(100vw - 24px) !important; }
+            .st-key-bb_ai_fab_wrap { right: 14px !important; bottom: 52px !important; }
+            .st-key-bb_ai_chat_panel { right: 12px !important; bottom: 124px !important; width: calc(100vw - 24px) !important; }
         }
         </style>
         """,
