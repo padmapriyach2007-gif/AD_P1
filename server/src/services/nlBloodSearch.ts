@@ -113,13 +113,27 @@ export function extractBloodQueryEntities(rawQuery: string): ExtractedBloodQuery
   if (!useCurrentLocation) {
     const locMatch = q.match(/\b(?:near|at|around|in)\s+([a-zA-Z0-9][a-zA-Z0-9\s,.'-]{2,80})/i);
     if (locMatch) {
-      let candidate = locMatch[1]
+      const candidate = locMatch[1]
         .replace(/\bwithin\s+\d+\s*km\b.*$/i, '')
         .replace(/\bfor\s+\d+\s*(?:units?|bags?).*$/i, '')
         .replace(/[?!.]+$/g, '')
         .trim();
       if (candidate && !/^(me|my\s+location|here|now)$/i.test(candidate)) {
         hospitalOrLocation = candidate;
+      }
+    }
+    if (!hospitalOrLocation) {
+      const stripped = q
+        .replace(/\b(ab|a|b|o)\s*(positive|pos|\+ve|\+|negative|neg|-ve|-)\b/gi, ' ')
+        .replace(/\b(AB|A|B|O)\s*[+-](?=\s|$|[.,;?!])/gi, ' ')
+        .replace(/\b(ffp|fresh\s+frozen\s+plasma|plasma|platelets?|rdp|sdp|prbc|packed\s+red(?:\s+blood\s+cells?)?|rbc|cryoprecipitate|cryo|whole\s+blood)\b/gi, ' ')
+        .replace(/\b\d{1,2}\s*(?:units?|bags?|pints?)\b/gi, ' ')
+        .replace(/\b(?:within|under|radius\s+of)\s+\d{1,3}\s*km\b/gi, ' ')
+        .replace(/\b(find|show|search|get|need|want|where|can|i|me|which|nearby|facility|facilities|blood\s+banks?|hospitals?|blood|available|with|for|of|the|a|an)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[\s,.?!-]+|[\s,.?!-]+$/g, '');
+      if (stripped.length >= 2) {
+        hospitalOrLocation = stripped;
       }
     }
   }

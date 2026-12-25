@@ -5791,6 +5791,18 @@ def _render_unified_availability_section(
                     cand = _re.sub(r"\bwithin\s+\d+\s*km\b.*$", "", m_loc.group(1), flags=_re.I).strip(" ?.!").strip()
                     if cand and not _re.match(r"^(me|my\s+location|here|now)$", cand, _re.I):
                         ext_loc = cand
+                if not ext_loc:
+                    # Fallback: treat bare city/hospital queries like "hyderabad" or "Apollo Hospital, Hyderabad" as location
+                    stripped = raw_nl
+                    stripped = _re.sub(r"\b(ab|a|b|o)\s*(positive|pos|\+ve|\+|negative|neg|-ve|-)\b", " ", stripped, flags=_re.I)
+                    stripped = _re.sub(r"\b(AB|A|B|O)\s*[+-](?=\s|$|[.,;?!])", " ", stripped, flags=_re.I)
+                    stripped = _re.sub(r"\b(ffp|fresh\s+frozen\s+plasma|plasma|platelets?|rdp|sdp|prbc|packed\s+red(?:\s+blood\s+cells?)?|rbc|cryoprecipitate|cryo|whole\s+blood)\b", " ", stripped, flags=_re.I)
+                    stripped = _re.sub(r"\b\d{1,2}\s*(?:units?|bags?|pints?)\b", " ", stripped, flags=_re.I)
+                    stripped = _re.sub(r"\b(?:within|under|radius\s+of)\s+\d{1,3}\s*km\b", " ", stripped, flags=_re.I)
+                    stripped = _re.sub(r"\b(find|show|search|get|need|want|where|can|i|me|which|nearby|facility|facilities|blood\s+banks?|hospitals?|blood|available|with|for|of|the|a|an)\b", " ", stripped, flags=_re.I)
+                    stripped = _re.sub(r"\s+", " ", stripped).strip(" ,.?!-")
+                    if len(stripped) >= 2:
+                        ext_loc = stripped
 
             if ext_bg in BLOOD_GROUPS:
                 st.session_state.finder_blood_group = ext_bg
