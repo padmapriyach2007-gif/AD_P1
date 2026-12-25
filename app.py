@@ -2959,21 +2959,6 @@ def render_bloodbee_ai_assistant() -> None:
             border-radius: 4px;
             font-size: 0.78em;
         }
-        .st-key-bb_ai_chips_wrap button,
-        .st-key-bb_ai_chips_wrap button[data-testid^="stBaseButton"] {
-            border-radius: 999px !important;
-            border: 1px solid #fecdd3 !important;
-            background: #fff1f2 !important;
-            color: #9f1239 !important;
-            font-size: 0.74rem !important;
-            font-weight: 700 !important;
-            min-height: 32px !important;
-            padding: 4px 10px !important;
-        }
-        .st-key-bb_ai_chips_wrap button:hover {
-            background: #ffe4e6 !important;
-            border-color: #fda4af !important;
-        }
         @media (max-width: 640px) {
             .st-key-bb_ai_fab_wrap { right: 14px !important; bottom: 52px !important; }
             .st-key-bb_ai_chat_panel { right: 12px !important; bottom: 124px !important; width: calc(100vw - 24px) !important; }
@@ -3181,31 +3166,6 @@ def render_bloodbee_ai_assistant() -> None:
                             f'<div class="bb-ai-row user"><div class="bb-ai-bbl user">{body}</div></div>'
                         )
                 st.markdown(f'<div class="bb-ai-msg-scroll">{"".join(bubbles_html)}</div>', unsafe_allow_html=True)
-
-            with st.container(key="bb_ai_chips_wrap"):
-                s1, s2 = st.columns(2)
-                for col, chip in ((s1, "Find Nearby Blood Banks"), (s2, "Blood Group Compatibility")):
-                    if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
-                        reply = _ask_bloodbee_ai(chip, chat_hist)
-                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
-                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
-                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
-                        _bb_ai_db_append(cur_thread_id, "user", chip, now_ts)
-                        _bb_ai_db_append(cur_thread_id, "assistant", reply, now_ts)
-                        st.session_state.bb_ai_show_history = False
-                        st.rerun()
-
-                s3, s4 = st.columns(2)
-                for col, chip in ((s3, "Register as a Donor"), (s4, "Emergency Blood Request")):
-                    if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
-                        reply = _ask_bloodbee_ai(chip, chat_hist)
-                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
-                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
-                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
-                        _bb_ai_db_append(cur_thread_id, "user", chip, now_ts)
-                        _bb_ai_db_append(cur_thread_id, "assistant", reply, now_ts)
-                        st.session_state.bb_ai_show_history = False
-                        st.rerun()
 
             backup_lines = [
                 f"BloodBee AI Chat Backup — {dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
