@@ -1211,16 +1211,98 @@ def fetch_live_deliveries() -> list[dict[str, Any]]:
 
 
 def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str, Any]]:
+    results: dict[str, dict[str, Any]] = {}
+    rad_m = int(max(1000, min(50000, round(radius_km * 1000))))
+    overpass_ql = (
+        f"[out:json][timeout:12];("
+        f'node["healthcare"="blood_bank"](around:{rad_m},{lat},{lng});'
+        f'way["healthcare"="blood_bank"](around:{rad_m},{lat},{lng});'
+        f'node["healthcare"="blood_donation"](around:{rad_m},{lat},{lng});'
+        f'node["name"~"blood bank|blood centre|blood center|transfusion|red cross|rakt",i](around:{rad_m},{lat},{lng});'
+        f'way["name"~"blood bank|blood centre|blood center|transfusion|red cross|rakt",i](around:{rad_m},{lat},{lng});'
+        f'node["amenity"="hospital"](around:{rad_m},{lat},{lng});'
+        f'way["amenity"="hospital"](around:{rad_m},{lat},{lng});'
+        f");out center 60;"
+    )
+    for ep in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
+        try:
+            r = requests.post(
+                ep,
+                data={"data": overpass_ql},
+                headers={**NOMINATIM_HEADERS, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
+                timeout=13,
+            )
+            if not r.ok:
+                continue
+            odata = _safe_json(r)
+            els = odata.get("elements") if isinstance(odata, dict) else None
+            if not isinstance(els, list):
+                continue
+            for el in els:
+                tags = el.get("tags") if isinstance(el.get("tags"), dict) else {}
+                c_obj = el.get("center") if isinstance(el.get("center"), dict) else {}
+                f_lat = _safe_float(el.get("lat") if el.get("lat") is not None else c_obj.get("lat"), 0.0)
+                f_lng = _safe_float(el.get("lon") if el.get("lon") is not None else c_obj.get("lon"), 0.0)
+                if f_lat == 0.0 and f_lng == 0.0:
+                    continue
+                name = str(tags.get("name") or tags.get("operator") or "").strip()
+                if not name or _is_excluded_non_blood_facility(name):
+                    continue
+                dist = haversine_km(lat, lng, f_lat, f_lng)
+                if dist > radius_km * 1.15:
+                    continue
+                hc = str(tags.get("healthcare") or "").lower()
+                is_bb = hc in ("blood_bank", "blood_donation") or any(
+                    kw in name.lower() for kw in ("blood bank", "blood centre", "blood center", "transfusion", "red cross", "rakt")
+                )
+                kind = "blood_bank" if is_bb else "hospital"
+                addr_parts = [
+                    tags.get("addr:housenumber"),
+                    tags.get("addr:street"),
+                    tags.get("addr:suburb") or tags.get("addr:locality"),
+                    tags.get("addr:city") or tags.get("addr:district"),
+                    tags.get("addr:state"),
+                    tags.get("addr:postcode"),
+                ]
+                addr_str = ", ".join(str(p).strip() for p in addr_parts if p) or str(tags.get("addr:full") or f"{name}")
+                osm_key = f"{el.get('type', 'node')}-{el.get('id')}"
+                results[osm_key] = {
+                    "id": osm_key,
+                    "placeId": osm_key,
+                    "name": name,
+                    "kind": kind,
+                    "coords": {"lat": f_lat, "lng": f_lng},
+                    "address": addr_str,
+                    "city": tags.get("addr:city") or tags.get("addr:district"),
+                    "country": tags.get("addr:country"),
+                    "phone": tags.get("phone") or tags.get("contact:phone") or tags.get("mobile"),
+                    "website": tags.get("website") or tags.get("contact:website"),
+                    "openNow": None,
+                    "distanceKm": dist,
+                    "distanceSource": "haversine",
+                    "durationSeconds": None,
+                    "durationText": None,
+                    "inventoryState": "not_registered",
+                    "inventory": [],
+                    "lastInventoryUpdatedAt": None,
+                    "hasCompatibleVerifiedStock": False,
+                    "compatibleUnitsAvailable": 0,
+                }
+            if results:
+                break
+        except Exception:
+            continue
+
     lat_d = radius_km / 111.32
     lng_d = radius_km / (111.32 * max(0.2, math.cos(math.radians(lat))))
     viewbox = f"{lng - lng_d:.5f},{lat + lat_d:.5f},{lng + lng_d:.5f},{lat - lat_d:.5f}"
 
-    results: dict[str, dict[str, Any]] = {}
-    for term, forced_kind, limit in [
+    if len(results) < 12:
+     for term, forced_kind, limit in [
         ("blood bank", "blood_bank", 30),
         ("blood donation", "donation_center", 12),
         ("hospital", "hospital", 25),
-    ]:
+     ]:
         try:
             r = requests.get(
                 f"{NOMINATIM_BASE}/search",
@@ -5356,7 +5438,9 @@ def _fetch_unified_availability(
         if f_lat == 0.0 and f_lng == 0.0:
             continue
         name = str(f.get("name") or "Medical Facility").strip()
-        if _is_excluded_non_blood_facility(name) or not _is_confirmed_blood_facility(f):
+        if _is_excluded_non_blood_facility(name):
+            continue
+        if f.get("kind") != "hospital" and not _is_confirmed_blood_facility(f):
             continue
         norm_key = f"{''.join(ch for ch in name.lower() if ch.isalnum())}:{f_lat:.3f}:{f_lng:.3f}"
         if norm_key in seen_norm:
