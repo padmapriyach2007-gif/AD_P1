@@ -8470,26 +8470,73 @@ def render_donor_page() -> None:
             st.caption("Final eligibility must be determined through medical screening at the blood bank.")
 
         with st.container(border=True):
+            # Merge SQLite patient_blood_requests + session emergency_requests so patient needs always reach donors
+            merged_reqs: list[dict[str, Any]] = []
+            try:
+                with _donor_db_conn() as conn:
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS patient_blood_requests (
+                            id TEXT PRIMARY KEY, patient_name TEXT NOT NULL, blood_group TEXT NOT NULL,
+                            component_type TEXT, units_needed INTEGER NOT NULL DEFAULT 1,
+                            urgency TEXT, hospital_name TEXT NOT NULL, contact_phone TEXT,
+                            status TEXT NOT NULL DEFAULT 'Active', created_at TEXT NOT NULL
+                        )"""
+                    )
+                    db_p_rows = conn.execute(
+                        "SELECT * FROM patient_blood_requests WHERE status = 'Active' ORDER BY created_at DESC LIMIT 50"
+                    ).fetchall()
+                    for pr in db_p_rows:
+                        merged_reqs.append({
+                            "id": str(pr["id"]),
+                            "patientName": str(pr["patient_name"]),
+                            "bloodGroup": str(pr["blood_group"]),
+                            "componentType": str(pr["component_type"] or "Whole Blood"),
+                            "unitsNeeded": int(pr["units_needed"] or 1),
+                            "urgency": str(pr["urgency"] or "Urgent"),
+                            "hospitalName": str(pr["hospital_name"]),
+                            "contactPhone": str(pr["contact_phone"] or ""),
+                            "status": str(pr["status"] or "Active"),
+                            "createdAt": str(pr["created_at"] or ""),
+                        })
+            except Exception:
+                pass
+            for sr in st.session_state.get("emergency_requests", []):
+                merged_reqs.append(sr)
+
             compat_reqs = []
             seen_req_ids: set[str] = set()
-            for r in st.session_state.emergency_requests:
+            for r in merged_reqs:
                 rid = str(r.get("id") or r.get("requestCode") or r.get("hospitalName"))
                 if rid in seen_req_ids:
                     continue
                 seen_req_ids.add(rid)
-                if r.get("status") == "Active" and bg in COMPATIBLE_DONORS.get(r["bloodGroup"], []) and avail and consent:
+                req_bg = str(r.get("bloodGroup") or "")
+                req_comp = str(r.get("componentType") or "Whole Blood")
+                compat_donors, _ = get_compatible_donors_for_component(req_bg, req_comp)
+                if r.get("status") == "Active" and bg in compat_donors:
                     compat_reqs.append((rid, r))
 
             st.markdown(f"#### Matching Emergency Requests ({len(compat_reqs)})")
+            if not avail:
+                st.caption("Availability is currently paused — toggle Availability Status on to respond to requests.")
+            elif not consent:
+                st.caption("Check the emergency notification consent box to confirm responses.")
             if not compat_reqs:
                 st.caption(f"No active requests matching {bg} right now.")
             dnr_resps = st.session_state.setdefault("dnr_sent_responses", {})
             for rid, req in compat_reqs:
                 with st.container(border=True):
-                    st.markdown(f"**{req['bloodGroup']} ({req['unitsNeeded']}u)** — {req['hospitalName']} · {req.get('contactPhone','')}")
+                    p_lbl = html.escape(str(req.get("patientName") or "Patient"))
+                    c_lbl = html.escape(str(req.get("componentType") or "Whole Blood"))
+                    u_lbl = html.escape(str(req.get("urgency") or "Urgent"))
+                    st.markdown(
+                        f"**{req['bloodGroup']} · {c_lbl} ({req['unitsNeeded']}u)** — "
+                        f"{html.escape(str(req['hospitalName']))} · `{u_lbl}`"
+                    )
+                    st.caption(f"Patient: {p_lbl} · Contact: {html.escape(str(req.get('contactPhone') or 'Unavailable'))}")
                     rc1, rc2, rc3 = st.columns(3)
                     for col, r_type, r_lbl in ((rc1, "coming", "I Am Coming"), (rc2, "contact_me", "Contact Me"), (rc3, "not_available", "Unavailable")):
-                        btn_disabled = r_type == "coming" and (days_left > 0 or elig_status != "Preliminary Eligible")
+                        btn_disabled = (not avail) or (r_type == "coming" and (days_left > 0 or elig_status != "Preliminary Eligible"))
                         if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True, disabled=btn_disabled):
                             if dnr_resps.get(rid) != r_type:
                                 dnr_resps[rid] = r_type
