@@ -3810,6 +3810,85 @@ def _render_bloodbee_database_history() -> None:
         unsafe_allow_html=True,
     )
 
+    st.markdown(
+        """
+        <style>
+        .dbh-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+            margin-top: 10px;
+        }
+        @media (max-width: 780px) {
+            .dbh-grid { grid-template-columns: 1fr; }
+        }
+        .dbh-card {
+            background: linear-gradient(180deg, #ffffff 0%, #fff8f9 100%);
+            border: 1px solid #fecdd3;
+            border-left: 5px solid #dc2626;
+            border-radius: 16px;
+            padding: 14px 16px;
+            box-shadow: 0 6px 18px rgba(136, 19, 55, 0.08);
+            display: flex;
+            gap: 14px;
+            align-items: flex-start;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .dbh-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 26px rgba(185, 28, 28, 0.14);
+        }
+        .dbh-bg-badge {
+            min-width: 56px;
+            height: 62px;
+            border-radius: 14px;
+            background: linear-gradient(145deg, #ef4444 0%, #b91c1c 62%, #7f1d1d 100%);
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 6px 14px rgba(185, 28, 28, 0.28), inset 0 1px 2px rgba(255,255,255,0.35);
+            flex-shrink: 0;
+        }
+        .dbh-bg-main { font-size: 1.12rem; font-weight: 900; line-height: 1.1; }
+        .dbh-bg-sub { font-size: 0.68rem; font-weight: 700; opacity: 0.92; margin-top: 2px; }
+        .dbh-body { flex: 1; min-width: 0; }
+        .dbh-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 6px;
+        }
+        .dbh-name { font-size: 0.98rem; font-weight: 800; color: #1f2937; }
+        .dbh-pills { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+        .dbh-pill {
+            font-size: 0.68rem;
+            font-weight: 800;
+            padding: 2px 8px;
+            border-radius: 999px;
+            letter-spacing: 0.03em;
+        }
+        .dbh-pill.active { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+        .dbh-pill.warn { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+        .dbh-pill.crit { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+        .dbh-pill.muted { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+        .dbh-meta {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 5px 10px;
+            font-size: 0.78rem;
+            color: #4b5563;
+            margin-top: 6px;
+        }
+        .dbh-meta strong { color: #111827; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     with st.container(key="db_hist_scope"):
         tab_patient, tab_donor = st.tabs(["Patient Database", "Donor Database"])
 
@@ -3838,10 +3917,28 @@ def _render_bloodbee_database_history() -> None:
             ]
             if not p_filtered:
                 st.info("No patient blood requests recorded yet.")
-            for p in p_filtered:
-                masked_c = f"••••••{str(p.get('contact_phone',''))[-4:]}" if len(str(p.get("contact_phone", ""))) >= 4 else "Protected"
-                with st.expander(f"{p.get('patient_name')} · {p.get('blood_group')} ({p.get('units_needed',1)}u) — {p.get('hospital_name')} [{p.get('status')}]", expanded=False):
-                    st.caption(f"Request ID: {p.get('id')} · Component: {p.get('component_type') or 'Whole Blood'} · Urgency: {p.get('urgency')} · Contact: {masked_c} · Created: {str(p.get('created_at',''))[:19]}")
+            else:
+                p_cards: list[str] = []
+                for p in p_filtered:
+                    masked_c = f"••••••{str(p.get('contact_phone',''))[-4:]}" if len(str(p.get("contact_phone", ""))) >= 4 else "Protected"
+                    urg = str(p.get("urgency") or "Urgent")
+                    urg_cls = "crit" if "crit" in urg.lower() else ("warn" if "urg" in urg.lower() else "muted")
+                    st_txt = str(p.get("status") or "Active")
+                    st_cls = "active" if st_txt == "Active" else "muted"
+                    p_cards.append(
+                        f'<div class="dbh-card">'
+                        f'<div class="dbh-bg-badge"><div class="dbh-bg-main">{html.escape(str(p.get("blood_group") or "—"))}</div><div class="dbh-bg-sub">{int(p.get("units_needed") or 1)} unit(s)</div></div>'
+                        f'<div class="dbh-body">'
+                        f'<div class="dbh-top"><span class="dbh-name">{html.escape(str(p.get("patient_name") or "Patient"))}</span>'
+                        f'<div class="dbh-pills"><span class="dbh-pill {st_cls}">{html.escape(st_txt)}</span><span class="dbh-pill {urg_cls}">{html.escape(urg)}</span><span class="dbh-pill muted">{html.escape(str(p.get("id") or ""))}</span></div></div>'
+                        f'<div class="dbh-meta">'
+                        f'<div>🏥 <strong>Hospital:</strong> {html.escape(str(p.get("hospital_name") or "—"))}</div>'
+                        f'<div>🩸 <strong>Component:</strong> {html.escape(str(p.get("component_type") or "Whole Blood"))}</div>'
+                        f'<div>📞 <strong>Contact:</strong> {html.escape(masked_c)}</div>'
+                        f'<div>🕒 <strong>Created:</strong> {html.escape(str(p.get("created_at") or "")[:19].replace("T", " "))}</div>'
+                        f'</div></div></div>'
+                    )
+                st.markdown(f'<div class="dbh-grid">{"".join(p_cards)}</div>', unsafe_allow_html=True)
 
         with tab_donor:
             dm1, dm2, dm3, dm4, dm5 = st.columns(5)
@@ -3869,10 +3966,26 @@ def _render_bloodbee_database_history() -> None:
             ]
             if not d_filtered:
                 st.info("No donors recorded in the database yet.")
-            for d in d_filtered:
-                masked_d = f"••••••{str(d.get('phone',''))[-4:]}" if len(str(d.get("phone", ""))) >= 4 else "Protected"
-                with st.expander(f"{d.get('donor_code')} · {d.get('full_name')} ({d.get('blood_group')}) — {d.get('eligibility_status')}", expanded=False):
-                    st.caption(f"City: {d.get('city') or '–'} · Phone: {masked_d} · Last Donation: {d.get('last_donation_date') or 'Never'} · Successful Donations: {d.get('total_successful_donations', 0)}")
+            else:
+                d_cards: list[str] = []
+                for d in d_filtered:
+                    masked_d = f"••••••{str(d.get('phone',''))[-4:]}" if len(str(d.get("phone", ""))) >= 4 else "Protected"
+                    elig = str(d.get("eligibility_status") or "Medical Screening Required")
+                    elig_cls = "active" if "Preliminary Eligible" in elig else ("crit" if "Not Eligible" in elig else "warn")
+                    d_cards.append(
+                        f'<div class="dbh-card">'
+                        f'<div class="dbh-bg-badge"><div class="dbh-bg-main">{html.escape(str(d.get("blood_group") or "—"))}</div><div class="dbh-bg-sub">{int(d.get("total_successful_donations") or 0)} don.</div></div>'
+                        f'<div class="dbh-body">'
+                        f'<div class="dbh-top"><span class="dbh-name">{html.escape(str(d.get("full_name") or "Donor"))}</span>'
+                        f'<div class="dbh-pills"><span class="dbh-pill {elig_cls}">{html.escape(elig)}</span><span class="dbh-pill muted">{html.escape(str(d.get("donor_code") or ""))}</span></div></div>'
+                        f'<div class="dbh-meta">'
+                        f'<div>📍 <strong>City:</strong> {html.escape(str(d.get("city") or "–"))}</div>'
+                        f'<div>📞 <strong>Phone:</strong> {html.escape(masked_d)}</div>'
+                        f'<div>🗓️ <strong>Last Donation:</strong> {html.escape(str(d.get("last_donation_date") or "Never"))}</div>'
+                        f'<div>❤️ <strong>Completed:</strong> {int(d.get("total_successful_donations") or 0)}</div>'
+                        f'</div></div></div>'
+                    )
+                st.markdown(f'<div class="dbh-grid">{"".join(d_cards)}</div>', unsafe_allow_html=True)
 
 
 INDIA_STATE_DISTRICTS: dict[str, list[str]] = {
