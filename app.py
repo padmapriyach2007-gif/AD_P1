@@ -3642,6 +3642,28 @@ def render_blood_request_dashboard() -> None:
                 unsafe_allow_html=True,
             )
             if st.button("ENTER WORKSPACE →", key="enter_ws_request", type="primary", use_container_width=True):
+                for _k in (
+                    "uba_open_flashcard",
+                    "uba_selected_facility",
+                    "uba_patient_name",
+                    "uba_phone_local",
+                    "uba_hospital_hint",
+                    "uba_saved_req_sig",
+                    "uba_results_bundle",
+                    "uba_patient_name_in",
+                    "uba_contact_phone_in",
+                    "uba_hospital_hint_in",
+                    "bf_custom_units",
+                    "uba_phone_cc_in",
+                    "uba_refresh_notice",
+                ):
+                    st.session_state.pop(_k, None)
+                st.session_state.finder_blood_group = "O+"
+                st.session_state.cg_selected_group = "O+"
+                st.session_state.finder_component = "Whole Blood"
+                st.session_state.finder_units = 1
+                st.session_state.uba_emergency_level = "Critical Emergency"
+                st.session_state.bb_platform_nav = "find"
                 st.session_state.intake_workspace = "request"
                 st.rerun()
 
