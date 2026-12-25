@@ -6252,37 +6252,142 @@ def _render_unified_availability_section(
                     if item.get("phone"):
                         st.link_button("📞 Call", f"tel:{item['phone']}", use_container_width=True)
 
-                with st.expander(f"View Stock Availability — {item['name']}", expanded=False):
-                    matrix_rows = item.get("stockMatrix") or [
-                        {"component": cn, "units": {mg: None for mg in m_groups}}
-                        for cn in m_default_comps
-                    ]
-                    rows_html = []
-                    for m_i, m_row in enumerate(matrix_rows, start=1):
-                        u_map = m_row.get("units") or {}
-                        tds = []
-                        for mg in m_groups:
-                            val = u_map.get(mg)
-                            if val is None or val == 0:
-                                cls = "uba-u-none"
-                                txt = "–" if val is None else "0"
-                            elif int(val) <= 4:
-                                cls = "uba-u-low"
-                                txt = str(int(val))
-                            else:
-                                cls = "uba-u-pos"
-                                txt = str(int(val))
-                            tds.append(f'<td class="{cls}">{txt}</td>')
-                        rows_html.append(
-                            f"<tr><td>{m_i}</td><td>{html.escape(str(m_row.get('component', '')))}</td>{''.join(tds)}</tr>"
+                matrix_rows = item.get("stockMatrix") or [
+                    {"component": cn, "units": {mg: None for mg in m_groups}}
+                    for cn in m_default_comps
+                ]
+                comp_icons = {
+                    "Packed Red Blood Cells": "🩸",
+                    "Fresh Frozen Plasma": "🧪",
+                    "Whole Blood": "❤️",
+                    "Platelets": "🟡",
+                    "Cryoprecipitate": "❄️",
+                }
+                comp_norm_map = {
+                    "prbc": "Packed Red Blood Cells",
+                    "packed red blood cells": "Packed Red Blood Cells",
+                    "ffp": "Fresh Frozen Plasma",
+                    "plasma": "Fresh Frozen Plasma",
+                    "fresh frozen plasma": "Fresh Frozen Plasma",
+                    "whole blood": "Whole Blood",
+                    "platelets": "Platelets",
+                    "cryoprecipitate": "Cryoprecipitate",
+                }
+                req_comp_name = comp_norm_map.get(comp.strip().lower(), comp)
+                comp_cards_html: list[str] = []
+                for m_row in matrix_rows:
+                    cname = str(m_row.get("component", ""))
+                    u_map = m_row.get("units") or {}
+                    is_req_comp = cname == req_comp_name
+                    c_icon = comp_icons.get(cname, "🩸")
+                    chips_html: list[str] = []
+                    total_c = 0
+                    for mg in ("A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"):
+                        val = u_map.get(mg)
+                        if val is not None:
+                            total_c += int(val)
+                        if val is None:
+                            chip_cls = "none"
+                            val_txt = "–"
+                        elif int(val) <= 0:
+                            chip_cls = "empty"
+                            val_txt = "0"
+                        elif int(val) <= 4:
+                            chip_cls = "low"
+                            val_txt = f"{int(val)}u"
+                        else:
+                            chip_cls = "ok"
+                            val_txt = f"{int(val)}u"
+                        hl_cls = " req-hl" if (is_req_comp and mg == bg) else ""
+                        chips_html.append(
+                            f'<div class="bb-stk-pill {chip_cls}{hl_cls}">'
+                            f'<span class="bb-stk-bg">{html.escape(mg)}</span>'
+                            f'<span class="bb-stk-u">{val_txt}</span>'
+                            f'</div>'
                         )
-                    th_html = "".join(f"<th>{html.escape(mg)}</th>" for mg in m_groups)
-                    st.markdown(
-                        f'<div class="uba-mat-wrap"><table class="uba-mat">'
-                        f'<thead><tr><th>S.No.</th><th>Blood Component</th>{th_html}</tr></thead>'
-                        f'<tbody>{"".join(rows_html)}</tbody></table></div>',
-                        unsafe_allow_html=True,
+                    comp_cards_html.append(
+                        f'<div class="bb-stk-comp{" active-comp" if is_req_comp else ""}">'
+                        f'<div class="bb-stk-comp-hdr">'
+                        f'<span>{c_icon} <strong>{html.escape(cname)}</strong></span>'
+                        f'<span class="bb-stk-tot">{total_c} units</span>'
+                        f'</div>'
+                        f'<div class="bb-stk-pills">{"".join(chips_html)}</div>'
+                        f'</div>'
                     )
+                st.markdown(
+                    """
+                    <style>
+                    .bb-stk-shelf {
+                        background: linear-gradient(180deg, #fffafb 0%, #fff4f5 100%);
+                        border: 1px solid #fecdd3;
+                        border-radius: 16px;
+                        padding: 12px 14px;
+                        margin: 6px 0 14px 0;
+                    }
+                    .bb-stk-grid {
+                        display: grid;
+                        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+                        gap: 10px;
+                    }
+                    .bb-stk-comp {
+                        background: #ffffff;
+                        border: 1px solid #ffe4e6;
+                        border-radius: 12px;
+                        padding: 9px 11px;
+                        box-shadow: 0 3px 10px rgba(136, 19, 55, 0.05);
+                    }
+                    .bb-stk-comp.active-comp {
+                        border: 1.5px solid #e11d48;
+                        box-shadow: 0 6px 16px rgba(225, 29, 72, 0.14);
+                    }
+                    .bb-stk-comp-hdr {
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        font-size: 0.78rem;
+                        color: #1f2937;
+                        margin-bottom: 7px;
+                    }
+                    .bb-stk-tot {
+                        font-size: 0.69rem;
+                        font-weight: 800;
+                        color: #9f1239;
+                        background: #fff1f2;
+                        border-radius: 999px;
+                        padding: 2px 7px;
+                    }
+                    .bb-stk-pills {
+                        display: grid;
+                        grid-template-columns: repeat(4, minmax(0, 1fr));
+                        gap: 5px;
+                    }
+                    .bb-stk-pill {
+                        border-radius: 8px;
+                        padding: 4px 5px;
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        font-size: 0.7rem;
+                        line-height: 1.15;
+                        border: 1px solid transparent;
+                    }
+                    .bb-stk-pill.ok { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+                    .bb-stk-pill.low { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+                    .bb-stk-pill.empty { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+                    .bb-stk-pill.none { background: #f8fafc; color: #64748b; border-color: #e2e8f0; }
+                    .bb-stk-pill.req-hl {
+                        background: linear-gradient(135deg, #e11d48 0%, #9f1239 100%) !important;
+                        color: #ffffff !important;
+                        border-color: #881337 !important;
+                        box-shadow: 0 3px 8px rgba(190, 18, 60, 0.32);
+                    }
+                    .bb-stk-bg { font-weight: 800; }
+                    .bb-stk-u { font-weight: 700; opacity: 0.9; font-size: 0.67rem; }
+                    </style>
+                    """
+                    + f'<div class="bb-stk-shelf"><div class="bb-stk-grid">{"".join(comp_cards_html)}</div></div>',
+                    unsafe_allow_html=True,
+                )
 
         if st.session_state.uba_enquiries:
             st.markdown("#### Tracked Availability Enquiries")
