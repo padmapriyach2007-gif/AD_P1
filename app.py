@@ -6171,6 +6171,12 @@ def _render_blood_bank_finder() -> None:
         _render_compatibility_guide_visual(bg)
 
         st.markdown("**3. Units Required**")
+        if "bf_custom_units" not in st.session_state:
+            st.session_state.bf_custom_units = units
+
+        def _sync_custom_units() -> None:
+            st.session_state.finder_units = int(st.session_state.get("bf_custom_units", 1))
+
         u_cols = st.columns([0.8, 0.8, 0.8, 0.8, 0.8, 1.5])
         for idx, q_u in enumerate([1, 2, 3, 4, 5]):
             if u_cols[idx].button(
@@ -6180,16 +6186,17 @@ def _render_blood_bank_finder() -> None:
                 use_container_width=True,
             ):
                 st.session_state.finder_units = q_u
+                st.session_state.bf_custom_units = q_u
                 st.rerun()
         custom_u = u_cols[5].number_input(
             "Custom units",
             min_value=1,
             max_value=50,
-            value=units,
             label_visibility="collapsed",
             key="bf_custom_units",
+            on_change=_sync_custom_units,
         )
-        st.session_state.finder_units = int(custom_u)
+        st.session_state.finder_units = int(st.session_state.get("bf_custom_units", custom_u))
 
         st.markdown(
             """
