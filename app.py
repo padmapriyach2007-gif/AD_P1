@@ -2941,21 +2941,18 @@ def render_bloodbee_ai_assistant() -> None:
                         st.session_state.bb_ai_open = False
                         st.rerun()
 
-            chat_hist: list[dict[str, str]] = st.session_state.setdefault(
-                "bloodbee_ai_chat",
-                [
-                    {
-                        "role": "assistant",
-                        "content": (
-                            "Hello! Welcome to **BloodBee AI**. I'm here to help with blood banks, "
-                            "blood compatibility, donors, hospitals, emergencies, and general questions. "
-                            "How can I help you today? 🩸"
-                        ),
-                    }
-                ],
-            )
+            welcome_msg = {
+                "role": "assistant",
+                "content": (
+                    "Hello! Welcome to **BloodBee AI**. I'm here to help with blood banks, "
+                    "blood compatibility, donors, hospitals, emergencies, and general questions. "
+                    "How can I help you today? 🩸"
+                ),
+                "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            }
+            chat_hist: list[dict[str, str]] = st.session_state.setdefault("bloodbee_ai_chat", [welcome_msg])
             bubbles_html = []
-            for msg in chat_hist[-10:]:
+            for msg in chat_hist[-20:]:
                 role = "user" if msg.get("role") == "user" else "assistant"
                 body = _format_bb_ai_bubble_html(str(msg.get("content") or ""))
                 if role == "assistant":
@@ -2968,35 +2965,65 @@ def render_bloodbee_ai_assistant() -> None:
                     )
             st.markdown(f'<div class="bb-ai-msg-scroll">{"".join(bubbles_html)}</div>', unsafe_allow_html=True)
 
+            act1, act2 = st.columns(2)
+            if act1.button("🗑️ Clear Chat", key="bb_ai_clear_btn", use_container_width=True):
+                st.session_state.bloodbee_ai_chat = [dict(welcome_msg, timestamp=dt.datetime.now(dt.timezone.utc).isoformat())]
+                st.rerun()
+
+            backup_lines = [
+                f"BloodBee AI Chat Backup — {dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+                "=" * 54,
+                "",
+            ]
+            for m in chat_hist:
+                ts = str(m.get("timestamp") or "")[:19].replace("T", " ")
+                who = "You" if m.get("role") == "user" else "BloodBee AI"
+                backup_lines.append(f"[{ts or 'Session'}] {who}:")
+                backup_lines.append(str(m.get("content") or ""))
+                backup_lines.append("")
+            act2.download_button(
+                "💾 Backup Chat",
+                data="\n".join(backup_lines),
+                file_name=f"bloodbee-ai-chat-{dt.date.today().isoformat()}.txt",
+                mime="text/plain",
+                key="bb_ai_backup_btn",
+                use_container_width=True,
+            )
+
             with st.container(key="bb_ai_chips_wrap"):
                 s1, s2 = st.columns(2)
                 for col, chip in ((s1, "Find Nearby Blood Banks"), (s2, "Blood Group Compatibility")):
                     if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
                         reply = _ask_bloodbee_ai(chip, chat_hist)
-                        chat_hist.append({"role": "user", "content": chip})
-                        chat_hist.append({"role": "assistant", "content": reply})
+                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
+                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
+                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
                         st.rerun()
 
                 s3, s4 = st.columns(2)
                 for col, chip in ((s3, "Register as a Donor"), (s4, "Emergency Blood Request")):
                     if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
                         reply = _ask_bloodbee_ai(chip, chat_hist)
-                        chat_hist.append({"role": "user", "content": chip})
-                        chat_hist.append({"role": "assistant", "content": reply})
+                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
+                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
+                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
                         st.rerun()
 
-            q_col1, q_col2 = st.columns([3.3, 1.1], vertical_alignment="bottom")
-            user_q = q_col1.text_input(
-                "Ask BloodBee AI",
-                placeholder="Ask BloodBee anything...",
-                key="bloodbee_ai_input",
-                label_visibility="collapsed",
-            )
-            if q_col2.button("Send", key="bloodbee_ai_send", type="primary", use_container_width=True) and user_q.strip():
+            with st.form("bb_ai_send_form", clear_on_submit=True, border=False):
+                q_col1, q_col2 = st.columns([3.3, 1.1], vertical_alignment="bottom")
+                user_q = q_col1.text_input(
+                    "Ask BloodBee AI",
+                    placeholder="Ask BloodBee anything...",
+                    key="bloodbee_ai_input",
+                    label_visibility="collapsed",
+                )
+                submitted = q_col2.form_submit_button("Send", type="primary", use_container_width=True)
+            if submitted and user_q.strip():
                 clean_q = user_q.strip()
                 reply = _ask_bloodbee_ai(clean_q, chat_hist)
-                chat_hist.append({"role": "user", "content": clean_q})
-                chat_hist.append({"role": "assistant", "content": reply})
+                now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
+                chat_hist.append({"role": "user", "content": clean_q, "timestamp": now_ts})
+                chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
                 st.rerun()
 
     with st.container(key="bb_ai_fab_wrap"):

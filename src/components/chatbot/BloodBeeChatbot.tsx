@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bot } from 'lucide-react';
 import type { BloodFacility, BloodGroup } from '../../types/bloodlink';
 import { sendAssistantChatApi } from '../../services/api';
@@ -8,6 +8,16 @@ import '../../styles/chatbot.css';
 
 const WELCOME_MESSAGE =
   "Hello! Welcome to BloodBee AI. I'm here to help you with blood banks, blood availability, donors, hospitals, emergency blood requests, and healthcare information. How can I help you today?";
+const CHAT_STORAGE_KEY = 'bloodbee_ai_chat_history_v1';
+
+function createWelcomeMessage(): ChatbotMessageItem {
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    content: WELCOME_MESSAGE,
+    timestamp: new Date().toISOString(),
+  };
+}
 
 interface BloodBeeChatbotProps {
   activeTab: string;
@@ -92,14 +102,52 @@ export function BloodBeeChatbot({
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatbotMessageItem[]>(() => [
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: WELCOME_MESSAGE,
-      timestamp: new Date().toISOString(),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatbotMessageItem[]>(() => {
+    try {
+      const saved = window.localStorage.getItem(CHAT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as ChatbotMessageItem[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [createWelcomeMessage()];
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-50)));
+    } catch {
+      // ignore storage errors
+    }
+  }, [messages]);
+
+  const handleClearChat = () => {
+    setError(null);
+    setMessages([createWelcomeMessage()]);
+  };
+
+  const handleBackupChat = () => {
+    const lines = [
+      `BloodBee AI Chat Backup — ${new Date().toISOString()}`,
+      '='.repeat(54),
+      '',
+    ];
+    for (const m of messages) {
+      const who = m.role === 'user' ? 'You' : 'BloodBee AI';
+      lines.push(`[${m.timestamp}] ${who}:`);
+      lines.push(m.content);
+      lines.push('');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bloodbee-ai-chat-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSend = async (rawText: string) => {
     const trimmed = rawText.trim();
@@ -170,6 +218,8 @@ export function BloodBeeChatbot({
           isLoading={isLoading}
           error={error}
           onSend={handleSend}
+          onClearChat={handleClearChat}
+          onBackupChat={handleBackupChat}
           onMinimize={() => setIsOpen(false)}
           onClose={() => setIsOpen(false)}
           onClearError={() => setError(null)}

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertCircle, Bot, Minus, X } from 'lucide-react';
+import { AlertCircle, Bot, Download, Minus, Trash2, X } from 'lucide-react';
 import { ChatInput } from './ChatInput';
 import { ChatMessage, type ChatbotMessageItem } from './ChatMessage';
 
@@ -17,6 +17,8 @@ interface ChatWindowProps {
   isLoading: boolean;
   error: string | null;
   onSend: (text: string) => void;
+  onClearChat: () => void;
+  onBackupChat: () => void;
   onMinimize: () => void;
   onClose: () => void;
   onClearError: () => void;
@@ -27,6 +29,8 @@ export function ChatWindow({
   isLoading,
   error,
   onSend,
+  onClearChat,
+  onBackupChat,
   onMinimize,
   onClose,
   onClearError,
@@ -55,6 +59,24 @@ export function ChatWindow({
           </div>
         </div>
         <div className="bb-chat-header-actions">
+          <button
+            type="button"
+            className="bb-chat-icon-btn"
+            onClick={onBackupChat}
+            aria-label="Backup chat history"
+            title="Backup chat history"
+          >
+            <Download size={15} />
+          </button>
+          <button
+            type="button"
+            className="bb-chat-icon-btn"
+            onClick={onClearChat}
+            aria-label="Clear chat"
+            title="Clear chat"
+          >
+            <Trash2 size={15} />
+          </button>
           <button
             type="button"
             className="bb-chat-icon-btn"
