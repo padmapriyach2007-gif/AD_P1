@@ -6124,7 +6124,7 @@ def _render_unified_availability_section(
 
         # 3 Centered Bloodbee Filter Tabs
         with st.container(key="uba_filter_bar"):
-            fc1, fc2, fc3 = st.columns(3)
+            fc1, fc3 = st.columns(2)
             active_f = st.session_state.uba_filter
             if fc1.button(
                 f"All Facilities ({counts['all']})",
@@ -6136,18 +6136,6 @@ def _render_unified_availability_section(
                 if st.session_state.center:
                     st.session_state.uba_results_bundle = _fetch_unified_availability(
                         st.session_state.center[0], st.session_state.center[1], int(radius_sel), sel_bg_f, sel_comp_f, units, "all", ver_only, int(sel_min_u), sel_sort
-                    )
-                st.rerun()
-            if fc2.button(
-                f"Hospitals ({counts['hospitals']})",
-                key="uba_f_hosp",
-                type="primary" if active_f == "hospital" else "secondary",
-                use_container_width=True,
-            ):
-                st.session_state.uba_filter = "hospital"
-                if st.session_state.center:
-                    st.session_state.uba_results_bundle = _fetch_unified_availability(
-                        st.session_state.center[0], st.session_state.center[1], int(radius_sel), sel_bg_f, sel_comp_f, units, "hospital", ver_only, int(sel_min_u), sel_sort
                     )
                 st.rerun()
             if fc3.button(
@@ -6408,28 +6396,25 @@ def _render_blood_bank_finder() -> None:
             nav_tabs = [
                 ("find", "Find Blood Near You"),
                 ("donors", "Donor Availability"),
-                ("hospitals", "Nearby Hospitals"),
                 ("banks", "Nearby Blood Banks"),
                 ("map", "Internal Tracking Map"),
                 ("dashboard", "Dashboard"),
                 ("profile", "Profile"),
             ]
             cur_nav = st.session_state.get("bb_platform_nav", "find")
-            if cur_nav == "requests":
+            if cur_nav in ("requests", "hospitals"):
                 cur_nav = "find"
                 st.session_state.bb_platform_nav = "find"
-            n_cols = st.columns(4)
+            n_cols = st.columns(3)
             for n_idx, (n_key, n_lbl) in enumerate(nav_tabs):
-                if n_cols[n_idx % 4].button(
+                if n_cols[n_idx % 3].button(
                     n_lbl,
                     key=f"bb_nav_{n_key}",
                     type="primary" if cur_nav == n_key else "secondary",
                     use_container_width=True,
                 ):
                     st.session_state.bb_platform_nav = n_key
-                    if n_key == "hospitals":
-                        st.session_state.uba_filter = "hospital"
-                    elif n_key == "banks":
+                    if n_key == "banks":
                         st.session_state.uba_filter = "blood_bank"
                     elif n_key == "find":
                         st.session_state.uba_filter = "all"
