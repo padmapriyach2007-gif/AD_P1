@@ -1218,10 +1218,11 @@ def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str
         f'node["healthcare"="blood_bank"](around:{rad_m},{lat},{lng});'
         f'way["healthcare"="blood_bank"](around:{rad_m},{lat},{lng});'
         f'node["healthcare"="blood_donation"](around:{rad_m},{lat},{lng});'
-        f'node["name"~"blood bank|blood centre|blood center|transfusion|red cross|rakt",i](around:{rad_m},{lat},{lng});'
-        f'way["name"~"blood bank|blood centre|blood center|transfusion|red cross|rakt",i](around:{rad_m},{lat},{lng});'
-        f'node["amenity"="hospital"](around:{rad_m},{lat},{lng});'
-        f'way["amenity"="hospital"](around:{rad_m},{lat},{lng});'
+        f'way["healthcare"="blood_donation"](around:{rad_m},{lat},{lng});'
+        f'node["blood_bank"="yes"](around:{rad_m},{lat},{lng});'
+        f'way["blood_bank"="yes"](around:{rad_m},{lat},{lng});'
+        f'node["name"~"blood bank|blood centre|blood center|blood storage|transfusion|red cross|rakt",i](around:{rad_m},{lat},{lng});'
+        f'way["name"~"blood bank|blood centre|blood center|blood storage|transfusion|red cross|rakt",i](around:{rad_m},{lat},{lng});'
         f");out center 60;"
     )
     for ep in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
@@ -1252,10 +1253,17 @@ def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str
                 if dist > radius_km * 1.15:
                     continue
                 hc = str(tags.get("healthcare") or "").lower()
-                is_bb = hc in ("blood_bank", "blood_donation") or any(
-                    kw in name.lower() for kw in ("blood bank", "blood centre", "blood center", "transfusion", "red cross", "rakt")
+                is_bb = (
+                    hc in ("blood_bank", "blood_donation")
+                    or str(tags.get("blood_bank") or "").lower() == "yes"
+                    or any(
+                        kw in name.lower()
+                        for kw in ("blood bank", "blood centre", "blood center", "blood storage", "transfusion", "red cross", "rakt")
+                    )
                 )
-                kind = "blood_bank" if is_bb else "hospital"
+                if not is_bb:
+                    continue
+                kind = "blood_bank"
                 addr_parts = [
                     tags.get("addr:housenumber"),
                     tags.get("addr:street"),
@@ -1300,8 +1308,9 @@ def _discover_via_osm(lat: float, lng: float, radius_km: float) -> list[dict[str
     if len(results) < 12:
      for term, forced_kind, limit in [
         ("blood bank", "blood_bank", 30),
-        ("blood donation", "donation_center", 12),
-        ("hospital", "hospital", 25),
+        ("blood centre", "blood_bank", 15),
+        ("blood donation", "donation_center", 15),
+        ("red cross blood", "blood_bank", 10),
      ]:
         try:
             r = requests.get(
@@ -5438,9 +5447,7 @@ def _fetch_unified_availability(
         if f_lat == 0.0 and f_lng == 0.0:
             continue
         name = str(f.get("name") or "Medical Facility").strip()
-        if _is_excluded_non_blood_facility(name):
-            continue
-        if f.get("kind") != "hospital" and not _is_confirmed_blood_facility(f):
+        if _is_excluded_non_blood_facility(name) or not _is_confirmed_blood_facility(f):
             continue
         norm_key = f"{''.join(ch for ch in name.lower() if ch.isalnum())}:{f_lat:.3f}:{f_lng:.3f}"
         if norm_key in seen_norm:
