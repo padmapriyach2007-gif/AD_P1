@@ -2823,7 +2823,9 @@ def render_bloodbee_ai_assistant() -> None:
             flex-shrink: 0;
         }
         .st-key-bb_ai_close_wrap button,
-        .st-key-bb_ai_close_wrap button[data-testid^="stBaseButton"] {
+        .st-key-bb_ai_close_wrap button[data-testid^="stBaseButton"],
+        .st-key-bb_ai_clear_wrap button,
+        .st-key-bb_ai_clear_wrap button[data-testid^="stBaseButton"] {
             width: 36px !important;
             height: 36px !important;
             min-width: 36px !important;
@@ -2835,20 +2837,49 @@ def render_bloodbee_ai_assistant() -> None:
             color: #9f1239 !important;
             font-weight: 800 !important;
         }
-        .st-key-bb_ai_close_wrap button:hover {
+        .st-key-bb_ai_close_wrap button:hover,
+        .st-key-bb_ai_clear_wrap button:hover {
+            background: #ffe4e6 !important;
+        }
+        .st-key-bb_ai_backup_wrap button,
+        .st-key-bb_ai_backup_wrap button[data-testid^="stBaseButton"] {
+            min-height: 40px !important;
+            border-radius: 12px !important;
+            border: 1px solid #fecdd3 !important;
+            background: #fff1f2 !important;
+            color: #9f1239 !important;
+            font-size: 1rem !important;
+            padding: 0 !important;
+        }
+        .st-key-bb_ai_backup_wrap button:hover {
             background: #ffe4e6 !important;
         }
         .bb-ai-msg-scroll {
-            max-height: 270px;
+            height: 265px;
             overflow-y: auto;
-            padding: 10px 6px;
-            margin: 8px 0 6px 0;
+            scroll-behavior: smooth;
+            padding: 10px 8px;
+            margin: 8px 0 8px 0;
             background: linear-gradient(180deg, #fffafb 0%, #ffffff 100%);
             border: 1px solid #ffe4e6;
             border-radius: 14px;
             display: flex;
             flex-direction: column;
             gap: 10px;
+        }
+        .bb-ai-msg-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+        .bb-ai-msg-scroll::-webkit-scrollbar-track {
+            background: #fff1f2;
+            border-radius: 999px;
+        }
+        .bb-ai-msg-scroll::-webkit-scrollbar-thumb {
+            background: #fda4af;
+            border-radius: 999px;
+        }
+        .bb-ai-msg-scroll::-webkit-scrollbar-thumb:hover {
+            background: #e11d48;
         }
         .bb-ai-row {
             display: flex;
@@ -2931,38 +2962,98 @@ def render_bloodbee_ai_assistant() -> None:
     is_open = bool(st.session_state.get("bb_ai_open", False))
 
     if is_open:
+        db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bloodbee_donors.db")
+
+        def _bb_ai_db_ensure(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS bloodbee_ai_chat_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+
+        def _bb_ai_db_load() -> list[dict[str, str]]:
+            try:
+                with sqlite3.connect(db_path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    _bb_ai_db_ensure(conn)
+                    rows = conn.execute(
+                        "SELECT role, content, created_at FROM bloodbee_ai_chat_history ORDER BY id ASC LIMIT 200"
+                    ).fetchall()
+                    return [
+                        {"role": str(r["role"]), "content": str(r["content"]), "timestamp": str(r["created_at"])}
+                        for r in rows
+                    ]
+            except Exception:
+                return []
+
+        def _bb_ai_db_append(role: str, content: str, ts: str) -> None:
+            try:
+                with sqlite3.connect(db_path) as conn:
+                    _bb_ai_db_ensure(conn)
+                    conn.execute(
+                        "INSERT INTO bloodbee_ai_chat_history (role, content, created_at) VALUES (?, ?, ?)",
+                        (role, content, ts),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+
+        def _bb_ai_db_clear() -> None:
+            try:
+                with sqlite3.connect(db_path) as conn:
+                    _bb_ai_db_ensure(conn)
+                    conn.execute("DELETE FROM bloodbee_ai_chat_history")
+                    conn.commit()
+            except Exception:
+                pass
+
+        welcome_msg = {
+            "role": "assistant",
+            "content": (
+                "Hello! Welcome to **BloodBee AI**. I'm here to help with blood banks, "
+                "blood compatibility, donors, hospitals, emergencies, and general questions. "
+                "How can I help you today? 🩸"
+            ),
+            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+        if "bloodbee_ai_chat" not in st.session_state:
+            db_msgs = _bb_ai_db_load()
+            st.session_state.bloodbee_ai_chat = db_msgs if db_msgs else [welcome_msg]
+        chat_hist: list[dict[str, str]] = st.session_state.bloodbee_ai_chat
+
         with st.container(key="bb_ai_chat_panel"):
-            h_l, h_r = st.columns([4.4, 0.8], vertical_alignment="center")
+            h_l, h_clr, h_cls = st.columns([3.5, 0.65, 0.65], vertical_alignment="center")
             h_l.markdown(
                 """
                 <div class="bb-ai-pop-hdr">
                     <div class="bb-ai-pop-badge">🩸</div>
                     <div style="min-width:0;">
-                        <div style="font-weight:800;font-size:0.92rem;line-height:1.2;">BloodBee AI Assistant <span style="color:#4ade80;font-size:0.72rem;">● Online</span></div>
-                        <div style="font-size:0.71rem;color:#ffe4e6;">Smart Blood Bank &amp; General AI</div>
+                        <div style="font-weight:800;font-size:0.9rem;line-height:1.2;">BloodBee AI <span style="color:#4ade80;font-size:0.7rem;">● Online</span></div>
+                        <div style="font-size:0.7rem;color:#ffe4e6;">Smart Blood Bank &amp; General AI</div>
                     </div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            with h_r:
+            with h_clr:
+                with st.container(key="bb_ai_clear_wrap"):
+                    if st.button("🗑️", key="bb_ai_clear_btn", help="Clear Chat"):
+                        _bb_ai_db_clear()
+                        st.session_state.bloodbee_ai_chat = [
+                            dict(welcome_msg, timestamp=dt.datetime.now(dt.timezone.utc).isoformat())
+                        ]
+                        st.rerun()
+            with h_cls:
                 with st.container(key="bb_ai_close_wrap"):
                     if st.button("✕", key="bb_ai_close_btn", help="Close BloodBee AI"):
                         st.session_state.bb_ai_open = False
                         st.rerun()
 
-            welcome_msg = {
-                "role": "assistant",
-                "content": (
-                    "Hello! Welcome to **BloodBee AI**. I'm here to help with blood banks, "
-                    "blood compatibility, donors, hospitals, emergencies, and general questions. "
-                    "How can I help you today? 🩸"
-                ),
-                "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
-            }
-            chat_hist: list[dict[str, str]] = st.session_state.setdefault("bloodbee_ai_chat", [welcome_msg])
             bubbles_html = []
-            for msg in chat_hist[-20:]:
+            for msg in chat_hist[-60:]:
                 role = "user" if msg.get("role") == "user" else "assistant"
                 body = _format_bb_ai_bubble_html(str(msg.get("content") or ""))
                 if role == "assistant":
@@ -2975,10 +3066,28 @@ def render_bloodbee_ai_assistant() -> None:
                     )
             st.markdown(f'<div class="bb-ai-msg-scroll">{"".join(bubbles_html)}</div>', unsafe_allow_html=True)
 
-            act1, act2 = st.columns(2)
-            if act1.button("🗑️ Clear Chat", key="bb_ai_clear_btn", use_container_width=True):
-                st.session_state.bloodbee_ai_chat = [dict(welcome_msg, timestamp=dt.datetime.now(dt.timezone.utc).isoformat())]
-                st.rerun()
+            with st.container(key="bb_ai_chips_wrap"):
+                s1, s2 = st.columns(2)
+                for col, chip in ((s1, "Find Nearby Blood Banks"), (s2, "Blood Group Compatibility")):
+                    if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
+                        reply = _ask_bloodbee_ai(chip, chat_hist)
+                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
+                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
+                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
+                        _bb_ai_db_append("user", chip, now_ts)
+                        _bb_ai_db_append("assistant", reply, now_ts)
+                        st.rerun()
+
+                s3, s4 = st.columns(2)
+                for col, chip in ((s3, "Register as a Donor"), (s4, "Emergency Blood Request")):
+                    if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
+                        reply = _ask_bloodbee_ai(chip, chat_hist)
+                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
+                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
+                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
+                        _bb_ai_db_append("user", chip, now_ts)
+                        _bb_ai_db_append("assistant", reply, now_ts)
+                        st.rerun()
 
             backup_lines = [
                 f"BloodBee AI Chat Backup — {dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
@@ -2991,49 +3100,39 @@ def render_bloodbee_ai_assistant() -> None:
                 backup_lines.append(f"[{ts or 'Session'}] {who}:")
                 backup_lines.append(str(m.get("content") or ""))
                 backup_lines.append("")
-            act2.download_button(
-                "💾 Backup Chat",
-                data="\n".join(backup_lines),
-                file_name=f"bloodbee-ai-chat-{dt.date.today().isoformat()}.txt",
-                mime="text/plain",
-                key="bb_ai_backup_btn",
-                use_container_width=True,
-            )
 
-            with st.container(key="bb_ai_chips_wrap"):
-                s1, s2 = st.columns(2)
-                for col, chip in ((s1, "Find Nearby Blood Banks"), (s2, "Blood Group Compatibility")):
-                    if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
-                        reply = _ask_bloodbee_ai(chip, chat_hist)
-                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
-                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
-                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
-                        st.rerun()
-
-                s3, s4 = st.columns(2)
-                for col, chip in ((s3, "Register as a Donor"), (s4, "Emergency Blood Request")):
-                    if col.button(chip, key=f"bb_ai_chip_{chip}", use_container_width=True):
-                        reply = _ask_bloodbee_ai(chip, chat_hist)
-                        now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
-                        chat_hist.append({"role": "user", "content": chip, "timestamp": now_ts})
-                        chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
-                        st.rerun()
-
-            with st.form("bb_ai_send_form", clear_on_submit=True, border=False):
-                q_col1, q_col2 = st.columns([3.3, 1.1], vertical_alignment="bottom")
-                user_q = q_col1.text_input(
-                    "Ask BloodBee AI",
-                    placeholder="Ask BloodBee anything...",
-                    key="bloodbee_ai_input",
-                    label_visibility="collapsed",
-                )
-                submitted = q_col2.form_submit_button("Send", type="primary", use_container_width=True)
+            input_seq = int(st.session_state.get("bb_ai_input_seq", 0))
+            q_col_form, q_col_bak = st.columns([4.15, 0.7], vertical_alignment="bottom")
+            with q_col_form:
+                with st.form(f"bb_ai_send_form_{input_seq}", clear_on_submit=True, border=False):
+                    in_c, btn_c = st.columns([3.1, 1.15], vertical_alignment="bottom")
+                    user_q = in_c.text_input(
+                        "Ask Bloodbee",
+                        placeholder="Ask Bloodbee",
+                        key=f"bloodbee_ai_input_{input_seq}",
+                        label_visibility="collapsed",
+                    )
+                    submitted = btn_c.form_submit_button("Send", type="primary", use_container_width=True)
+            with q_col_bak:
+                with st.container(key="bb_ai_backup_wrap"):
+                    st.download_button(
+                        "💾",
+                        data="\n".join(backup_lines),
+                        file_name=f"bloodbee-ai-chat-{dt.date.today().isoformat()}.txt",
+                        mime="text/plain",
+                        key="bb_ai_backup_btn",
+                        help="Backup Chat History",
+                        use_container_width=True,
+                    )
             if submitted and user_q.strip():
                 clean_q = user_q.strip()
                 reply = _ask_bloodbee_ai(clean_q, chat_hist)
                 now_ts = dt.datetime.now(dt.timezone.utc).isoformat()
                 chat_hist.append({"role": "user", "content": clean_q, "timestamp": now_ts})
                 chat_hist.append({"role": "assistant", "content": reply, "timestamp": now_ts})
+                _bb_ai_db_append("user", clean_q, now_ts)
+                _bb_ai_db_append("assistant", reply, now_ts)
+                st.session_state.bb_ai_input_seq = input_seq + 1
                 st.rerun()
 
     with st.container(key="bb_ai_fab_wrap"):
