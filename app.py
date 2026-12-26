@@ -8980,42 +8980,77 @@ def render_donor_page() -> None:
                 st.caption("Check the emergency notification consent box to confirm responses.")
             if not compat_reqs:
                 st.caption(f"No active requests matching {bg} right now.")
+
             dnr_resps = st.session_state.setdefault("dnr_sent_responses", {})
+            active_donor_id = str(dp.get("donorId") or st.session_state.setdefault("dnr_session_id", f"dnr-{uuid.uuid4().hex[:8]}"))
+            try:
+                with _donor_db_conn() as conn:
+                    prev_rows = conn.execute(
+                        "SELECT request_id, donor_response FROM donor_request_responses WHERE donor_id = ?",
+                        (active_donor_id,),
+                    ).fetchall()
+                    for pr in prev_rows:
+                        if pr["request_id"] not in dnr_resps:
+                            dnr_resps[str(pr["request_id"])] = "coming" if pr["donor_response"] == "Accepted" else "not_available"
+            except Exception:
+                pass
+
             for rid, req in compat_reqs:
                 with st.container(border=True):
                     p_lbl = html.escape(str(req.get("patientName") or "Patient"))
                     c_lbl = html.escape(str(req.get("componentType") or "Whole Blood"))
                     u_lbl = html.escape(str(req.get("urgency") or "Urgent"))
+                    hosp_raw = str(req.get("hospitalName") or "Hospital")
+                    phone_raw = str(req.get("contactPhone") or "").strip()
+                    cur_resp = dnr_resps.get(rid)
+
                     st.markdown(
                         f"**{req['bloodGroup']} · {c_lbl} ({req['unitsNeeded']}u)** — "
-                        f"{html.escape(str(req['hospitalName']))} · `{u_lbl}`"
+                        f"{html.escape(hosp_raw)} · `{u_lbl}`"
                     )
-                    st.caption(f"Patient: {p_lbl} · Contact: {html.escape(str(req.get('contactPhone') or 'Unavailable'))}")
+                    st.caption(f"Patient: {p_lbl} · Contact: {html.escape(phone_raw or 'Unavailable')}")
+
                     rc1, rc2, rc3 = st.columns(3)
-                    for col, r_type, r_lbl in ((rc1, "coming", "I Am Coming"), (rc2, "contact_me", "Contact Me"), (rc3, "not_available", "Unavailable")):
+                    for col, r_type, r_lbl in (
+                        (rc1, "coming", "I Am Coming"),
+                        (rc2, "contact_me", "Contact Me"),
+                        (rc3, "not_available", "Unavailable"),
+                    ):
                         btn_disabled = (not avail) or (r_type == "coming" and (days_left > 0 or elig_status != "Preliminary Eligible"))
-                        if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", use_container_width=True, disabled=btn_disabled):
-                            if dnr_resps.get(rid) != r_type:
+                        btn_kind = "primary" if cur_resp == r_type else "secondary"
+                        if col.button(r_lbl, key=f"dnr_resp_{rid}_{r_type}", type=btn_kind, use_container_width=True, disabled=btn_disabled):
+                            if not consent:
+                                st.warning("Please check the emergency notification consent box before responding.")
+                            else:
                                 dnr_resps[rid] = r_type
-                                if dp.get("donorId"):
-                                    try:
-                                        with _donor_db_conn() as conn:
+                                now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+                                try:
+                                    with _donor_db_conn() as conn:
+                                        conn.execute(
+                                            "DELETE FROM donor_request_responses WHERE request_id = ? AND donor_id = ?",
+                                            (rid, active_donor_id),
+                                        )
+                                        conn.execute(
+                                            """INSERT INTO donor_request_responses
+                                               (id, request_id, donor_id, required_blood_group, request_location, request_date, donor_response, response_timestamp, fulfilment_status)
+                                               VALUES (?,?,?,?,?,?,?,?,?)""",
+                                            (
+                                                uuid.uuid4().hex, rid, active_donor_id,
+                                                str(req.get("bloodGroup", bg)), hosp_raw,
+                                                str(req.get("createdAt") or now_iso),
+                                                "Accepted" if r_type in ("coming", "contact_me") else "Declined",
+                                                now_iso,
+                                                "En Route" if r_type == "coming" else ("Callback Requested" if r_type == "contact_me" else "Declined"),
+                                            ),
+                                        )
+                                        if r_type == "coming":
                                             conn.execute(
-                                                """INSERT OR REPLACE INTO donor_request_responses
-                                                   (id, request_id, donor_id, required_blood_group, request_location, request_date, donor_response, response_timestamp, fulfilment_status)
-                                                   VALUES (?,?,?,?,?,?,?,?,?)""",
-                                                (
-                                                    uuid.uuid4().hex, rid, str(dp["donorId"]),
-                                                    str(req.get("bloodGroup", bg)), str(req.get("hospitalName", "Hospital")),
-                                                    str(req.get("createdAt") or dt.datetime.now(dt.timezone.utc).isoformat()),
-                                                    "Accepted" if r_type in ("coming", "contact_me") else "Declined",
-                                                    dt.datetime.now(dt.timezone.utc).isoformat(),
-                                                    "Pending",
-                                                ),
+                                                "UPDATE patient_blood_requests SET status = 'Accepted' WHERE id = ?",
+                                                (rid,),
                                             )
-                                            conn.commit()
-                                    except Exception:
-                                        pass
+                                        conn.commit()
+                                except Exception:
+                                    pass
                                 if API_BASE_URL and dp.get("donorId"):
                                     try:
                                         requests.post(
@@ -9025,7 +9060,21 @@ def render_donor_page() -> None:
                                         )
                                     except Exception:
                                         pass
-                                st.success(f"Recorded: {r_lbl}")
+                                st.rerun()
+
+                    if cur_resp == "coming":
+                        st.success(f"Confirmed: **I Am Coming** to {hosp_raw}.")
+                        act_l, act_r = st.columns(2)
+                        dest_q = urllib.parse.quote_plus(hosp_raw) if "urllib" in globals() else hosp_raw.replace(" ", "+")
+                        act_l.link_button("🗺️ Navigate to Hospital", f"https://www.google.com/maps/dir/?api=1&destination={dest_q}", use_container_width=True)
+                        if phone_raw:
+                            act_r.link_button("📞 Call Patient / Hospital", f"tel:{phone_raw}", use_container_width=True)
+                    elif cur_resp == "contact_me":
+                        st.info("Response sent: **Contact Me** — please coordinate directly with the requester.")
+                        if phone_raw:
+                            st.link_button("📞 Call Patient / Hospital Now", f"tel:{phone_raw}", use_container_width=True)
+                    elif cur_resp == "not_available":
+                        st.caption("Marked as **Unavailable** for this request.")
 
     centers = [f for f in st.session_state.facilities if f["kind"] != "hospital"][:4]
     if centers:
